@@ -270,7 +270,7 @@ class Komabox : HttpSource(), ConfigurableSource {
         ListPreference(screen.context).apply {
             key = PREF_CATEGORY
             title = "Nyaa Category"
-            entries = arrayOf("All Literature (3_0)", "English (3_1)", "Non-English (3_2)", "Raw (3_3)")
+            entries = arrayOf("All Literature", "English", "Non-English", "Raw")
             entryValues = arrayOf("3_0", "3_1", "3_2", "3_3")
             setDefaultValue(DEFAULT_CATEGORY)
             summary = "%s"
@@ -309,7 +309,7 @@ class Komabox : HttpSource(), ConfigurableSource {
 
     private class CategoryFilter : Filter.Select<String>(
         "Category",
-        arrayOf("Settings Default", "All Literature (3_0)", "English (3_1)", "Non-English (3_2)", "Raw (3_3)"),
+        arrayOf("Settings Default", "All Literature", "English", "Non-English", "Raw"),
     ) {
         private val optionValues = arrayOf("", "3_0", "3_1", "3_2", "3_3")
         fun selectedValue(): String = optionValues.getOrElse(state) { "" }

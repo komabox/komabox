@@ -106,6 +106,16 @@ function fmtDate(unixSec) {
   return new Date(unixSec * 1000).toLocaleDateString();
 }
 
+function fmtCategory(cat) {
+  switch (cat) {
+    case "3_0": return "All Literature";
+    case "3_1": return "English";
+    case "3_2": return "Non-English";
+    case "3_3": return "Raw";
+    default: return cat || "";
+  }
+}
+
 function esc(s) {
   return String(s ?? "")
     .replace(/&/g, "&amp;")
@@ -453,7 +463,7 @@ async function loadReleasesForSeries(seriesId) {
                 ${volLabel ? `<span class="badge">${esc(volLabel)}</span>` : ""}
                 ${chLabel ? `<span class="badge">${esc(chLabel)}</span>` : ""}
                 ${r.format ? `<span class="badge">${esc(r.format)}</span>` : ""}
-                ${r.category ? `<span class="badge">${esc(r.category)}</span>` : ""}
+                ${r.category ? `<span class="badge">${esc(fmtCategory(r.category))}</span>` : ""}
               </div>
             </div>
             <div class="actions-row">

@@ -23,10 +23,10 @@
         "title": "Nyaa Category",
         "values": ["3_0", "3_1", "3_2", "3_3"],
         "titles": [
-          "All Literature (3_0)",
-          "English (3_1)",
-          "Non-English (3_2)",
-          "Raw (3_3)"
+          "All Literature",
+          "English",
+          "Non-English",
+          "Raw"
         ],
         "default": "3_1",
         "refreshes": ["content", "listings"]

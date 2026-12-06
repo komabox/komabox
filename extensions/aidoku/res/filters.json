@@ -18,10 +18,10 @@
     "title": "Category",
     "options": [
       "Settings Default",
-      "All Literature (3_0)",
-      "English (3_1)",
-      "Non-English (3_2)",
-      "Raw (3_3)"
+      "All Literature",
+      "English",
+      "Non-English",
+      "Raw"
     ],
     "ids": ["", "3_0", "3_1", "3_2", "3_3"]
   }

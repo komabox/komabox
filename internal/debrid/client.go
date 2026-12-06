@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/eridil3/komabox/internal/store"
@@ -58,6 +59,7 @@ type DebridClient interface {
 
 // Manager coordinates a DebridClient with SQLite caching and satisfies catalog.DebridChecker.
 type Manager struct {
+	mu     sync.RWMutex
 	client DebridClient
 	store  *store.Store
 	nowFn  func() time.Time
@@ -72,17 +74,35 @@ func NewManager(client DebridClient, st *store.Store) *Manager {
 	}
 }
 
+// SetClient hot-swaps the underlying DebridClient at runtime.
+func (m *Manager) SetClient(client DebridClient) {
+	m.mu.Lock()
+	m.client = client
+	m.mu.Unlock()
+}
+
+func (m *Manager) getClient() DebridClient {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.client
+}
+
 // Enabled reports whether a configured Debrid client is active.
 func (m *Manager) Enabled() bool {
-	return m != nil && m.client != nil && m.client.Enabled()
+	if m == nil {
+		return false
+	}
+	cl := m.getClient()
+	return cl != nil && cl.Enabled()
 }
 
 // ProviderName returns the active Debrid provider name, or empty string if disabled.
 func (m *Manager) ProviderName() string {
-	if !m.Enabled() {
+	cl := m.getClient()
+	if cl == nil || !cl.Enabled() {
 		return ""
 	}
-	return m.client.Name()
+	return cl.Name()
 }
 
 // CheckCached implements catalog.DebridChecker using SQLite debrid_cache + upstream batch checks.
@@ -131,7 +151,11 @@ func (m *Manager) CheckCached(ctx context.Context, hashes []string) (map[string]
 		return out, nil
 	}
 
-	upstream, err := m.client.CheckCached(ctx, missing)
+	cl := m.getClient()
+	if cl == nil || !cl.Enabled() {
+		return out, nil
+	}
+	upstream, err := cl.CheckCached(ctx, missing)
 	if err != nil {
 		return out, err
 	}
@@ -160,16 +184,18 @@ func (m *Manager) CheckCached(ctx context.Context, hashes []string) (map[string]
 
 // ResolveOrQueueFile resolves a direct CDN URL or queues an uncached torrent if allowUncached is true.
 func (m *Manager) ResolveOrQueueFile(ctx context.Context, magnet, infoHash, filePath string, allowUncached bool) (ResolveResult, error) {
-	if !m.Enabled() {
+	cl := m.getClient()
+	if cl == nil || !cl.Enabled() {
 		return ResolveResult{}, nil
 	}
-	return m.client.ResolveOrQueueFile(ctx, magnet, infoHash, filePath, allowUncached)
+	return cl.ResolveOrQueueFile(ctx, magnet, infoHash, filePath, allowUncached)
 }
 
 // ListUserTorrents returns all user torrents from the Debrid provider.
 func (m *Manager) ListUserTorrents(ctx context.Context) ([]UserTorrent, error) {
-	if !m.Enabled() {
+	cl := m.getClient()
+	if cl == nil || !cl.Enabled() {
 		return nil, nil
 	}
-	return m.client.ListUserTorrents(ctx)
+	return cl.ListUserTorrents(ctx)
 }

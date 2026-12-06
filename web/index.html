@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Komabox Admin</title>
+  <link rel="stylesheet" href="/app.css" />
+</head>
+<body>
+  <div class="layout">
+    <aside class="sidebar">
+      <div class="brand">
+        <span class="brand-dot"></span>
+        <div>
+          <h1>Komabox</h1>
+          <small id="tierBadge">Loading...</small>
+        </div>
+      </div>
+      <nav class="nav">
+        <button class="nav-btn active" data-view="downloads">Downloads &amp; Queue</button>
+        <button class="nav-btn" data-view="mappings">Catalog &amp; Mappings</button>
+        <button class="nav-btn" data-view="storage">Storage &amp; Cache</button>
+        <button class="nav-btn" data-view="settings">Settings &amp; Extensions</button>
+      </nav>
+      <div class="sidebar-footer">
+        <div id="authStatus" class="muted"></div>
+        <button id="tokenBtn" class="btn btn-secondary btn-sm">API Token</button>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <h2 id="viewTitle">Downloads &amp; Queue</h2>
+        <div class="topbar-actions">
+          <span id="toast" class="toast hidden"></span>
+          <button id="refreshBtn" class="btn btn-secondary btn-sm">Refresh</button>
+        </div>
+      </header>
+
+      <!-- View 1: Downloads & Queue -->
+      <section id="view-downloads" class="view active">
+        <div class="card">
+          <div class="card-header">
+            <h3>P2P Torrents</h3>
+            <span class="muted" id="p2pSummary">0 active</span>
+          </div>
+          <div id="p2pList" class="stack"></div>
+        </div>
+        <div class="card">
+          <div class="card-header">
+            <h3>Debrid Queue &amp; Library</h3>
+            <span class="muted" id="debridSummary">Not configured</span>
+          </div>
+          <div id="debridList" class="stack"></div>
+        </div>
+      </section>
+
+      <!-- View 2: Catalog & Mappings -->
+      <section id="view-mappings" class="view">
+        <div class="card">
+          <div class="card-header">
+            <h3>Search AniList &amp; Override Mapping</h3>
+          </div>
+          <div class="form-row">
+            <input id="overrideNormInput" type="text" placeholder="Normalized Nyaa key (e.g. sample series)" />
+            <input id="overrideAnilistInput" type="number" placeholder="AniList ID" />
+            <input id="overrideCoverInput" type="text" placeholder="Optional custom cover URL" />
+            <button id="saveMappingBtn" class="btn btn-primary">Save Override</button>
+          </div>
+          <div class="form-row" style="margin-top:10px">
+            <input id="anilistSearchInput" type="text" placeholder="Search AniList manga title..." />
+            <button id="anilistSearchBtn" class="btn btn-secondary">Search AniList</button>
+          </div>
+          <div id="anilistResults" class="grid" style="margin-top:12px"></div>
+        </div>
+        <div class="card">
+          <div class="card-header">
+            <h3>Series Mappings</h3>
+          </div>
+          <div id="mappingsList" class="stack"></div>
+        </div>
+      </section>
+
+      <!-- View 3: Storage & Cache -->
+      <section id="view-storage" class="view">
+        <div class="card">
+          <div class="card-header">
+            <h3>Permanent Storage (Non-Evictable)</h3>
+            <button id="scanPermBtn" class="btn btn-primary btn-sm">Rescan &amp; Adopt</button>
+          </div>
+          <div id="permStatus" class="kv-grid"></div>
+        </div>
+        <div class="card">
+          <div class="card-header">
+            <h3>Cache Quota &amp; Statistics</h3>
+          </div>
+          <div id="cacheQuotaWrap" style="margin-bottom:16px"></div>
+          <div id="cacheStats" class="kv-grid"></div>
+          <div class="actions-row" style="margin-top:16px">
+            <button class="btn btn-secondary btn-sm purge-btn" data-scope="nyaa">Purge Nyaa Query Cache</button>
+            <button class="btn btn-secondary btn-sm purge-btn" data-scope="metadata">Purge AniList Cache</button>
+            <button class="btn btn-secondary btn-sm purge-btn" data-scope="debrid">Purge Debrid Cache</button>
+            <button class="btn btn-danger btn-sm purge-btn" data-scope="p2p_cache">Evict Unpinned Cache Torrents</button>
+            <button class="btn btn-danger btn-sm purge-btn" data-scope="all">Purge All Caches</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- View 4: Settings & Extensions -->
+      <section id="view-settings" class="view">
+        <div class="card">
+          <div class="card-header">
+            <h3>Extension Repositories</h3>
+          </div>
+          <div id="repoLinks" class="stack"></div>
+        </div>
+        <div class="card">
+          <div class="card-header">
+            <h3>Runtime Configuration</h3>
+            <button id="saveSettingsBtn" class="btn btn-primary btn-sm">Save Settings</button>
+          </div>
+          <form id="settingsForm" class="settings-grid">
+            <label>Nyaa Mirror URL
+              <input name="nyaaUrl" type="text" placeholder="https://nyaa.si" />
+            </label>
+            <label>Default Uncached Policy
+              <select name="defaultUncachedPolicy">
+                <option value="p2p">P2P Fallback (stream cached from Debrid, uncached via P2P)</option>
+                <option value="debrid">Debrid-Only (queue uncached on Debrid; no P2P swarm)</option>
+                <option value="hide">Hide Uncached (cached/local only)</option>
+              </select>
+            </label>
+            <label>Permanent Storage Directory (optional; disables cache LRU when set)
+              <input name="permanentStorageDir" type="text" placeholder="/library" />
+            </label>
+            <label>TorBox API Key (leave blank to keep current)
+              <input name="torboxApiKey" type="password" placeholder="Optional TorBox API Key" />
+            </label>
+            <label>Cache Disk Quota (GiB)
+              <input name="p2pDiskQuotaGiB" type="number" step="0.5" min="0.5" />
+            </label>
+            <label>Cache Seed Ratio (0 = unlimited)
+              <input name="p2pSeedRatio" type="number" step="0.1" min="0" />
+            </label>
+            <label>Cache Max Seed Hours (0 = unlimited)
+              <input name="p2pSeedMaxHours" type="number" step="1" min="0" />
+            </label>
+            <label>Permanent Seed Ratio (0 = unlimited)
+              <input name="permanentSeedRatio" type="number" step="0.1" min="0" />
+            </label>
+            <label>Permanent Max Seed Hours (0 = unlimited)
+              <input name="permanentSeedMaxHours" type="number" step="1" min="0" />
+            </label>
+            <label>Max Upload Rate (KiB/s, 0 = unlimited)
+              <input name="p2pMaxUploadKiB" type="number" step="64" min="0" />
+            </label>
+            <label>Max Download Rate (KiB/s, 0 = unlimited)
+              <input name="p2pMaxDownloadKiB" type="number" step="64" min="0" />
+            </label>
+            <label>API Token (leave blank to keep current)
+              <input name="apiToken" type="password" placeholder="Optional bearer token" />
+            </label>
+          </form>
+        </div>
+      </section>
+    </main>
+  </div>
+  <script src="/app.js"></script>
+</body>
+</html>

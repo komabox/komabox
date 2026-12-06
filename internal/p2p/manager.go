@@ -73,6 +73,70 @@ type Manager struct {
 	samples map[string]rateSample
 }
 
+// UpdateConfig updates runtime quota, seeding, and permanent storage settings safely.
+func (m *Manager) UpdateConfig(cfg config.Config) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if cfg.HasPermanentStorage() && (m.permStorage == nil || m.cfg.PermanentStorageDir != cfg.PermanentStorageDir) {
+		if err := os.MkdirAll(cfg.PermanentStorageDir, 0o755); err == nil {
+			newPerm := storage.NewFileOpts(storage.NewFileClientOpts{
+				ClientBaseDir: cfg.PermanentStorageDir,
+				DisableMmap:   true,
+				UsePartFiles:  g.Some(true),
+			})
+			if m.permStorage != nil {
+				_ = m.permStorage.Close()
+			}
+			m.permStorage = newPerm
+		}
+	}
+	m.cfg = cfg
+}
+
+// SetSelectedFiles updates which files inside a multi-file torrent are actively downloaded.
+func (m *Manager) SetSelectedFiles(ctx context.Context, infoHash string, selected []int) error {
+	hash := strings.ToLower(strings.TrimSpace(infoHash))
+	want := make(map[int]bool, len(selected))
+	for _, idx := range selected {
+		want[idx] = true
+	}
+	for _, t := range m.client.Torrents() {
+		if strings.EqualFold(t.InfoHash().HexString(), hash) {
+			files := t.Files()
+			for i, f := range files {
+				if want[i] {
+					f.SetPriority(torrent.PiecePriorityNormal)
+				} else {
+					f.SetPriority(torrent.PiecePriorityNone)
+				}
+			}
+			break
+		}
+	}
+	rec, err := m.store.GetP2PTorrent(ctx, hash)
+	if err != nil || rec == nil {
+		return fmt.Errorf("torrent %s not found", hash)
+	}
+	rec.SelectedFiles = selected
+	return m.store.UpsertP2PTorrent(ctx, *rec)
+}
+
+// PurgeCacheTorrents evicts all unpinned cache-tier torrents and removes their cached files.
+// Permanent-tier and pinned torrents are never touched.
+func (m *Manager) PurgeCacheTorrents(ctx context.Context) (int, error) {
+	evictable, err := m.store.ListEvictableCacheTorrents(ctx)
+	if err != nil {
+		return 0, err
+	}
+	removed := 0
+	for _, r := range evictable {
+		if err := m.RemoveTorrent(ctx, r.InfoHash, true); err == nil {
+			removed++
+		}
+	}
+	return removed, nil
+}
+
 // NewManager initializes the embedded BitTorrent client and storage backends.
 func NewManager(cfg config.Config, st *store.Store, opts Options) (*Manager, error) {
 	if err := os.MkdirAll(cfg.TorrentDir, 0o755); err != nil {

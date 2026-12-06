@@ -14,6 +14,7 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/net/html"
@@ -26,6 +27,7 @@ const (
 
 // Client queries Nyaa HTML/RSS endpoints and fetches .torrent metainfo files.
 type Client struct {
+	mu        sync.RWMutex
 	baseURL   string
 	userAgent string
 	http      *http.Client
@@ -47,6 +49,23 @@ func NewClient(baseURL, userAgent string, httpClient *http.Client) *Client {
 		userAgent: userAgent,
 		http:      httpClient,
 	}
+}
+
+// SetBaseURL updates the configured Nyaa mirror URL at runtime.
+func (c *Client) SetBaseURL(baseURL string) {
+	trimmed := strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	if trimmed == "" {
+		trimmed = "https://nyaa.si"
+	}
+	c.mu.Lock()
+	c.baseURL = trimmed
+	c.mu.Unlock()
+}
+
+func (c *Client) getBaseURL() string {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.baseURL
 }
 
 // Search queries Nyaa via HTML first and automatically falls back to RSS if HTML scraping fails.
@@ -79,13 +98,14 @@ func (c *Client) SearchHTML(ctx context.Context, q SearchQuery) (SearchResult, e
 	params.Set("o", "desc")
 	params.Set("p", strconv.Itoa(page))
 
-	endpoint := c.baseURL + "/?" + params.Encode()
+	base := c.getBaseURL()
+	endpoint := base + "/?" + params.Encode()
 	body, err := c.fetchBytes(ctx, endpoint, "text/html,application/xhtml+xml", maxHTMLBodyBytes)
 	if err != nil {
 		return SearchResult{}, err
 	}
 
-	torrents, hasNext, err := ParseHTML(body, c.baseURL)
+	torrents, hasNext, err := ParseHTML(body, base)
 	if err != nil {
 		return SearchResult{}, err
 	}
@@ -109,13 +129,14 @@ func (c *Client) SearchRSS(ctx context.Context, q SearchQuery) (SearchResult, er
 	params.Set("s", sortKey)
 	params.Set("o", "desc")
 
-	endpoint := c.baseURL + "/?" + params.Encode()
+	base := c.getBaseURL()
+	endpoint := base + "/?" + params.Encode()
 	body, err := c.fetchBytes(ctx, endpoint, "application/rss+xml, application/xml, text/xml", maxHTMLBodyBytes)
 	if err != nil {
 		return SearchResult{}, err
 	}
 
-	torrents, err := ParseRSS(body, c.baseURL, cat)
+	torrents, err := ParseRSS(body, base, cat)
 	if err != nil {
 		return SearchResult{}, err
 	}
@@ -182,9 +203,9 @@ func (c *Client) resolveURL(raw string) string {
 		return trimmed
 	}
 	if strings.HasPrefix(trimmed, "/") {
-		return c.baseURL + trimmed
+		return c.getBaseURL() + trimmed
 	}
-	return c.baseURL + "/" + trimmed
+	return c.getBaseURL() + "/" + trimmed
 }
 
 // ParseHTML parses a Nyaa HTML search/browse page into torrents and pagination info.

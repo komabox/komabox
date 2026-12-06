@@ -1,4 +1,4 @@
-// Package api implements the HTTP router, authentication middleware, and REST handlers for Komabox.
+// Package api implements the HTTP router, authentication middleware, Admin API, repo host, and REST handlers for Komabox.
 package api
 
 import (
@@ -8,46 +8,124 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/eridil3/komabox/internal/catalog"
 	"github.com/eridil3/komabox/internal/config"
+	"github.com/eridil3/komabox/internal/debrid"
+	"github.com/eridil3/komabox/internal/metadata"
 	"github.com/eridil3/komabox/internal/nyaa"
+	"github.com/eridil3/komabox/internal/p2p"
 	"github.com/eridil3/komabox/internal/store"
 	"github.com/eridil3/komabox/internal/stream"
 )
 
-// Server holds dependencies for the Komabox HTTP API.
+// Dependencies bundles all backend services exposed by the HTTP router.
+type Dependencies struct {
+	Config     config.Config
+	Store      *store.Store
+	Catalog    *catalog.Service
+	Stream     *stream.Engine
+	Nyaa       *nyaa.Client
+	Metadata   metadata.MetadataEnricher
+	Debrid     *debrid.Manager
+	P2P        *p2p.Manager
+	HTTPClient *http.Client
+	WebHandler http.Handler
+}
+
+// Server holds dependencies and mutable runtime config for the Komabox HTTP API.
 type Server struct {
+	mu        sync.RWMutex
 	cfg       config.Config
 	store     *store.Store
 	catalog   *catalog.Service
 	stream    *stream.Engine
+	nyaa      *nyaa.Client
+	metadata  metadata.MetadataEnricher
+	debrid    *debrid.Manager
+	p2p       *p2p.Manager
+	http      *http.Client
 	startedAt time.Time
 }
 
-// NewRouter constructs the HTTP handler with all registered Komabox routes.
+// NewRouter constructs the HTTP handler with REST API routes (used by tests and simple wiring).
 func NewRouter(cfg config.Config, st *store.Store, cat *catalog.Service, streamEngine *stream.Engine) http.Handler {
+	return NewRouterWithDeps(Dependencies{
+		Config:  cfg,
+		Store:   st,
+		Catalog: cat,
+		Stream:  streamEngine,
+	})
+}
+
+// NewRouterWithDeps constructs the full HTTP handler including Admin API, extension repo host, and Web UI.
+func NewRouterWithDeps(deps Dependencies) http.Handler {
 	s := &Server{
-		cfg:       cfg,
-		store:     st,
-		catalog:   cat,
-		stream:    streamEngine,
+		cfg:       deps.Config,
+		store:     deps.Store,
+		catalog:   deps.Catalog,
+		stream:    deps.Stream,
+		nyaa:      deps.Nyaa,
+		metadata:  deps.Metadata,
+		debrid:    deps.Debrid,
+		p2p:       deps.P2P,
+		http:      deps.HTTPClient,
 		startedAt: time.Now().UTC(),
 	}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", s.handleHealthz)
+
+	// Extension client API v1.
 	mux.HandleFunc("GET /api/v1/browse", s.withAuth(s.handleBrowse))
 	mux.HandleFunc("GET /api/v1/search", s.withAuth(s.handleSearch))
 	mux.HandleFunc("GET /api/v1/manga/{seriesId}", s.withAuth(s.handleGetManga))
 	mux.HandleFunc("GET /api/v1/manga/{seriesId}/releases", s.withAuth(s.handleGetReleases))
 	mux.HandleFunc("GET /api/v1/stream/{releaseToken}/pages", s.withAuth(s.handleStreamPages))
 	mux.HandleFunc("GET /api/v1/stream/{releaseToken}/pages/{pageIndex}", s.withAuth(s.handleStreamPage))
+
+	// Extension repository host.
+	mux.HandleFunc("GET /repo/{client}/{path...}", s.handleRepoFile)
+
+	// Admin dashboard API.
+	mux.HandleFunc("GET /admin/api/overview", s.withAuth(s.handleAdminOverview))
+	mux.HandleFunc("GET /admin/api/downloads", s.withAuth(s.handleAdminDownloads))
+	mux.HandleFunc("POST /admin/api/downloads/{infoHash}/pause", s.withAuth(s.handleAdminPause))
+	mux.HandleFunc("POST /admin/api/downloads/{infoHash}/resume", s.withAuth(s.handleAdminResume))
+	mux.HandleFunc("POST /admin/api/downloads/{infoHash}/pin", s.withAuth(s.handleAdminPin))
+	mux.HandleFunc("PUT /admin/api/downloads/{infoHash}/files", s.withAuth(s.handleAdminSetFiles))
+	mux.HandleFunc("DELETE /admin/api/downloads/{infoHash}", s.withAuth(s.handleAdminRemove))
+	mux.HandleFunc("POST /admin/api/storage/scan", s.withAuth(s.handleAdminStorageScan))
+	mux.HandleFunc("POST /admin/api/cache/purge", s.withAuth(s.handleAdminCachePurge))
+	mux.HandleFunc("GET /admin/api/mappings", s.withAuth(s.handleAdminListMappings))
+	mux.HandleFunc("PUT /admin/api/mappings", s.withAuth(s.handleAdminUpsertMapping))
+	mux.HandleFunc("DELETE /admin/api/mappings/{normalizedTitle}", s.withAuth(s.handleAdminDeleteMapping))
+	mux.HandleFunc("GET /admin/api/anilist/search", s.withAuth(s.handleAdminAniListSearch))
+	mux.HandleFunc("GET /admin/api/settings", s.withAuth(s.handleAdminGetSettings))
+	mux.HandleFunc("PUT /admin/api/settings", s.withAuth(s.handleAdminUpdateSettings))
+
+	if deps.WebHandler != nil {
+		mux.Handle("GET /", deps.WebHandler)
+	}
 	return mux
 }
 
+func (s *Server) getConfig() config.Config {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.cfg
+}
+
+func (s *Server) setConfig(cfg config.Config) {
+	s.mu.Lock()
+	s.cfg = cfg
+	s.mu.Unlock()
+}
+
 func (s *Server) handleHealthz(w http.ResponseWriter, r *http.Request) {
+	cfg := s.getConfig()
 	status := http.StatusOK
 	dbState := "ok"
 	if err := s.store.Ping(r.Context()); err != nil {
@@ -58,9 +136,9 @@ func (s *Server) handleHealthz(w http.ResponseWriter, r *http.Request) {
 		"service":          "komabox",
 		"status":           dbState,
 		"uptimeSec":        int64(time.Since(s.startedAt).Seconds()),
-		"nyaaUrl":          s.cfg.NyaaURL,
-		"storageTier":      s.cfg.ActiveStorageTier(),
-		"permanentStorage": s.cfg.HasPermanentStorage(),
+		"nyaaUrl":          cfg.NyaaURL,
+		"storageTier":      cfg.ActiveStorageTier(),
+		"permanentStorage": cfg.HasPermanentStorage(),
 	})
 }
 
@@ -103,11 +181,12 @@ func (s *Server) handleGetManga(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleGetReleases(w http.ResponseWriter, r *http.Request) {
+	cfg := s.getConfig()
 	seriesID := r.PathValue("seriesId")
 	q := r.URL.Query()
 	policy := q.Get("uncached")
 	if strings.TrimSpace(policy) == "" {
-		policy = s.cfg.DefaultUncachedPolicy
+		policy = cfg.DefaultUncachedPolicy
 	}
 	releases, err := s.catalog.GetReleases(r.Context(), seriesID, catalog.ReleasesOptions{
 		UncachedPolicy: policy,
@@ -169,12 +248,13 @@ func (s *Server) handleStreamPage(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) withAuth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if s.cfg.APIToken == "" {
+		apiToken := s.getConfig().APIToken
+		if apiToken == "" {
 			next(w, r)
 			return
 		}
 		token := extractToken(r)
-		if len(token) == 0 || subtle.ConstantTimeCompare([]byte(token), []byte(s.cfg.APIToken)) != 1 {
+		if len(token) == 0 || subtle.ConstantTimeCompare([]byte(token), []byte(apiToken)) != 1 {
 			writeError(w, http.StatusUnauthorized, "unauthorized")
 			return
 		}

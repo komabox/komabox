@@ -20,6 +20,7 @@ import (
 	"github.com/eridil3/komabox/internal/p2p"
 	"github.com/eridil3/komabox/internal/store"
 	"github.com/eridil3/komabox/internal/stream"
+	"github.com/eridil3/komabox/web"
 )
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
@@ -187,5 +188,84 @@ func TestStreamRoutesWithPermanentStorage(t *testing.T) {
 	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/stream/"+tok+"/pages/0", nil))
 	if rec.Code != http.StatusOK || rec.Body.String() != "sample-jpg-bytes" {
 		t.Fatalf("unexpected page 0 response: code=%d body=%q", rec.Code, rec.Body.String())
+	}
+}
+
+func TestAdminAPIRepoHostAndWebUI(t *testing.T) {
+	tmp := t.TempDir()
+	st, err := store.Open(filepath.Join(tmp, "admin.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	repoMihon := filepath.Join(tmp, "repo", "mihon")
+	_ = os.MkdirAll(repoMihon, 0o755)
+	_ = os.WriteFile(filepath.Join(repoMihon, "index.min.json"), []byte(`{"baseUrl":"__BASE_URL__/repo/mihon"}`), 0o644)
+
+	cfg := config.Load()
+	cfg.TorrentDir = filepath.Join(tmp, "cache")
+	cfg.RepoDir = filepath.Join(tmp, "repo")
+
+	p2pMgr, err := p2p.NewManager(cfg, st, p2p.Options{DisableNetwork: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p2pMgr.Close()
+
+	nyaaClient := nyaa.NewClient("https://mirror.example.test", "komabox-test/0.1", nil)
+	debMgr := debrid.NewManager(nil, st)
+	eng := stream.NewEngine(cfg, st, debMgr, p2pMgr, nil)
+	defer eng.Close()
+
+	router := NewRouterWithDeps(Dependencies{
+		Config:     cfg,
+		Store:      st,
+		Catalog:    catalog.NewService(st, nyaaClient, stubEnricher{}),
+		Stream:     eng,
+		Nyaa:       nyaaClient,
+		Metadata:   stubEnricher{},
+		Debrid:     debMgr,
+		P2P:        p2pMgr,
+		WebHandler: web.Handler(),
+	})
+
+	// Embedded Web UI index.
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+	if rec.Code != http.StatusOK || !bytes.Contains(rec.Body.Bytes(), []byte("Komabox Admin")) {
+		t.Fatalf("expected Web Admin UI HTML, got code=%d", rec.Code)
+	}
+
+	// Repo host __BASE_URL__ replacement.
+	req := httptest.NewRequest(http.MethodGet, "/repo/mihon/index.min.json", nil)
+	req.Host = "komabox.local:8080"
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !bytes.Contains(rec.Body.Bytes(), []byte("http://komabox.local:8080/repo/mihon")) {
+		t.Fatalf("unexpected repo index response: code=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	// Admin settings hot-update.
+	putReq := httptest.NewRequest(http.MethodPut, "/admin/api/settings", bytes.NewBufferString(`{"nyaaUrl":"https://mirror2.example.test","defaultUncachedPolicy":"hide","permanentStorageDir":"`+filepath.Join(tmp, "perm")+`"}`))
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, putReq)
+	if rec.Code != http.StatusOK || !bytes.Contains(rec.Body.Bytes(), []byte("mirror2.example.test")) {
+		t.Fatalf("unexpected settings update response: code=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	// Admin mapping override.
+	mapReq := httptest.NewRequest(http.MethodPut, "/admin/api/mappings", bytes.NewBufferString(`{"normalizedTitle":"sample series","anilistId":777}`))
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, mapReq)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on mapping override, got %d body=%s", rec.Code, rec.Body.String())
+	}
+
+	// Admin overview.
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/admin/api/overview", nil))
+	if rec.Code != http.StatusOK || !bytes.Contains(rec.Body.Bytes(), []byte(`"permanentStorage":true`)) {
+		t.Fatalf("unexpected overview response: code=%d body=%s", rec.Code, rec.Body.String())
 	}
 }

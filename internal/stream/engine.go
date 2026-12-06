@@ -12,6 +12,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/eridil3/komabox/internal/archive"
@@ -49,6 +50,7 @@ type PagesResult struct {
 
 // Engine resolves release tokens across local/permanent storage, Debrid, and P2P.
 type Engine struct {
+	mu          sync.RWMutex
 	cfg         config.Config
 	store       *store.Store
 	debrid      *debrid.Manager
@@ -56,6 +58,19 @@ type Engine struct {
 	archives    *archive.Cache
 	http        *http.Client
 	graceWindow time.Duration
+}
+
+// UpdateConfig refreshes the stream engine's active runtime configuration.
+func (e *Engine) UpdateConfig(cfg config.Config) {
+	e.mu.Lock()
+	e.cfg = cfg
+	e.mu.Unlock()
+}
+
+func (e *Engine) getConfig() config.Config {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return e.cfg
 }
 
 // NewEngine constructs a streaming Engine.
@@ -154,7 +169,8 @@ func (e *Engine) resolveArchive(ctx context.Context, releaseToken, uncachedOverr
 		return nil, placeholder.Status{}, err
 	}
 
-	policy := e.cfg.DefaultUncachedPolicy
+	cfg := e.getConfig()
+	policy := cfg.DefaultUncachedPolicy
 	if strings.TrimSpace(uncachedOverride) != "" {
 		policy = config.NormalizeUncachedPolicy(uncachedOverride)
 	}
@@ -258,7 +274,7 @@ func (e *Engine) openDebridURL(ctx context.Context, infoHash, filePath, cdnURL s
 		if baseName == "" || baseName == "." {
 			baseName = infoHash + ".cbr"
 		}
-		dst := filepath.Join(e.cfg.TorrentDir, "debrid", infoHash, baseName)
+		dst := filepath.Join(e.getConfig().TorrentDir, "debrid", infoHash, baseName)
 		if _, err := os.Stat(dst); err != nil {
 			if dlErr := archive.DownloadToFile(ctx, e.http, cdnURL, dst); dlErr != nil {
 				return nil, fmt.Errorf("download debrid rar archive: %w", dlErr)

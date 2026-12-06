@@ -1,0 +1,441 @@
+package api
+
+import (
+	"encoding/json"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/eridil3/komabox/internal/config"
+	"github.com/eridil3/komabox/internal/debrid"
+	"github.com/eridil3/komabox/internal/p2p"
+	"github.com/eridil3/komabox/internal/store"
+)
+
+type downloadView struct {
+	p2p.TransferStatus
+	SelectedFiles []int                     `json:"selectedFiles"`
+	Files         []store.TorrentFileRecord `json:"files,omitempty"`
+}
+
+type mappingView struct {
+	store.TitleMappingRecord
+	MatchedTitle string `json:"matchedTitle,omitempty"`
+	MatchedCover string `json:"matchedCover,omitempty"`
+}
+
+func (s *Server) handleAdminOverview(w http.ResponseWriter, r *http.Request) {
+	cfg := s.getConfig()
+	stats, err := s.store.GetCacheStats(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	baseURL := s.resolveBaseURL(r)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"service":             "komabox",
+		"uptimeSec":           int64(time.Since(s.startedAt).Seconds()),
+		"storageTier":         cfg.ActiveStorageTier(),
+		"permanentStorage":    cfg.HasPermanentStorage(),
+		"permanentStorageDir": cfg.PermanentStorageDir,
+		"cacheDir":            cfg.TorrentDir,
+		"p2pDiskQuotaBytes":   cfg.P2PDiskQuotaBytes,
+		"debridProvider":      s.debridProviderName(),
+		"stats":               stats,
+		"repos": map[string]string{
+			"mihon":     baseURL + "/repo/mihon/index.min.json",
+			"aidoku":    baseURL + "/repo/aidoku/index.json",
+			"paperback": baseURL + "/repo/paperback/versioning.json",
+		},
+	})
+}
+
+func (s *Server) handleAdminDownloads(w http.ResponseWriter, r *http.Request) {
+	var p2pViews []downloadView
+	if s.p2p != nil {
+		statuses, err := s.p2p.ListStatus(r.Context())
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		for _, st := range statuses {
+			rec, _ := s.store.GetP2PTorrent(r.Context(), st.InfoHash)
+			files, _ := s.store.GetTorrentFiles(r.Context(), st.InfoHash)
+			var selected []int
+			if rec != nil {
+				selected = rec.SelectedFiles
+			}
+			p2pViews = append(p2pViews, downloadView{
+				TransferStatus: st,
+				SelectedFiles:  selected,
+				Files:          files,
+			})
+		}
+	}
+
+	var debTorrents []debrid.UserTorrent
+	var debErr string
+	if s.debrid != nil && s.debrid.Enabled() {
+		items, err := s.debrid.ListUserTorrents(r.Context())
+		if err != nil {
+			debErr = err.Error()
+		} else {
+			debTorrents = items
+		}
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"p2p":         p2pViews,
+		"debrid":      debTorrents,
+		"debridError": debErr,
+	})
+}
+
+func (s *Server) handleAdminPause(w http.ResponseWriter, r *http.Request) {
+	if s.p2p == nil {
+		writeError(w, http.StatusServiceUnavailable, "p2p engine unavailable")
+		return
+	}
+	if err := s.p2p.PauseTorrent(r.Context(), r.PathValue("infoHash")); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "paused"})
+}
+
+func (s *Server) handleAdminResume(w http.ResponseWriter, r *http.Request) {
+	if s.p2p == nil {
+		writeError(w, http.StatusServiceUnavailable, "p2p engine unavailable")
+		return
+	}
+	if err := s.p2p.ResumeTorrent(r.Context(), r.PathValue("infoHash")); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "resumed"})
+}
+
+func (s *Server) handleAdminPin(w http.ResponseWriter, r *http.Request) {
+	if s.p2p == nil {
+		writeError(w, http.StatusServiceUnavailable, "p2p engine unavailable")
+		return
+	}
+	var body struct {
+		Pinned bool `json:"pinned"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json body")
+		return
+	}
+	if err := s.p2p.SetPinned(r.Context(), r.PathValue("infoHash"), body.Pinned); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "pinned": body.Pinned})
+}
+
+func (s *Server) handleAdminSetFiles(w http.ResponseWriter, r *http.Request) {
+	if s.p2p == nil {
+		writeError(w, http.StatusServiceUnavailable, "p2p engine unavailable")
+		return
+	}
+	var body struct {
+		SelectedFiles []int `json:"selectedFiles"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json body")
+		return
+	}
+	if err := s.p2p.SetSelectedFiles(r.Context(), r.PathValue("infoHash"), body.SelectedFiles); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "selectedFiles": body.SelectedFiles})
+}
+
+func (s *Server) handleAdminRemove(w http.ResponseWriter, r *http.Request) {
+	if s.p2p == nil {
+		writeError(w, http.StatusServiceUnavailable, "p2p engine unavailable")
+		return
+	}
+	deleteFiles := strings.EqualFold(r.URL.Query().Get("deleteFiles"), "true")
+	// RemoveTorrent only deletes files inside cache tier; permanent storage files are never deleted.
+	if err := s.p2p.RemoveTorrent(r.Context(), r.PathValue("infoHash"), deleteFiles); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "removed"})
+}
+
+func (s *Server) handleAdminStorageScan(w http.ResponseWriter, r *http.Request) {
+	if s.p2p == nil {
+		writeError(w, http.StatusServiceUnavailable, "p2p engine unavailable")
+		return
+	}
+	res, err := s.p2p.ScanPermanentStorage(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handleAdminCachePurge(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Scope string `json:"scope"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json body")
+		return
+	}
+	scope := strings.ToLower(strings.TrimSpace(body.Scope))
+	if scope == "p2p_cache" || scope == "all" {
+		if s.p2p != nil {
+			if _, err := s.p2p.PurgeCacheTorrents(r.Context()); err != nil {
+				writeError(w, http.StatusInternalServerError, err.Error())
+				return
+			}
+		}
+		if scope == "p2p_cache" {
+			writeJSON(w, http.StatusOK, map[string]string{"purged": scope})
+			return
+		}
+	}
+	if err := s.store.PurgeCache(r.Context(), scope); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"purged": scope})
+}
+
+func (s *Server) handleAdminListMappings(w http.ResponseWriter, r *http.Request) {
+	rows, err := s.store.ListTitleMappings(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	now := time.Now().UTC()
+	out := make([]mappingView, 0, len(rows))
+	for _, m := range rows {
+		view := mappingView{TitleMappingRecord: m}
+		if m.AniListID > 0 {
+			if meta, _, metaErr := s.store.GetMetadata(r.Context(), m.AniListID, now); metaErr == nil && meta != nil {
+				view.MatchedTitle = meta.Title
+				view.MatchedCover = meta.CoverURL
+			}
+		}
+		out = append(out, view)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"mappings": out})
+}
+
+func (s *Server) handleAdminUpsertMapping(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		NormalizedTitle string `json:"normalizedTitle"`
+		AniListID       int    `json:"anilistId"`
+		CustomCoverURL  string `json:"customCoverUrl"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json body")
+		return
+	}
+	if strings.TrimSpace(body.NormalizedTitle) == "" {
+		writeError(w, http.StatusBadRequest, "normalizedTitle is required")
+		return
+	}
+	if body.AniListID > 0 && s.metadata != nil {
+		if meta, err := s.metadata.GetMangaByID(r.Context(), body.AniListID); err == nil {
+			_ = s.store.UpsertMetadata(r.Context(), store.MetadataRecord{
+				AniListID:   meta.AniListID,
+				Title:       meta.Title,
+				AltTitles:   meta.AltTitles,
+				CoverURL:    meta.CoverURL,
+				Description: meta.Description,
+				Genres:      meta.Genres,
+				Status:      meta.Status,
+				ExpiresAt:   time.Now().UTC().Add(24 * time.Hour).Unix(),
+			})
+		}
+	}
+	err := s.store.UpsertTitleMapping(r.Context(), store.TitleMappingRecord{
+		NormalizedTitle: body.NormalizedTitle,
+		AniListID:       body.AniListID,
+		ManualOverride:  true,
+		CustomCoverURL:  strings.TrimSpace(body.CustomCoverURL),
+		UpdatedAt:       time.Now().UTC().Unix(),
+	})
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "saved"})
+}
+
+func (s *Server) handleAdminDeleteMapping(w http.ResponseWriter, r *http.Request) {
+	norm := r.PathValue("normalizedTitle")
+	if err := s.store.DeleteTitleMapping(r.Context(), norm); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
+}
+
+func (s *Server) handleAdminAniListSearch(w http.ResponseWriter, r *http.Request) {
+	if s.metadata == nil {
+		writeError(w, http.StatusServiceUnavailable, "metadata enricher unavailable")
+		return
+	}
+	q := strings.TrimSpace(r.URL.Query().Get("q"))
+	items, err := s.metadata.SearchManga(r.Context(), q, 10)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"results": items})
+}
+
+func (s *Server) handleAdminGetSettings(w http.ResponseWriter, _ *http.Request) {
+	cfg := s.getConfig()
+	writeJSON(w, http.StatusOK, map[string]any{
+		"nyaaUrl":                     cfg.NyaaURL,
+		"defaultUncachedPolicy":       cfg.DefaultUncachedPolicy,
+		"permanentStorageDir":         cfg.PermanentStorageDir,
+		"p2pDiskQuotaBytes":           cfg.P2PDiskQuotaBytes,
+		"p2pSeedRatio":                cfg.P2PSeedRatio,
+		"p2pSeedMaxDurationSec":       int64(cfg.P2PSeedMaxDuration.Seconds()),
+		"permanentSeedRatio":          cfg.PermanentSeedRatio,
+		"permanentSeedMaxDurationSec": int64(cfg.PermanentSeedMaxDuration.Seconds()),
+		"p2pMaxUploadBps":             cfg.P2PMaxUploadBps,
+		"p2pMaxDownloadBps":           cfg.P2PMaxDownloadBps,
+		"hasTorboxApiKey":             cfg.TorBoxAPIKey != "",
+		"torboxApiKeyMasked":          maskSecret(cfg.TorBoxAPIKey),
+		"hasApiToken":                 cfg.APIToken != "",
+	})
+}
+
+func (s *Server) handleAdminUpdateSettings(w http.ResponseWriter, r *http.Request) {
+	var body config.RuntimeOverrides
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json body")
+		return
+	}
+
+	ctx := r.Context()
+	save := func(k string, v any) error {
+		return s.store.SetSetting(ctx, k, v)
+	}
+
+	if body.NyaaURL != nil {
+		if err := save("nyaa_url", strings.TrimRight(strings.TrimSpace(*body.NyaaURL), "/")); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
+	if body.DefaultUncachedPolicy != nil {
+		if err := save("default_uncached_policy", config.NormalizeUncachedPolicy(*body.DefaultUncachedPolicy)); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
+	if body.PermanentStorageDir != nil {
+		if err := save("permanent_storage_dir", strings.TrimSpace(*body.PermanentStorageDir)); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
+	if body.TorBoxAPIKey != nil {
+		if err := save("torbox_api_key", strings.TrimSpace(*body.TorBoxAPIKey)); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
+	if body.APIToken != nil {
+		if err := save("api_token", strings.TrimSpace(*body.APIToken)); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
+	if body.P2PDiskQuotaBytes != nil && *body.P2PDiskQuotaBytes > 0 {
+		if err := save("p2p_disk_quota_bytes", *body.P2PDiskQuotaBytes); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
+	if body.P2PSeedRatio != nil && *body.P2PSeedRatio >= 0 {
+		if err := save("p2p_seed_ratio", *body.P2PSeedRatio); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
+	if body.P2PSeedMaxDurationSec != nil && *body.P2PSeedMaxDurationSec >= 0 {
+		if err := save("p2p_seed_max_duration_sec", *body.P2PSeedMaxDurationSec); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
+	if body.PermanentSeedRatio != nil && *body.PermanentSeedRatio >= 0 {
+		if err := save("permanent_seed_ratio", *body.PermanentSeedRatio); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
+	if body.PermanentSeedMaxDurationSec != nil && *body.PermanentSeedMaxDurationSec >= 0 {
+		if err := save("permanent_seed_max_duration_sec", *body.PermanentSeedMaxDurationSec); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
+	if body.P2PMaxUploadBps != nil && *body.P2PMaxUploadBps >= 0 {
+		if err := save("p2p_max_upload_bps", *body.P2PMaxUploadBps); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
+	if body.P2PMaxDownloadBps != nil && *body.P2PMaxDownloadBps >= 0 {
+		if err := save("p2p_max_download_bps", *body.P2PMaxDownloadBps); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
+
+	allSettings, err := s.store.GetAllSettings(ctx)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	updatedCfg := config.Load().ApplySettings(allSettings)
+	s.setConfig(updatedCfg)
+
+	if s.nyaa != nil {
+		s.nyaa.SetBaseURL(updatedCfg.NyaaURL)
+	}
+	if s.debrid != nil {
+		s.debrid.SetClient(debrid.NewTorBoxClient(updatedCfg.TorBoxURL, updatedCfg.TorBoxAPIKey, updatedCfg.UserAgent, s.http))
+	}
+	if s.p2p != nil {
+		s.p2p.UpdateConfig(updatedCfg)
+	}
+	if s.stream != nil {
+		s.stream.UpdateConfig(updatedCfg)
+	}
+
+	s.handleAdminGetSettings(w, r)
+}
+
+func (s *Server) debridProviderName() string {
+	if s.debrid == nil || !s.debrid.Enabled() {
+		return ""
+	}
+	return s.debrid.ProviderName()
+}
+
+func maskSecret(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return ""
+	}
+	if len(s) <= 6 {
+		return "******"
+	}
+	return s[:3] + "..." + s[len(s)-3:]
+}

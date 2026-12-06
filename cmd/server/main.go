@@ -20,6 +20,7 @@ import (
 	"github.com/eridil3/komabox/internal/p2p"
 	"github.com/eridil3/komabox/internal/store"
 	"github.com/eridil3/komabox/internal/stream"
+	"github.com/eridil3/komabox/web"
 )
 
 func main() {
@@ -96,7 +97,18 @@ func main() {
 	streamEng := stream.NewEngine(cfg, st, debridMgr, p2pMgr, httpClient)
 	defer streamEng.Close()
 
-	handler := api.NewRouter(cfg, st, catalogSvc, streamEng)
+	handler := api.NewRouterWithDeps(api.Dependencies{
+		Config:     cfg,
+		Store:      st,
+		Catalog:    catalogSvc,
+		Stream:     streamEng,
+		Nyaa:       nyaaClient,
+		Metadata:   anilistClient,
+		Debrid:     debridMgr,
+		P2P:        p2pMgr,
+		HTTPClient: httpClient,
+		WebHandler: web.Handler(),
+	})
 
 	srv := &http.Server{
 		Addr:              cfg.Addr,

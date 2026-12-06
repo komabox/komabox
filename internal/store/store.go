@@ -96,6 +96,21 @@ type DebridCacheRecord struct {
 	ExpiresAt int64             `json:"expiresAt"`
 }
 
+// CacheStats summarizes SQLite cache row counts and P2P storage footprint.
+type CacheStats struct {
+	TorrentsCount      int64 `json:"torrentsCount"`
+	MetainfoCount      int64 `json:"metainfoCount"`
+	TorrentFilesCount  int64 `json:"torrentFilesCount"`
+	NyaaQueryCache     int64 `json:"nyaaQueryCacheCount"`
+	MetadataCacheCount int64 `json:"metadataCacheCount"`
+	DebridCacheCount   int64 `json:"debridCacheCount"`
+	TitleMappingsCount int64 `json:"titleMappingsCount"`
+	P2PCacheCount      int64 `json:"p2pCacheCount"`
+	P2PCacheBytes      int64 `json:"p2pCacheBytes"`
+	P2PPermanentCount  int64 `json:"p2pPermanentCount"`
+	P2PPermanentBytes  int64 `json:"p2pPermanentBytes"`
+}
+
 // Store wraps SQLite state operations.
 type Store struct {
 	db *sql.DB
@@ -1057,6 +1072,61 @@ ON CONFLICT(info_hash) DO UPDATE SET
 		}
 	}
 	return tx.Commit()
+}
+
+// GetCacheStats returns aggregate counts and byte totals across caches and P2P storage tiers.
+func (s *Store) GetCacheStats(ctx context.Context) (CacheStats, error) {
+	var st CacheStats
+	queries := []struct {
+		sql string
+		dst *int64
+	}{
+		{`SELECT COUNT(1) FROM torrents`, &st.TorrentsCount},
+		{`SELECT COUNT(1) FROM torrents WHERE raw_metainfo IS NOT NULL AND length(raw_metainfo) > 0`, &st.MetainfoCount},
+		{`SELECT COUNT(1) FROM torrent_files`, &st.TorrentFilesCount},
+		{`SELECT COUNT(1) FROM nyaa_query_cache`, &st.NyaaQueryCache},
+		{`SELECT COUNT(1) FROM metadata_cache`, &st.MetadataCacheCount},
+		{`SELECT COUNT(1) FROM debrid_cache`, &st.DebridCacheCount},
+		{`SELECT COUNT(1) FROM title_mappings`, &st.TitleMappingsCount},
+		{`SELECT COUNT(1) FROM p2p_torrents WHERE storage_tier = 'cache'`, &st.P2PCacheCount},
+		{`SELECT COALESCE(SUM(bytes_done), 0) FROM p2p_torrents WHERE storage_tier = 'cache'`, &st.P2PCacheBytes},
+		{`SELECT COUNT(1) FROM p2p_torrents WHERE storage_tier = 'permanent'`, &st.P2PPermanentCount},
+		{`SELECT COALESCE(SUM(bytes_done), 0) FROM p2p_torrents WHERE storage_tier = 'permanent'`, &st.P2PPermanentBytes},
+	}
+	for _, q := range queries {
+		if err := s.db.QueryRowContext(ctx, q.sql).Scan(q.dst); err != nil {
+			return st, err
+		}
+	}
+	return st, nil
+}
+
+// PurgeCache clears transient caches ("nyaa", "metadata", "debrid", or "all") without touching permanent storage or manual mappings.
+func (s *Store) PurgeCache(ctx context.Context, scope string) error {
+	switch strings.ToLower(strings.TrimSpace(scope)) {
+	case "nyaa":
+		_, err := s.db.ExecContext(ctx, `DELETE FROM nyaa_query_cache`)
+		return err
+	case "metadata":
+		_, err := s.db.ExecContext(ctx, `DELETE FROM metadata_cache`)
+		return err
+	case "debrid":
+		_, err := s.db.ExecContext(ctx, `DELETE FROM debrid_cache`)
+		return err
+	case "all", "all_caches":
+		for _, stmt := range []string{
+			`DELETE FROM nyaa_query_cache`,
+			`DELETE FROM metadata_cache`,
+			`DELETE FROM debrid_cache`,
+		} {
+			if _, err := s.db.ExecContext(ctx, stmt); err != nil {
+				return err
+			}
+		}
+		return nil
+	default:
+		return fmt.Errorf("unknown purge scope %q", scope)
+	}
 }
 
 func (s *Store) queryP2PTorrents(ctx context.Context, query string, args ...any) ([]P2PTorrentRecord, error) {

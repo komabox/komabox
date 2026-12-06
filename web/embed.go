@@ -1,4 +1,4 @@
-// Package web embeds the static 4-view Komabox Web Admin Dashboard assets.
+// Package web embeds the static Komabox Web Admin Dashboard, Catalog Browser/Reader, and API Explorer assets.
 package web
 
 import (

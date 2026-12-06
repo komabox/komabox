@@ -18,6 +18,8 @@
       </div>
       <nav class="nav">
         <button class="nav-btn active" data-view="downloads">Downloads &amp; Queue</button>
+        <button class="nav-btn" data-view="browse">Browse &amp; Reader</button>
+        <button class="nav-btn" data-view="explorer">API Explorer</button>
         <button class="nav-btn" data-view="mappings">Catalog &amp; Mappings</button>
         <button class="nav-btn" data-view="storage">Storage &amp; Cache</button>
         <button class="nav-btn" data-view="settings">Settings &amp; Extensions</button>
@@ -55,7 +57,242 @@
         </div>
       </section>
 
-      <!-- View 2: Catalog & Mappings -->
+      <!-- View 2: Browse & Reader Demo -->
+      <section id="view-browse" class="view">
+        <div class="card">
+          <div class="card-header">
+            <h3>Catalog Browse &amp; Search</h3>
+            <div class="actions-row">
+              <button id="browseHealthBtn" class="btn btn-secondary btn-sm">Health Check</button>
+              <button id="openBrowseInExplorerBtn" class="btn btn-secondary btn-sm">Inspect in API Explorer</button>
+            </div>
+          </div>
+          <form id="browseForm" class="form-row">
+            <input id="browseQueryInput" type="search" placeholder="Search Nyaa / manga title (leave empty to browse)..." />
+            <select id="browseCategorySelect" title="Nyaa Category">
+              <option value="3_1">English Literature (3_1)</option>
+              <option value="3_0">All Literature (3_0)</option>
+              <option value="3_2">Non-English Literature (3_2)</option>
+              <option value="3_3">Raw Literature (3_3)</option>
+            </select>
+            <select id="browseSortSelect" title="Sort Order">
+              <option value="seeders">Sort: Seeders</option>
+              <option value="id">Sort: Latest (id)</option>
+              <option value="leechers">Sort: Leechers</option>
+              <option value="downloads">Sort: Downloads</option>
+            </select>
+            <button id="browseSubmitBtn" type="submit" class="btn btn-primary">Browse / Search</button>
+          </form>
+          <div class="form-row" style="margin-top:10px">
+            <input id="directSeriesInput" type="text" placeholder="Or open seriesId directly (e.g. al:12345 or nyaa:sample-series)" />
+            <button id="directSeriesBtn" type="button" class="btn btn-secondary">Open Series</button>
+          </div>
+          <div id="browseMetaBar" class="browse-meta">
+            <div class="badges">
+              <span id="browseEndpointBadge" class="badge ext">GET /api/v1/browse</span>
+              <span id="browseSourceBadge" class="badge">source: -</span>
+              <span id="browseCountBadge" class="muted">0 series</span>
+            </div>
+            <div class="actions-row">
+              <button id="browsePrevBtn" type="button" class="btn btn-secondary btn-sm" disabled>Prev</button>
+              <span id="browsePageLabel" class="muted" style="align-self:center">Page 1</span>
+              <button id="browseNextBtn" type="button" class="btn btn-secondary btn-sm" disabled>Next</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Stage 1: Browse / Search Results Grid -->
+        <div id="browseResultsWrap" class="card">
+          <div class="card-header">
+            <h3>Series Results</h3>
+            <span class="muted">Click any series to view metadata &amp; releases</span>
+          </div>
+          <div id="browseSeriesGrid" class="series-grid">
+            <div class="muted">Loading catalog...</div>
+          </div>
+        </div>
+
+        <!-- Stage 2: Series Detail & Releases -->
+        <div id="browseDetailWrap" class="stack hidden">
+          <div class="card">
+            <div class="card-header">
+              <button id="backToBrowseBtn" type="button" class="btn btn-secondary btn-sm">&larr; Back to Results</button>
+              <div class="actions-row">
+                <button id="detailOverrideBtn" type="button" class="btn btn-secondary btn-sm">Override Mapping</button>
+                <button id="openSeriesInExplorerBtn" type="button" class="btn btn-secondary btn-sm">Inspect Series JSON</button>
+              </div>
+            </div>
+            <div id="seriesDetailContent"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h3 style="display:inline">Releases</h3>
+                <span id="releasesCount" class="muted" style="margin-left:8px"></span>
+              </div>
+              <div class="actions-row">
+                <select id="releasesUncachedSelect" class="compact-select" title="Uncached Policy">
+                  <option value="">Policy: Server Default</option>
+                  <option value="p2p">Policy: p2p</option>
+                  <option value="debrid">Policy: debrid</option>
+                  <option value="hide">Policy: hide</option>
+                </select>
+                <select id="releasesCategorySelect" class="compact-select" title="Category Filter">
+                  <option value="">Category: All</option>
+                  <option value="3_1">English (3_1)</option>
+                  <option value="3_0">All Lit (3_0)</option>
+                  <option value="3_2">Non-English (3_2)</option>
+                  <option value="3_3">Raw (3_3)</option>
+                </select>
+                <button id="reloadReleasesBtn" type="button" class="btn btn-secondary btn-sm">Reload</button>
+                <button id="openReleasesInExplorerBtn" type="button" class="btn btn-secondary btn-sm">JSON</button>
+              </div>
+            </div>
+            <div id="releasesList" class="stack"></div>
+          </div>
+        </div>
+
+        <!-- Stage 3: Live Stream Reader -->
+        <div id="browseReaderWrap" class="card hidden">
+          <div class="card-header">
+            <div class="actions-row" style="align-items:center">
+              <button id="backToReleasesBtn" type="button" class="btn btn-secondary btn-sm">&larr; Back to Releases</button>
+              <h3 id="readerTitle">Reader</h3>
+            </div>
+            <div class="actions-row">
+              <button id="copyReleaseTokenBtn" type="button" class="btn btn-secondary btn-sm">Copy Token</button>
+              <button id="openStreamInExplorerBtn" type="button" class="btn btn-secondary btn-sm">Inspect Stream JSON</button>
+            </div>
+          </div>
+          <div id="readerStatusBadges" class="badges" style="margin-bottom:10px"></div>
+          <div id="readerPlaceholderBanner" class="placeholder-banner hidden">
+            <div>
+              <strong>Transfer in progress (live PNG placeholder active)</strong>
+              <div id="readerPlaceholderInfo" class="muted">Komabox serves a live status PNG on page 0 until the archive is ready.</div>
+            </div>
+            <div class="actions-row" style="align-items:center">
+              <label class="inline-check">
+                <input id="readerAutoPollCheck" type="checkbox" checked />
+                <span>Auto-poll (3s)</span>
+              </label>
+              <button id="readerCheckReadyBtn" type="button" class="btn btn-primary btn-sm">Check Ready Now</button>
+            </div>
+          </div>
+          <div class="reader-toolbar">
+            <div class="actions-row">
+              <button id="readerPrevBtn" type="button" class="btn btn-secondary btn-sm">Prev Page</button>
+              <select id="readerPageSelect" class="compact-select"></select>
+              <button id="readerNextBtn" type="button" class="btn btn-secondary btn-sm">Next Page</button>
+            </div>
+            <div class="actions-row">
+              <select id="readerModeSelect" class="compact-select" title="Reading Mode">
+                <option value="single">Mode: Single Page</option>
+                <option value="strip">Mode: Vertical Strip</option>
+              </select>
+              <select id="readerFitSelect" class="compact-select" title="Image Fit">
+                <option value="width">Fit: Width</option>
+                <option value="height">Fit: Height</option>
+                <option value="original">Fit: Original</option>
+              </select>
+              <button id="readerReloadImgBtn" type="button" class="btn btn-secondary btn-sm">Reload Image</button>
+            </div>
+          </div>
+          <div id="readerPageMeta" class="muted" style="margin-bottom:10px"></div>
+          <div id="readerViewport" class="reader-viewport"></div>
+        </div>
+      </section>
+
+      <!-- View 3: API Explorer -->
+      <section id="view-explorer" class="view">
+        <div class="card">
+          <div class="card-header">
+            <h3>Public Client API Explorer</h3>
+            <span class="muted">Selecting items in Browse &amp; Reader auto-fills IDs &amp; tokens here</span>
+          </div>
+          <div class="form-row">
+            <select id="apiEndpointSelect">
+              <option value="healthz">GET /healthz — Service health &amp; storage mode</option>
+              <option value="browse">GET /api/v1/browse — Browse grouped manga series</option>
+              <option value="search">GET /api/v1/search — Search Nyaa &amp; group series</option>
+              <option value="manga">GET /api/v1/manga/{seriesId} — Series metadata detail</option>
+              <option value="releases">GET /api/v1/manga/{seriesId}/releases — Expanded releases</option>
+              <option value="pages">GET /api/v1/stream/{releaseToken}/pages — Resolve archive pages</option>
+              <option value="page">GET /api/v1/stream/{releaseToken}/pages/{pageIndex} — Stream page image</option>
+            </select>
+            <button id="apiSendBtn" type="button" class="btn btn-primary">Send Request</button>
+          </div>
+
+          <div id="apiParamsGrid" class="settings-grid" style="margin-top:12px">
+            <label data-param="q">Query (q)
+              <input id="apiParamQ" type="text" placeholder="e.g. sample series" />
+            </label>
+            <label data-param="category">Category
+              <select id="apiParamCategory">
+                <option value="">Default / Any</option>
+                <option value="3_1">3_1 (English Literature)</option>
+                <option value="3_0">3_0 (All Literature)</option>
+                <option value="3_2">3_2 (Non-English)</option>
+                <option value="3_3">3_3 (Raw Literature)</option>
+              </select>
+            </label>
+            <label data-param="sort">Sort
+              <select id="apiParamSort">
+                <option value="seeders">seeders</option>
+                <option value="id">id (latest)</option>
+                <option value="leechers">leechers</option>
+                <option value="downloads">downloads</option>
+              </select>
+            </label>
+            <label data-param="page">Page
+              <input id="apiParamPage" type="number" min="1" value="1" />
+            </label>
+            <label data-param="seriesId">Series ID (seriesId)
+              <input id="apiParamSeriesId" type="text" placeholder="al:12345 or nyaa:sample-series" />
+            </label>
+            <label data-param="uncached">Uncached Policy
+              <select id="apiParamUncached">
+                <option value="">Server Default</option>
+                <option value="p2p">p2p</option>
+                <option value="debrid">debrid</option>
+                <option value="hide">hide</option>
+              </select>
+            </label>
+            <label data-param="releaseToken">Release Token (releaseToken)
+              <input id="apiParamReleaseToken" type="text" placeholder="Base64url releaseToken from /releases" />
+            </label>
+            <label data-param="pageIndex">Page Index (pageIndex)
+              <input id="apiParamPageIndex" type="number" min="0" value="0" />
+            </label>
+          </div>
+
+          <div class="curl-box">
+            <div class="item-top" style="margin-bottom:6px">
+              <span class="muted">Request Preview</span>
+              <div class="actions-row">
+                <button id="apiCopyUrlBtn" type="button" class="btn btn-secondary btn-sm">Copy URL</button>
+                <button id="apiCopyCurlBtn" type="button" class="btn btn-secondary btn-sm">Copy cURL</button>
+              </div>
+            </div>
+            <code id="apiCurlPreview"></code>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <div class="badges" style="margin-top:0">
+              <h3 style="margin-right:8px">Response</h3>
+              <span id="apiRespStatus" class="badge">Ready</span>
+              <span id="apiRespTime" class="badge">-</span>
+              <span id="apiRespType" class="badge">-</span>
+            </div>
+            <button id="apiCopyJsonBtn" type="button" class="btn btn-secondary btn-sm">Copy Body</button>
+          </div>
+          <div id="apiRespBody" class="muted">Click "Send Request" to inspect the live response.</div>
+        </div>
+      </section>
+
+      <!-- View 4: Catalog & Mappings -->
       <section id="view-mappings" class="view">
         <div class="card">
           <div class="card-header">
@@ -81,7 +318,7 @@
         </div>
       </section>
 
-      <!-- View 3: Storage & Cache -->
+      <!-- View 5: Storage & Cache -->
       <section id="view-storage" class="view">
         <div class="card">
           <div class="card-header">
@@ -106,7 +343,7 @@
         </div>
       </section>
 
-      <!-- View 4: Settings & Extensions -->
+      <!-- View 6: Settings & Extensions -->
       <section id="view-settings" class="view">
         <div class="card">
           <div class="card-header">

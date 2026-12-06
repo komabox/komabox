@@ -1,0 +1,168 @@
+package archive
+
+import (
+	"archive/zip"
+	"bytes"
+	"context"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"testing"
+)
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f(req)
+}
+
+func buildTestZIP(t *testing.T, files map[string][]byte) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for name, data := range files {
+		w, err := zw.Create(name)
+		if err != nil {
+			t.Fatalf("create zip entry %s: %v", name, err)
+		}
+		if _, err := w.Write(data); err != nil {
+			t.Fatalf("write zip entry %s: %v", name, err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatalf("close zip: %v", err)
+	}
+	return buf.Bytes()
+}
+
+func TestLocalZIPNaturalSortAndIgnoreMacOSX(t *testing.T) {
+	raw := buildTestZIP(t, map[string][]byte{
+		"__MACOSX/._1.jpg":    []byte("junk"),
+		"chapter/10.jpg":      []byte("page-10"),
+		"chapter/2.jpg":       []byte("page-2"),
+		"chapter/01.png":      []byte("page-1"),
+		"chapter/credits.txt": []byte("ignored"),
+	})
+
+	p := filepath.Join(t.TempDir(), "sample.cbz")
+	if err := os.WriteFile(p, raw, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	arc, err := OpenLocalZIP(p)
+	if err != nil {
+		t.Fatalf("OpenLocalZIP failed: %v", err)
+	}
+	defer arc.Close()
+
+	if arc.PageCount() != 3 {
+		t.Fatalf("expected 3 image pages, got %d", arc.PageCount())
+	}
+	expected := []struct {
+		name string
+		body string
+		ct   string
+	}{
+		{"01.png", "page-1", "image/png"},
+		{"2.jpg", "page-2", "image/jpeg"},
+		{"10.jpg", "page-10", "image/jpeg"},
+	}
+	for i, want := range expected {
+		rc, name, ct, err := arc.OpenPage(context.Background(), i)
+		if err != nil {
+			t.Fatalf("OpenPage(%d) failed: %v", i, err)
+		}
+		data, _ := io.ReadAll(rc)
+		_ = rc.Close()
+		if name != want.name || string(data) != want.body || ct != want.ct {
+			t.Fatalf("page %d = (%q, %q, %q), want (%q, %q, %q)", i, name, data, ct, want.name, want.body, want.ct)
+		}
+	}
+}
+
+func TestRemoteRangeZIP(t *testing.T) {
+	raw := buildTestZIP(t, map[string][]byte{
+		"001.jpg": bytes.Repeat([]byte("A"), 256),
+		"002.png": bytes.Repeat([]byte("B"), 256),
+	})
+
+	var rangeRequests atomic.Int32
+	client := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			if r.Method == http.MethodHead {
+				return &http.Response{
+					StatusCode:    http.StatusOK,
+					ContentLength: int64(len(raw)),
+					Header:        http.Header{"Accept-Ranges": []string{"bytes"}},
+					Body:          io.NopCloser(bytes.NewReader(nil)),
+				}, nil
+			}
+			rangeRequests.Add(1)
+			rng := strings.TrimPrefix(r.Header.Get("Range"), "bytes=")
+			parts := strings.SplitN(rng, "-", 2)
+			start, _ := strconv.Atoi(parts[0])
+			end, _ := strconv.Atoi(parts[1])
+			if end >= len(raw) {
+				end = len(raw) - 1
+			}
+			slice := raw[start : end+1]
+			return &http.Response{
+				StatusCode:    http.StatusPartialContent,
+				ContentLength: int64(len(slice)),
+				Header: http.Header{
+					"Content-Range": []string{fmt.Sprintf("bytes %d-%d/%d", start, end, len(raw))},
+				},
+				Body: io.NopCloser(bytes.NewReader(slice)),
+			}, nil
+		}),
+	}
+
+	arc, err := OpenRemoteZIP(context.Background(), client, "https://cdn.example.test/sample.cbz")
+	if err != nil {
+		t.Fatalf("OpenRemoteZIP failed: %v", err)
+	}
+	defer arc.Close()
+
+	if arc.PageCount() != 2 {
+		t.Fatalf("expected 2 pages, got %d", arc.PageCount())
+	}
+	rc, name, _, err := arc.OpenPage(context.Background(), 1)
+	if err != nil {
+		t.Fatalf("OpenPage(1) failed: %v", err)
+	}
+	data, _ := io.ReadAll(rc)
+	_ = rc.Close()
+	if name != "002.png" || !bytes.Equal(data, bytes.Repeat([]byte("B"), 256)) {
+		t.Fatalf("unexpected remote page 1: name=%q len=%d", name, len(data))
+	}
+	// Entire archive fits in 1 block (1 MiB), so only 1 Range GET should have been made.
+	if rangeRequests.Load() != 1 {
+		t.Fatalf("expected 1 cached block fetch, got %d", rangeRequests.Load())
+	}
+}
+
+func TestDirArchiveAndCache(t *testing.T) {
+	dir := t.TempDir()
+	_ = os.WriteFile(filepath.Join(dir, "10.webp"), []byte("w10"), 0o644)
+	_ = os.WriteFile(filepath.Join(dir, "2.webp"), []byte("w2"), 0o644)
+
+	arc, err := OpenDir(dir)
+	if err != nil {
+		t.Fatalf("OpenDir failed: %v", err)
+	}
+
+	cache := NewCache(1)
+	cache.Put("dir1", arc)
+	if got, ok := cache.Get("dir1"); !ok || got.PageCount() != 2 {
+		t.Fatalf("expected cached dir archive, ok=%v", ok)
+	}
+	if name, _ := arc.PageName(0); name != "2.webp" {
+		t.Fatalf("expected natural sort first page 2.webp, got %q", name)
+	}
+	cache.CloseAll()
+}

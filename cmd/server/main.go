@@ -14,9 +14,12 @@ import (
 	"github.com/eridil3/komabox/internal/api"
 	"github.com/eridil3/komabox/internal/catalog"
 	"github.com/eridil3/komabox/internal/config"
+	"github.com/eridil3/komabox/internal/debrid"
 	"github.com/eridil3/komabox/internal/metadata"
 	"github.com/eridil3/komabox/internal/nyaa"
+	"github.com/eridil3/komabox/internal/p2p"
 	"github.com/eridil3/komabox/internal/store"
+	"github.com/eridil3/komabox/internal/stream"
 )
 
 func main() {
@@ -62,8 +65,38 @@ func main() {
 	httpClient := &http.Client{Timeout: cfg.RequestTimeout}
 	nyaaClient := nyaa.NewClient(cfg.NyaaURL, cfg.UserAgent, httpClient)
 	anilistClient := metadata.NewAniListClient(cfg.AniListURL, cfg.UserAgent, httpClient)
+
+	torboxClient := debrid.NewTorBoxClient(cfg.TorBoxURL, cfg.TorBoxAPIKey, cfg.UserAgent, httpClient)
+	debridMgr := debrid.NewManager(torboxClient, st)
+
+	p2pMgr, err := p2p.NewManager(cfg, st, p2p.Options{})
+	if err != nil {
+		logger.Error("failed to initialize p2p manager", "err", err)
+		os.Exit(1)
+	}
+	defer func() {
+		if err := p2pMgr.Close(); err != nil {
+			logger.Error("failed to close p2p manager", "err", err)
+		}
+	}()
+
+	if cfg.HasPermanentStorage() {
+		scanRes, scanErr := p2pMgr.ScanPermanentStorage(ctx)
+		if scanErr != nil {
+			logger.Warn("permanent storage initial scan failed", "err", scanErr)
+		} else {
+			logger.Info("permanent storage scanned", "torrents", scanRes.ScannedTorrents, "adopted", scanRes.AdoptedEntries)
+		}
+	}
+	go p2pMgr.RunMaintenance(ctx)
+
 	catalogSvc := catalog.NewService(st, nyaaClient, anilistClient)
-	handler := api.NewRouter(cfg, st, catalogSvc)
+	catalogSvc.SetDebridChecker(debridMgr)
+
+	streamEng := stream.NewEngine(cfg, st, debridMgr, p2pMgr, httpClient)
+	defer streamEng.Close()
+
+	handler := api.NewRouter(cfg, st, catalogSvc, streamEng)
 
 	srv := &http.Server{
 		Addr:              cfg.Addr,

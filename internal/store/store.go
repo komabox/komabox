@@ -87,6 +87,15 @@ type TitleMappingRecord struct {
 	UpdatedAt       int64  `json:"updatedAt"`
 }
 
+// DebridCacheRecord stores cached Debrid torrent availability and file metadata.
+type DebridCacheRecord struct {
+	InfoHash  string            `json:"infoHash"`
+	Cached    bool              `json:"cached"`
+	FilesJSON json.RawMessage   `json:"filesJson"`
+	CDNURLs   map[string]string `json:"cdnUrls"`
+	ExpiresAt int64             `json:"expiresAt"`
+}
+
 // Store wraps SQLite state operations.
 type Store struct {
 	db *sql.DB
@@ -948,6 +957,106 @@ WHERE anilist_id = ?
 func (s *Store) DeleteTitleMapping(ctx context.Context, normalizedTitle string) error {
 	_, err := s.db.ExecContext(ctx, `DELETE FROM title_mappings WHERE normalized_title = ?`, strings.TrimSpace(strings.ToLower(normalizedTitle)))
 	return err
+}
+
+// GetDebridCacheBatch fetches non-expired cached Debrid entries for a batch of infohashes.
+func (s *Store) GetDebridCacheBatch(ctx context.Context, hashes []string, now time.Time) (map[string]DebridCacheRecord, error) {
+	out := make(map[string]DebridCacheRecord)
+	if len(hashes) == 0 {
+		return out, nil
+	}
+	placeholders := make([]string, 0, len(hashes))
+	args := make([]any, 0, len(hashes)+1)
+	for _, h := range hashes {
+		norm := strings.ToLower(strings.TrimSpace(h))
+		if norm == "" {
+			continue
+		}
+		placeholders = append(placeholders, "?")
+		args = append(args, norm)
+	}
+	if len(placeholders) == 0 {
+		return out, nil
+	}
+	args = append(args, now.UTC().Unix())
+
+	query := fmt.Sprintf(`
+SELECT info_hash, cached, files_json, cdn_urls_json, expires_at
+FROM debrid_cache
+WHERE info_hash IN (%s) AND expires_at > ?
+`, strings.Join(placeholders, ","))
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var rec DebridCacheRecord
+		var cachedInt int
+		var filesRaw, cdnRaw string
+		if err := rows.Scan(&rec.InfoHash, &cachedInt, &filesRaw, &cdnRaw, &rec.ExpiresAt); err != nil {
+			return nil, err
+		}
+		rec.Cached = cachedInt != 0
+		if filesRaw != "" {
+			rec.FilesJSON = json.RawMessage(filesRaw)
+		}
+		if cdnRaw != "" {
+			_ = json.Unmarshal([]byte(cdnRaw), &rec.CDNURLs)
+		}
+		out[rec.InfoHash] = rec
+	}
+	return out, rows.Err()
+}
+
+// UpsertDebridCache inserts or updates Debrid cache records.
+func (s *Store) UpsertDebridCache(ctx context.Context, recs []DebridCacheRecord) error {
+	if len(recs) == 0 {
+		return nil
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	stmt, err := tx.PrepareContext(ctx, `
+INSERT INTO debrid_cache (info_hash, cached, files_json, cdn_urls_json, expires_at)
+VALUES (?, ?, ?, ?, ?)
+ON CONFLICT(info_hash) DO UPDATE SET
+	cached = excluded.cached,
+	files_json = excluded.files_json,
+	cdn_urls_json = excluded.cdn_urls_json,
+	expires_at = excluded.expires_at
+`)
+	if err != nil {
+		return err
+	}
+	defer stmt.Close()
+
+	for _, r := range recs {
+		hash := strings.ToLower(strings.TrimSpace(r.InfoHash))
+		if hash == "" {
+			continue
+		}
+		cachedInt := 0
+		if r.Cached {
+			cachedInt = 1
+		}
+		filesStr := "[]"
+		if len(r.FilesJSON) > 0 {
+			filesStr = string(r.FilesJSON)
+		}
+		cdnBytes, err := json.Marshal(r.CDNURLs)
+		if err != nil || r.CDNURLs == nil {
+			cdnBytes = []byte("{}")
+		}
+		if _, err := stmt.ExecContext(ctx, hash, cachedInt, filesStr, string(cdnBytes), r.ExpiresAt); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 func (s *Store) queryP2PTorrents(ctx context.Context, query string, args ...any) ([]P2PTorrentRecord, error) {

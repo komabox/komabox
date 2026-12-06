@@ -4,6 +4,7 @@ package api
 import (
 	"crypto/subtle"
 	"encoding/json"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"github.com/eridil3/komabox/internal/config"
 	"github.com/eridil3/komabox/internal/nyaa"
 	"github.com/eridil3/komabox/internal/store"
+	"github.com/eridil3/komabox/internal/stream"
 )
 
 // Server holds dependencies for the Komabox HTTP API.
@@ -20,15 +22,17 @@ type Server struct {
 	cfg       config.Config
 	store     *store.Store
 	catalog   *catalog.Service
+	stream    *stream.Engine
 	startedAt time.Time
 }
 
 // NewRouter constructs the HTTP handler with all registered Komabox routes.
-func NewRouter(cfg config.Config, st *store.Store, cat *catalog.Service) http.Handler {
+func NewRouter(cfg config.Config, st *store.Store, cat *catalog.Service, streamEngine *stream.Engine) http.Handler {
 	s := &Server{
 		cfg:       cfg,
 		store:     st,
 		catalog:   cat,
+		stream:    streamEngine,
 		startedAt: time.Now().UTC(),
 	}
 
@@ -38,6 +42,8 @@ func NewRouter(cfg config.Config, st *store.Store, cat *catalog.Service) http.Ha
 	mux.HandleFunc("GET /api/v1/search", s.withAuth(s.handleSearch))
 	mux.HandleFunc("GET /api/v1/manga/{seriesId}", s.withAuth(s.handleGetManga))
 	mux.HandleFunc("GET /api/v1/manga/{seriesId}/releases", s.withAuth(s.handleGetReleases))
+	mux.HandleFunc("GET /api/v1/stream/{releaseToken}/pages", s.withAuth(s.handleStreamPages))
+	mux.HandleFunc("GET /api/v1/stream/{releaseToken}/pages/{pageIndex}", s.withAuth(s.handleStreamPage))
 	return mux
 }
 
@@ -115,6 +121,50 @@ func (s *Server) handleGetReleases(w http.ResponseWriter, r *http.Request) {
 		"seriesId": seriesID,
 		"releases": releases,
 	})
+}
+
+func (s *Server) handleStreamPages(w http.ResponseWriter, r *http.Request) {
+	if s.stream == nil {
+		writeError(w, http.StatusServiceUnavailable, "streaming engine unavailable")
+		return
+	}
+	tok := r.PathValue("releaseToken")
+	uncached := r.URL.Query().Get("uncached")
+	res, err := s.stream.GetPages(r.Context(), tok, uncached)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handleStreamPage(w http.ResponseWriter, r *http.Request) {
+	if s.stream == nil {
+		writeError(w, http.StatusServiceUnavailable, "streaming engine unavailable")
+		return
+	}
+	tok := r.PathValue("releaseToken")
+	idx, err := strconv.Atoi(r.PathValue("pageIndex"))
+	if err != nil || idx < 0 {
+		writeError(w, http.StatusBadRequest, "invalid pageIndex")
+		return
+	}
+	uncached := r.URL.Query().Get("uncached")
+	rc, _, contentType, isPlaceholder, err := s.stream.OpenPage(r.Context(), tok, idx, uncached)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	defer rc.Close()
+
+	w.Header().Set("Content-Type", contentType)
+	if isPlaceholder {
+		w.Header().Set("Cache-Control", "no-store")
+	} else {
+		w.Header().Set("Cache-Control", "public, max-age=3600")
+	}
+	w.WriteHeader(http.StatusOK)
+	_, _ = io.Copy(w, rc)
 }
 
 func (s *Server) withAuth(next http.HandlerFunc) http.HandlerFunc {

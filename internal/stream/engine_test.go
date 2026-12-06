@@ -1,0 +1,166 @@
+package stream
+
+import (
+	"archive/zip"
+	"bytes"
+	"context"
+	"fmt"
+	"image/png"
+	"io"
+	"net/http"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/eridil3/komabox/internal/catalog"
+	"github.com/eridil3/komabox/internal/config"
+	"github.com/eridil3/komabox/internal/debrid"
+	"github.com/eridil3/komabox/internal/p2p"
+	"github.com/eridil3/komabox/internal/store"
+)
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f(req)
+}
+
+func buildZIPBytes(t *testing.T, entries map[string][]byte) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for name, data := range entries {
+		w, err := zw.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write(data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func TestStreamEngineDebridRangeAndP2PPlaceholder(t *testing.T) {
+	tmp := t.TempDir()
+	st, err := store.Open(filepath.Join(tmp, "stream.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	zipPayload := buildZIPBytes(t, map[string][]byte{
+		"001.jpg": []byte("jpeg-page-one"),
+		"002.png": []byte("png-page-two"),
+	})
+
+	httpClient := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			switch r.URL.Path {
+			case "/v1/api/torrents/checkcached":
+				return &http.Response{
+					StatusCode: 200,
+					Header:     http.Header{"Content-Type": []string{"application/json"}},
+					Body:       io.NopCloser(bytes.NewBufferString(`{"success":true,"data":[{"hash":"1111111111111111111111111111111111111111","name":"Sample","size":100,"files":[{"id":1,"name":"v01.cbz","size":100}]}]}`)),
+				}, nil
+			case "/v1/api/torrents/mylist":
+				return &http.Response{
+					StatusCode: 200,
+					Header:     http.Header{"Content-Type": []string{"application/json"}},
+					Body:       io.NopCloser(bytes.NewBufferString(`{"success":true,"data":[{"id":1,"hash":"1111111111111111111111111111111111111111","download_present":true,"download_state":"cached","progress":1,"files":[{"id":1,"name":"v01.cbz","short_name":"v01.cbz","size":100}]}]}`)),
+				}, nil
+			case "/v1/api/torrents/requestdl":
+				return &http.Response{
+					StatusCode: 200,
+					Header:     http.Header{"Content-Type": []string{"application/json"}},
+					Body:       io.NopCloser(bytes.NewBufferString(`{"success":true,"data":"https://cdn.example.test/v01.cbz"}`)),
+				}, nil
+			case "/v01.cbz":
+				if r.Method == http.MethodHead {
+					return &http.Response{
+						StatusCode:    200,
+						ContentLength: int64(len(zipPayload)),
+						Body:          io.NopCloser(bytes.NewReader(nil)),
+					}, nil
+				}
+				rng := strings.TrimPrefix(r.Header.Get("Range"), "bytes=")
+				parts := strings.SplitN(rng, "-", 2)
+				start, _ := strconv.Atoi(parts[0])
+				end, _ := strconv.Atoi(parts[1])
+				if end >= len(zipPayload) {
+					end = len(zipPayload) - 1
+				}
+				sl := zipPayload[start : end+1]
+				return &http.Response{
+					StatusCode:    http.StatusPartialContent,
+					ContentLength: int64(len(sl)),
+					Header:        http.Header{"Content-Range": []string{fmt.Sprintf("bytes %d-%d/%d", start, end, len(zipPayload))}},
+					Body:          io.NopCloser(bytes.NewReader(sl)),
+				}, nil
+			default:
+				return &http.Response{StatusCode: 404, Body: io.NopCloser(bytes.NewReader(nil))}, nil
+			}
+		}),
+	}
+
+	cfg := config.Load()
+	cfg.TorrentDir = filepath.Join(tmp, "cache")
+	cfg.TorBoxAPIKey = "test-key"
+
+	tb := debrid.NewTorBoxClient("https://api.example.test", "test-key", "komabox-test/0.1", httpClient)
+	debMgr := debrid.NewManager(tb, st)
+	p2pMgr, err := p2p.NewManager(cfg, st, p2p.Options{DisableNetwork: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p2pMgr.Close()
+
+	eng := NewEngine(cfg, st, debMgr, p2pMgr, httpClient)
+	eng.graceWindow = 100 * time.Millisecond
+	defer eng.Close()
+
+	// 1. Cached on TorBox -> resolves pages and streams page 1.
+	tokCached, _ := catalog.EncodeReleaseToken(catalog.ReleaseTokenPayload{
+		InfoHash:  "1111111111111111111111111111111111111111",
+		FileIndex: 0,
+		Torrent:   "Sample Series v01.cbz",
+	})
+	pagesRes, err := eng.GetPages(context.Background(), tokCached, "")
+	if err != nil || !pagesRes.Ready || pagesRes.PageCount != 2 {
+		t.Fatalf("unexpected cached GetPages result: %+v err=%v", pagesRes, err)
+	}
+	rc, name, ct, isPlaceholder, err := eng.OpenPage(context.Background(), tokCached, 0, "")
+	if err != nil || isPlaceholder || name != "001.jpg" || ct != "image/jpeg" {
+		t.Fatalf("unexpected cached OpenPage: name=%q ct=%q ph=%v err=%v", name, ct, isPlaceholder, err)
+	}
+	body, _ := io.ReadAll(rc)
+	_ = rc.Close()
+	if string(body) != "jpeg-page-one" {
+		t.Fatalf("unexpected page body: %q", body)
+	}
+
+	// 2. Uncached torrent with network disabled -> times out grace window and serves placeholder PNG.
+	tokUncached, _ := catalog.EncodeReleaseToken(catalog.ReleaseTokenPayload{
+		InfoHash:  "2222222222222222222222222222222222222222",
+		FileIndex: 0,
+		Torrent:   "Sample Series v02.cbz",
+	})
+	phRes, err := eng.GetPages(context.Background(), tokUncached, "p2p")
+	if err != nil || phRes.Ready || !phRes.IsPlaceholder || phRes.PageCount != 1 {
+		t.Fatalf("expected placeholder pages response, got %+v err=%v", phRes, err)
+	}
+	phRC, _, phCT, phFlag, err := eng.OpenPage(context.Background(), tokUncached, 0, "p2p")
+	if err != nil || !phFlag || phCT != "image/png" {
+		t.Fatalf("expected PNG placeholder, ct=%q ph=%v err=%v", phCT, phFlag, err)
+	}
+	phBytes, _ := io.ReadAll(phRC)
+	_ = phRC.Close()
+	if _, err := png.Decode(bytes.NewReader(phBytes)); err != nil {
+		t.Fatalf("invalid placeholder PNG: %v", err)
+	}
+}

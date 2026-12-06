@@ -272,13 +272,21 @@ impl Source for Komabox {
 					if !rel.group.is_empty() {
 						scan_parts.push(rel.group);
 					}
-					let title = if rel.title.is_empty() {
-						Some(rel.torrent_title)
-					} else {
-						Some(rel.title)
-					};
 					let chapter_number = (rel.chapter_number >= 0.0).then_some(rel.chapter_number);
 					let volume_number = (rel.volume_number >= 0.0).then_some(rel.volume_number);
+					let title = if chapter_number.is_some() || volume_number.is_some() {
+						// Aidoku already formats Vol./Ch. numbers and displays group in scanlators.
+						rel.title
+							.rfind(" (")
+							.filter(|_| rel.title.ends_with(" pages)"))
+							.map(|idx| String::from(rel.title[idx + 2..rel.title.len() - 1].trim()))
+					} else if !rel.title.is_empty() {
+						Some(rel.title)
+					} else if !rel.torrent_title.is_empty() {
+						Some(rel.torrent_title)
+					} else {
+						None
+					};
 
 					Chapter {
 						key: rel.release_token.clone(),

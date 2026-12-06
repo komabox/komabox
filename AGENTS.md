@@ -1,0 +1,77 @@
+# AGENTS.md
+
+Guidance for coding agents working in the **Komabox** repository (`github.com/eridil3/komabox`).
+
+## Architecture Overview
+
+Komabox is a self-hosted **Nyaa-first manga torrent aggregation and streaming server** written in pure **Go (`go 1.27.0`, `CGO_ENABLED=0`)** with Debrid (`TorBox` v1) and embedded P2P BitTorrent (`anacrolix/torrent`) streaming, exposed via thin client extensions for **Mihon**, **Aidoku**, and **Paperback 0.9** plus an embedded 4-view Web Admin Dashboard.
+
+- **Go Backend (`cmd/server`, `internal/`, `web/`):**
+  - `cmd/server` — Main HTTP server (`net/http` mux), SQLite store initialization, startup permanent-storage scan, P2P maintenance loop, and graceful shutdown.
+  - `internal/config` — `KOMABOX_*` environment config loader + SQLite `settings` runtime overrides (`ApplySettings`).
+  - `internal/store` — Pure-Go SQLite (`modernc.org/sqlite`, WAL mode, `busy_timeout(5000)`, `foreign_keys(ON)`, `SetMaxOpenConns(1)`) managing `torrents`, `torrent_files`, `nyaa_query_cache`, `metadata_cache`, `title_mappings`, `debrid_cache`, `p2p_torrents`, and `settings`.
+  - `internal/nyaa` — HTML search/browse scraper (`golang.org/x/net/html`, categories `3_0`–`3_3`, sorts `id`/`seeders`/`leechers`/`downloads`) with automatic RSS fallback, pure-Go `.torrent` bencode metainfo decoder (`DecodeMetainfo`), and release title parser (`ParseTitle`, `NormalizeTitle`).
+  - `internal/metadata` — `MetadataEnricher` interface, AniList GraphQL client (`SearchManga`, `GetMangaByID`, `MatchTitle`), and Dice + token-overlap title matcher.
+  - `internal/catalog` — Query caching (`10m`), series grouping (`al:<id>` via `title_mappings` + lazy AniList enrichment, or `nyaa:<slug>` fallback), lazy `.torrent` file-list expansion, availability ranking, `DebridChecker`, and `CloudSearcher` future hook.
+  - `internal/debrid` — `DebridClient` interface, `TorBoxClient` (TorBox v1 API), and `Manager` with SQLite `debrid_cache` (`15m`).
+  - `internal/p2p` — `anacrolix/torrent` manager supporting dual storage tiers (`permanent` vs `cache`), selective per-file priorities, tail/head piece-prioritized `.cbz`/`.zip` `io.ReaderAt`, `ScanPermanentStorage` (adopts `.torrent` files and external client folders), seeding limits, and cache-only LRU quota eviction.
+  - `internal/archive` — Unified `PageArchive` over local/P2P/HTTP-Range `.cbz`/`.zip` (`1 MiB` block LRU + in-flight dedup), pure-Go `.cbr`/`.rar` (`nwaples/rardecode/v2`), naturally sorted loose image directories, and an in-memory archive LRU cache.
+  - `internal/placeholder` — Pure-Go `720x1080` PNG status page renderer for active transfers.
+  - `internal/stream` — Coordinates local/permanent fast path, Debrid, P2P, `6s` async grace window, and live PNG placeholder fallback.
+  - `internal/api` — `net/http` router, optional `KOMABOX_API_TOKEN` auth middleware, `/api/v1/*`, `/admin/api/*` (with live runtime config hot-reload), and `/repo/{client}/{path...}` host with `__BASE_URL__` substitution.
+  - `web` — Embedded (`//go:embed`) zero-dependency 4-view Web Admin Dashboard (`Downloads & Queue`, `Catalog & Mappings`, `Storage & Cache`, `Settings & Extensions`).
+
+- **Client Extensions (`extensions/`) & Docker Builders (`deploy/`):**
+  - `extensions/mihon` — Kotlin `HttpSource` + `ConfigurableSource` targeting `extensions-lib` `1.6` (`deploy/compose.mihon.yml`).
+  - `extensions/aidoku` — `#![no_std]` Rust/WASM (`aidoku-rs`) `Source` + `ListingProvider` (`deploy/compose.aidoku.yml`).
+  - `extensions/paperback` — TypeScript targeting Paperback 0.9 (`@paperback/types` / `@paperback/toolchain` `1.0.0-alpha.64`, `deploy/compose.paperback.yml`).
+
+## Common Commands
+
+- **Run all Go unit tests & build (pure Go, no CGo needed):**
+  ```sh
+  CGO_ENABLED=0 go test -count=1 ./...
+  CGO_ENABLED=0 go build ./...
+  ```
+- **Run server locally:**
+  ```sh
+  CGO_ENABLED=0 go run ./cmd/server
+  ```
+- **Docker Compose:**
+  ```sh
+  docker compose up --build -d
+  docker compose --profile mihon run --rm --build mihon-builder
+  docker compose --profile aidoku run --rm --build aidoku-builder
+  docker compose --profile paperback run --rm --build paperback-builder
+  docker compose --profile all up --build -d
+  ```
+
+## Critical Conventions & Pitfalls
+
+### Go Backend & Tests
+- **Pure-Go (`CGO_ENABLED=0`)**: All Go dependencies (`modernc.org/sqlite`, `anacrolix/torrent`, `nwaples/rardecode/v2`) run with `CGO_ENABLED=0`. Keep `CGO_ENABLED=0` in `Dockerfile` and local test/build commands.
+- **No real manga names or torrent links in code/tests**: Always use synthetic placeholders (e.g., `"Sample Series"`, `"Test Anthology"`, `"https://mirror.example.test"`, synthetic hex hashes) in tests, fixtures, and examples.
+- **In-memory HTTP mocks in unit tests**: Prefer `http.RoundTripper` stubs over binding loopback TCP ports (`httptest.NewServer`) so unit tests run cleanly in restricted/sandboxed environments.
+
+### Storage Tiers, Grouping & Streaming
+- **Permanent Storage (`KOMABOX_PERMANENT_DIR`)**:
+  - When set, new P2P downloads go directly to `PermanentStorageDir` (`storage_tier = 'permanent'`) using standard `<TorrentName>/...` layout so external torrent clients can read/seed the same directory.
+  - **Never** evict or auto-delete `permanent` torrents or external files in `EnforceCacheQuota`, `PurgeCacheTorrents`, or `RemoveTorrent`.
+- **Title Mappings**: Automatic AniList matching must never overwrite rows where `manual_override = 1`.
+- **Volume-only Releases**: Keep `chapterNumber = -1` (`chapter_number = -1f` in Mihon, `None` in Aidoku) on volume-only releases so `Vol. 1` never collides with `Ch. 1` in tracker sync.
+- **Placeholders**: Return `Cache-Control: no-store` for placeholder PNG responses so clients reload real pages once the download becomes ready.
+
+### Client Extensions
+- **Mihon (`extensions/mihon`)**:
+  - Keep `kotlin.stdlib.default.dependency=false` in `gradle.properties` and keep `kotlin-stdlib-jdk8`, `extensions-lib`, `injekt`, `okhttp`, `kotlinx-coroutines-core`, and `preference-ktx` as `compileOnly` in `build.gradle.kts` to prevent `LinkageError` in Mihon's classloader.
+  - Keep `android:usesCleartextTraffic="true"` and `extensions-lib` `1.6` metadata in `AndroidManifest.xml`, and `platform: linux/amd64` in `deploy/compose.mihon.yml` for Android SDK `x86_64` binaries.
+  - Keep `http://10.0.2.2:8080` as `DEFAULT_BASE_URL` in `Komabox.kt` (`build-repo.sh` substitutes `EXTENSION_DEFAULT_URL`).
+  - `internal/api/repo.go` replaces `__BASE_URL__` dynamically in `.json` files, while `index.pb` bakes `EXTENSION_DEFAULT_URL` at build time.
+- **Aidoku (`extensions/aidoku`)**:
+  - Must remain `#![no_std]` for `wasm32-unknown-unknown`. Keep `http://localhost:8080` in `src/lib.rs`, `res/source.json`, and `res/settings.json` for `build-repo.sh` `sed` substitution.
+- **Paperback (`extensions/paperback`)**:
+  - Uses `node:26-bookworm-slim` and `@paperback/types` / `@paperback/toolchain` `1.0.0-alpha.64`. Keep `typescript` on `^5.7.0` (do **not** bump to TypeScript `7.0.x`, which removed the programmatic Node.js compiler API used by JS/TS bundler toolchains).
+
+### Secrets & Generated Artifacts
+- Never commit `.env`, `data/`, `repo/`, `secrets/`, `*.db*`, `*.apk`, or `*.aix` (all ignored by `.gitignore`).
+- Do not commit files to git without explicit user confirmation.

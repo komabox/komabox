@@ -9,6 +9,10 @@ secrets/
 *.aix
 .env
 
+# Frontend build outputs & dependencies
+web/frontend/node_modules/
+web/dist/
+
 # Binaries & OS files
 /komabox
 /bin/

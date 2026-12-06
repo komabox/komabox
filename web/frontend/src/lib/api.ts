@@ -1,0 +1,105 @@
+const TOKEN_STORAGE_KEY = "komabox_token";
+
+type UnauthorizedListener = () => void;
+let onUnauthorized: UnauthorizedListener | null = null;
+
+export function setUnauthorizedHandler(fn: UnauthorizedListener | null): void {
+  onUnauthorized = fn;
+}
+
+export function getStoredToken(): string {
+  return localStorage.getItem(TOKEN_STORAGE_KEY) || "";
+}
+
+export function setStoredToken(token: string): void {
+  const trimmed = token.trim();
+  if (trimmed) {
+    localStorage.setItem(TOKEN_STORAGE_KEY, trimmed);
+  } else {
+    localStorage.removeItem(TOKEN_STORAGE_KEY);
+  }
+}
+
+export class ApiError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.status = status;
+  }
+}
+
+export async function apiFetch(path: string, init: RequestInit = {}): Promise<Response> {
+  const headers = new Headers(init.headers);
+  const token = getStoredToken();
+  if (token) {
+    headers.set("Authorization", `Bearer ${token}`);
+  }
+  const resp = await fetch(path, { ...init, headers });
+  if (resp.status === 401 && onUnauthorized) {
+    onUnauthorized();
+  }
+  return resp;
+}
+
+export async function apiJSON<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const headers = new Headers(init.headers);
+  if (init.body && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
+  const resp = await apiFetch(path, { ...init, headers });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok) {
+    const msg = typeof data?.error === "string" ? data.error : `Request failed (${resp.status})`;
+    throw new ApiError(msg, resp.status);
+  }
+  return data as T;
+}
+
+export interface RawResponseResult {
+  status: number;
+  ok: boolean;
+  elapsedMs: number;
+  contentType: string;
+  cacheControl: string;
+  bodyText?: string;
+  blobUrl?: string;
+  blobSize?: number;
+}
+
+export async function apiRaw(path: string, signal?: AbortSignal): Promise<RawResponseResult> {
+  const started = performance.now();
+  const resp = await apiFetch(path, { signal });
+  const elapsedMs = Math.round(performance.now() - started);
+  const contentType = resp.headers.get("Content-Type") || "unknown";
+  const cacheControl = resp.headers.get("Cache-Control") || "-";
+
+  if (contentType.startsWith("image/")) {
+    const blob = await resp.blob();
+    return {
+      status: resp.status,
+      ok: resp.ok,
+      elapsedMs,
+      contentType,
+      cacheControl,
+      blobUrl: URL.createObjectURL(blob),
+      blobSize: blob.size,
+    };
+  }
+
+  const rawText = await resp.text();
+  let formatted = rawText;
+  try {
+    formatted = JSON.stringify(JSON.parse(rawText), null, 2);
+  } catch {
+    // Keep non-JSON text as-is.
+  }
+
+  return {
+    status: resp.status,
+    ok: resp.ok,
+    elapsedMs,
+    contentType,
+    cacheControl,
+    bodyText: formatted,
+  };
+}

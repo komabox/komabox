@@ -1,0 +1,307 @@
+import { useCallback, useEffect, useState } from "react";
+import { Copy, Save } from "lucide-react";
+import { useApp } from "../context/AppContext";
+import { apiJSON } from "../lib/api";
+import type { AdminSettings } from "../types/api";
+
+interface FormState {
+  nyaaUrl: string;
+  defaultUncachedPolicy: string;
+  permanentStorageDir: string;
+  torboxApiKey: string;
+  p2pDiskQuotaGiB: string;
+  p2pSeedRatio: string;
+  p2pSeedMaxHours: string;
+  permanentSeedRatio: string;
+  permanentSeedMaxHours: string;
+  p2pMaxUploadKiB: string;
+  p2pMaxDownloadKiB: string;
+  apiToken: string;
+}
+
+export function SettingsPage() {
+  const { overview, refreshOverview, notify } = useApp();
+  const [meta, setMeta] = useState<AdminSettings | null>(null);
+  const [form, setForm] = useState<FormState>({
+    nyaaUrl: "",
+    defaultUncachedPolicy: "p2p",
+    permanentStorageDir: "",
+    torboxApiKey: "",
+    p2pDiskQuotaGiB: "20.0",
+    p2pSeedRatio: "1",
+    p2pSeedMaxHours: "0",
+    permanentSeedRatio: "0",
+    permanentSeedMaxHours: "0",
+    p2pMaxUploadKiB: "0",
+    p2pMaxDownloadKiB: "0",
+    apiToken: "",
+  });
+  const [saving, setSaving] = useState(false);
+
+  const loadSettings = useCallback(async () => {
+    try {
+      const s = await apiJSON<AdminSettings>("/admin/api/settings");
+      setMeta(s);
+      setForm({
+        nyaaUrl: s.nyaaUrl || "",
+        defaultUncachedPolicy: s.defaultUncachedPolicy || "p2p",
+        permanentStorageDir: s.permanentStorageDir || "",
+        torboxApiKey: "",
+        p2pDiskQuotaGiB: ((s.p2pDiskQuotaBytes || 0) / (1024 * 1024 * 1024)).toFixed(1),
+        p2pSeedRatio: String(s.p2pSeedRatio ?? 1),
+        p2pSeedMaxHours: String(Math.round((s.p2pSeedMaxDurationSec || 0) / 3600)),
+        permanentSeedRatio: String(s.permanentSeedRatio ?? 0),
+        permanentSeedMaxHours: String(Math.round((s.permanentSeedMaxDurationSec || 0) / 3600)),
+        p2pMaxUploadKiB: String(Math.round((s.p2pMaxUploadBps || 0) / 1024)),
+        p2pMaxDownloadKiB: String(Math.round((s.p2pMaxDownloadBps || 0) / 1024)),
+        apiToken: "",
+      });
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Failed to load settings", "error");
+    }
+  }, [notify]);
+
+  useEffect(() => {
+    void loadSettings();
+  }, [loadSettings]);
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSaving(true);
+    try {
+      const payload: Record<string, unknown> = {
+        nyaaUrl: form.nyaaUrl.trim(),
+        defaultUncachedPolicy: form.defaultUncachedPolicy,
+        permanentStorageDir: form.permanentStorageDir.trim(),
+        p2pDiskQuotaBytes: Math.round(Number(form.p2pDiskQuotaGiB || 20) * 1024 * 1024 * 1024),
+        p2pSeedRatio: Number(form.p2pSeedRatio || 0),
+        p2pSeedMaxDurationSec: Math.round(Number(form.p2pSeedMaxHours || 0) * 3600),
+        permanentSeedRatio: Number(form.permanentSeedRatio || 0),
+        permanentSeedMaxDurationSec: Math.round(Number(form.permanentSeedMaxHours || 0) * 3600),
+        p2pMaxUploadBps: Math.round(Number(form.p2pMaxUploadKiB || 0) * 1024),
+        p2pMaxDownloadBps: Math.round(Number(form.p2pMaxDownloadKiB || 0) * 1024),
+      };
+      if (form.torboxApiKey.trim()) payload.torboxApiKey = form.torboxApiKey.trim();
+      if (form.apiToken.trim()) payload.apiToken = form.apiToken.trim();
+
+      await apiJSON("/admin/api/settings", {
+        method: "PUT",
+        body: JSON.stringify(payload),
+      });
+      notify("Settings saved & hot-reloaded", "success");
+      await Promise.all([loadSettings(), refreshOverview()]);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Failed to save settings", "error");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const repos = overview?.repos || {};
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h2 className="text-xl font-bold text-slate-100">Settings &amp; Extensions</h2>
+        <p className="text-xs text-slate-400">
+          Client repository URLs and hot-reloaded SQLite runtime configuration
+        </p>
+      </div>
+
+      {/* Extension Repositories */}
+      <div className="rounded-xl border border-slate-800 bg-slate-900/80 p-4 space-y-3">
+        <h3 className="text-sm font-semibold text-slate-100">Extension Repositories</h3>
+        <div className="space-y-2">
+          {Object.entries(repos).map(([name, url]) => (
+            <div
+              key={name}
+              className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-800 bg-slate-950/70 p-3"
+            >
+              <div className="min-w-0">
+                <div className="text-xs font-bold uppercase text-slate-100">{name}</div>
+                <div className="break-all text-xs text-slate-400">{url}</div>
+              </div>
+              <button
+                type="button"
+                onClick={async () => {
+                  await navigator.clipboard.writeText(url);
+                  notify(`Copied ${name.toUpperCase()} repo URL`, "success");
+                }}
+                className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs text-slate-200 hover:border-slate-500"
+              >
+                <Copy className="h-3 w-3" /> Copy URL
+              </button>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Runtime Configuration */}
+      <form
+        onSubmit={handleSave}
+        className="rounded-xl border border-slate-800 bg-slate-900/80 p-4 space-y-4"
+      >
+        <div className="flex items-center justify-between">
+          <h3 className="text-sm font-semibold text-slate-100">Runtime Configuration</h3>
+          <button
+            type="submit"
+            disabled={saving}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-indigo-500 disabled:opacity-60"
+          >
+            <Save className="h-3.5 w-3.5" />
+            {saving ? "Saving..." : "Save Settings"}
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          <label className="flex flex-col gap-1 text-xs text-slate-400">
+            Nyaa Mirror URL
+            <input
+              type="text"
+              value={form.nyaaUrl}
+              onChange={(e) => setForm({ ...form, nyaaUrl: e.target.value })}
+              placeholder="https://nyaa.si"
+              className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-indigo-500"
+            />
+          </label>
+
+          <label className="flex flex-col gap-1 text-xs text-slate-400">
+            Default Uncached Policy
+            <select
+              value={form.defaultUncachedPolicy}
+              onChange={(e) => setForm({ ...form, defaultUncachedPolicy: e.target.value })}
+              className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-indigo-500"
+            >
+              <option value="p2p">P2P Fallback</option>
+              <option value="debrid">Debrid-Only</option>
+              <option value="hide">Hide Uncached</option>
+            </select>
+          </label>
+
+          <label className="flex flex-col gap-1 text-xs text-slate-400">
+            Permanent Storage Directory
+            <input
+              type="text"
+              value={form.permanentStorageDir}
+              onChange={(e) => setForm({ ...form, permanentStorageDir: e.target.value })}
+              placeholder="/library"
+              className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-indigo-500"
+            />
+          </label>
+
+          <label className="flex flex-col gap-1 text-xs text-slate-400">
+            TorBox API Key (blank to keep current)
+            <input
+              type="password"
+              value={form.torboxApiKey}
+              onChange={(e) => setForm({ ...form, torboxApiKey: e.target.value })}
+              placeholder={
+                meta?.hasTorboxApiKey
+                  ? `Configured (${meta.torboxApiKeyMasked})`
+                  : "Optional TorBox API Key"
+              }
+              className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-indigo-500"
+            />
+          </label>
+
+          <label className="flex flex-col gap-1 text-xs text-slate-400">
+            Cache Disk Quota (GiB)
+            <input
+              type="number"
+              step="0.5"
+              min="0.5"
+              value={form.p2pDiskQuotaGiB}
+              onChange={(e) => setForm({ ...form, p2pDiskQuotaGiB: e.target.value })}
+              className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-indigo-500"
+            />
+          </label>
+
+          <label className="flex flex-col gap-1 text-xs text-slate-400">
+            Cache Seed Ratio (0 = unlimited)
+            <input
+              type="number"
+              step="0.1"
+              min="0"
+              value={form.p2pSeedRatio}
+              onChange={(e) => setForm({ ...form, p2pSeedRatio: e.target.value })}
+              className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-indigo-500"
+            />
+          </label>
+
+          <label className="flex flex-col gap-1 text-xs text-slate-400">
+            Cache Max Seed Hours (0 = unlimited)
+            <input
+              type="number"
+              step="1"
+              min="0"
+              value={form.p2pSeedMaxHours}
+              onChange={(e) => setForm({ ...form, p2pSeedMaxHours: e.target.value })}
+              className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-indigo-500"
+            />
+          </label>
+
+          <label className="flex flex-col gap-1 text-xs text-slate-400">
+            Permanent Seed Ratio (0 = unlimited)
+            <input
+              type="number"
+              step="0.1"
+              min="0"
+              value={form.permanentSeedRatio}
+              onChange={(e) => setForm({ ...form, permanentSeedRatio: e.target.value })}
+              className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-indigo-500"
+            />
+          </label>
+
+          <label className="flex flex-col gap-1 text-xs text-slate-400">
+            Permanent Max Seed Hours (0 = unlimited)
+            <input
+              type="number"
+              step="1"
+              min="0"
+              value={form.permanentSeedMaxHours}
+              onChange={(e) => setForm({ ...form, permanentSeedMaxHours: e.target.value })}
+              className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-indigo-500"
+            />
+          </label>
+
+          <label className="flex flex-col gap-1 text-xs text-slate-400">
+            Max Upload Rate (KiB/s, 0 = unlimited)
+            <input
+              type="number"
+              step="64"
+              min="0"
+              value={form.p2pMaxUploadKiB}
+              onChange={(e) => setForm({ ...form, p2pMaxUploadKiB: e.target.value })}
+              className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-indigo-500"
+            />
+          </label>
+
+          <label className="flex flex-col gap-1 text-xs text-slate-400">
+            Max Download Rate (KiB/s, 0 = unlimited)
+            <input
+              type="number"
+              step="64"
+              min="0"
+              value={form.p2pMaxDownloadKiB}
+              onChange={(e) => setForm({ ...form, p2pMaxDownloadKiB: e.target.value })}
+              className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-indigo-500"
+            />
+          </label>
+
+          <label className="flex flex-col gap-1 text-xs text-slate-400">
+            API Token (blank to keep current)
+            <input
+              type="password"
+              value={form.apiToken}
+              onChange={(e) => setForm({ ...form, apiToken: e.target.value })}
+              placeholder={
+                meta?.hasApiToken ? "Configured (leave blank to keep)" : "Optional bearer token"
+              }
+              className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-indigo-500"
+            />
+          </label>
+        </div>
+      </form>
+    </div>
+  );
+}

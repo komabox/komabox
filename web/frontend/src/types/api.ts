@@ -1,0 +1,207 @@
+export interface HealthzResponse {
+  service: string;
+  status: string;
+  uptimeSec: number;
+  nyaaUrl: string;
+  storageTier: string;
+  permanentStorage: boolean;
+}
+
+export interface CacheStats {
+  torrentsCount: number;
+  metainfoCount: number;
+  torrentFilesCount: number;
+  nyaaQueryCacheCount: number;
+  metadataCacheCount: number;
+  debridCacheCount: number;
+  titleMappingsCount: number;
+  p2pCacheCount: number;
+  p2pCacheBytes: number;
+  p2pPermanentCount: number;
+  p2pPermanentBytes: number;
+}
+
+export interface AdminOverview {
+  service: string;
+  uptimeSec: number;
+  storageTier: string;
+  permanentStorage: boolean;
+  permanentStorageDir: string;
+  cacheDir: string;
+  p2pDiskQuotaBytes: number;
+  debridProvider: string;
+  stats: CacheStats;
+  repos: Record<string, string>;
+}
+
+export interface TorrentFileRecord {
+  infoHash: string;
+  fileIndex: number;
+  path: string;
+  size: number;
+  parsedVolume: string;
+  parsedChapter: string;
+  groupName: string;
+  isArchive: boolean;
+}
+
+export interface P2PDownload {
+  infoHash: string;
+  name: string;
+  state: string;
+  storageTier: string;
+  storagePath: string;
+  external: boolean;
+  pinned: boolean;
+  progress: number;
+  bytesDone: number;
+  totalBytes: number;
+  bytesUploaded: number;
+  downloadRateBps: number;
+  uploadRateBps: number;
+  peers: number;
+  seeders: number;
+  lastAccessedAt: number;
+  selectedFiles?: number[];
+  files?: TorrentFileRecord[];
+}
+
+export interface DebridFile {
+  id?: number;
+  name: string;
+  path: string;
+  size: number;
+}
+
+export interface DebridTorrent {
+  id: number;
+  hash: string;
+  name: string;
+  size: number;
+  progress: number;
+  state: string;
+  ready: boolean;
+  files?: DebridFile[];
+}
+
+export interface DownloadsResponse {
+  p2p: P2PDownload[] | null;
+  debrid: DebridTorrent[] | null;
+  debridError?: string;
+}
+
+export interface SeriesSummary {
+  id: string;
+  anilistId?: number;
+  title: string;
+  coverUrl: string;
+  status?: string;
+  genres?: string[];
+  matched: boolean;
+  releaseCount: number;
+  maxSeeders: number;
+  latestAt: number;
+}
+
+export interface BrowseResult {
+  items: SeriesSummary[];
+  page: number;
+  hasNextPage: boolean;
+  source: string;
+}
+
+export interface SeriesDetail {
+  id: string;
+  anilistId?: number;
+  title: string;
+  altTitles?: string[];
+  coverUrl: string;
+  description?: string;
+  genres?: string[];
+  status?: string;
+  matched: boolean;
+  normalizedKey: string;
+  manualOverride: boolean;
+}
+
+export interface ReleaseItem {
+  releaseToken: string;
+  nyaaId: number;
+  infoHash: string;
+  fileIndex: number;
+  filePath?: string;
+  title: string;
+  torrentTitle: string;
+  group?: string;
+  volume?: string;
+  chapter?: string;
+  volumeNumber: number;
+  chapterNumber: number;
+  category: string;
+  size: number;
+  seeders: number;
+  leechers: number;
+  completed: number;
+  publishedAt: number;
+  availability: "local" | "debrid_cached" | "downloading" | "p2p_seeded" | "uncached" | string;
+  downloadProgress?: number;
+  storageTier?: string;
+  format?: string;
+}
+
+export interface ReleasesResponse {
+  seriesId: string;
+  releases: ReleaseItem[];
+}
+
+export interface PageInfo {
+  index: number;
+  name: string;
+}
+
+export interface PagesResult {
+  releaseToken: string;
+  ready: boolean;
+  isPlaceholder: boolean;
+  pageCount: number;
+  pages: PageInfo[];
+  provider?: string;
+  state?: string;
+  progress?: number;
+  speedBps?: number;
+  peers?: number;
+  seeders?: number;
+}
+
+export interface MappingItem {
+  normalizedTitle: string;
+  anilistId: number;
+  manualOverride: boolean;
+  customCoverUrl: string;
+  updatedAt: number;
+  matchedTitle?: string;
+  matchedCover?: string;
+}
+
+export interface AniListResult {
+  anilistId: number;
+  title: string;
+  coverUrl: string;
+  status: string;
+}
+
+export interface AdminSettings {
+  nyaaUrl: string;
+  defaultUncachedPolicy: string;
+  permanentStorageDir: string;
+  p2pDiskQuotaBytes: number;
+  p2pSeedRatio: number;
+  p2pSeedMaxDurationSec: number;
+  permanentSeedRatio: number;
+  permanentSeedMaxDurationSec: number;
+  p2pMaxUploadBps: number;
+  p2pMaxDownloadBps: number;
+  hasTorboxApiKey: boolean;
+  torboxApiKeyMasked: string;
+  hasApiToken: boolean;
+}

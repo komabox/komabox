@@ -1,0 +1,313 @@
+import { useEffect, useState } from "react";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { ChevronLeft, ChevronRight, Search, Terminal } from "lucide-react";
+import { useApp } from "../context/AppContext";
+import { apiJSON } from "../lib/api";
+import { fmtDate } from "../lib/format";
+import type { BrowseResult } from "../types/api";
+
+export function BrowsePage() {
+  const { notify } = useApp();
+  const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+
+  const q = searchParams.get("q") || "";
+  const category = searchParams.get("category") || "3_1";
+  const sort = searchParams.get("sort") || "seeders";
+  const page = Math.max(1, Number(searchParams.get("page") || "1") || 1);
+
+  const [queryInput, setQueryInput] = useState(q);
+  const [directId, setDirectId] = useState("");
+  const [result, setResult] = useState<BrowseResult | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setQueryInput(q);
+  }, [q]);
+
+  const apiEndpoint = q.trim()
+    ? `/api/v1/search?${new URLSearchParams({ q: q.trim(), category, sort, page: String(page) }).toString()}`
+    : `/api/v1/browse?${new URLSearchParams({ category, sort, page: String(page) }).toString()}`;
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    setError(null);
+
+    apiJSON<BrowseResult>(apiEndpoint)
+      .then((res) => {
+        if (!cancelled) setResult(res);
+      })
+      .catch((err) => {
+        const msg = err instanceof Error ? err.message : "Failed to load catalog";
+        if (!cancelled) {
+          setError(msg);
+          notify(msg, "error");
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [apiEndpoint, notify]);
+
+  const updateParams = (patch: Record<string, string>, scrollTop = false) => {
+    const next = new URLSearchParams(searchParams);
+    for (const [k, v] of Object.entries(patch)) {
+      if (v) next.set(k, v);
+      else next.delete(k);
+    }
+    setSearchParams(next);
+    if (scrollTop) {
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
+  };
+
+  const explorerLink = `/explorer?${new URLSearchParams({
+    endpoint: q.trim() ? "search" : "browse",
+    q: q.trim(),
+    category,
+    sort,
+    page: String(page),
+  }).toString()}`;
+
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-xl font-bold text-slate-100">Browse &amp; Search</h2>
+          <p className="text-xs text-slate-400">
+            Nyaa-first grouped manga catalog with AniList metadata enrichment
+          </p>
+        </div>
+        <Link
+          to={explorerLink}
+          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs text-slate-200 hover:border-slate-500"
+        >
+          <Terminal className="h-3.5 w-3.5" />
+          Inspect in API Explorer
+        </Link>
+      </div>
+
+      {/* Search & Filters Card */}
+      <div className="rounded-xl border border-slate-800 bg-slate-900/80 p-4">
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            updateParams({ q: queryInput.trim(), page: "1" });
+          }}
+          className="flex flex-wrap gap-2"
+        >
+          <div className="relative min-w-[220px] flex-1">
+            <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-500" />
+            <input
+              type="search"
+              value={queryInput}
+              onChange={(e) => setQueryInput(e.target.value)}
+              placeholder="Search manga title or release group (empty to browse)..."
+              className="w-full rounded-lg border border-slate-700 bg-slate-950 py-2 pl-9 pr-3 text-sm text-slate-100 outline-none focus:border-indigo-500"
+            />
+          </div>
+          <select
+            value={category}
+            onChange={(e) => updateParams({ category: e.target.value, page: "1" })}
+            className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-indigo-500"
+          >
+            <option value="3_1">English Literature</option>
+            <option value="3_0">All Literature</option>
+            <option value="3_2">Non-English Literature</option>
+            <option value="3_3">Raw Literature</option>
+          </select>
+          <select
+            value={sort}
+            onChange={(e) => updateParams({ sort: e.target.value, page: "1" })}
+            className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-indigo-500"
+          >
+            <option value="seeders">Sort: Seeders</option>
+            <option value="id">Sort: Latest</option>
+            <option value="leechers">Sort: Leechers</option>
+            <option value="downloads">Sort: Downloads</option>
+          </select>
+          <button
+            type="submit"
+            className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500"
+          >
+            Search
+          </button>
+        </form>
+
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (directId.trim()) {
+              navigate(`/series/${encodeURIComponent(directId.trim())}`);
+            }
+          }}
+          className="mt-2.5 flex flex-wrap gap-2"
+        >
+          <input
+            type="text"
+            value={directId}
+            onChange={(e) => setDirectId(e.target.value)}
+            placeholder="Or open seriesId directly (e.g. al:12345 or nyaa:sample-series)"
+            className="min-w-[220px] flex-1 rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-1.5 text-xs text-slate-200 outline-none focus:border-indigo-500"
+          />
+          <button
+            type="submit"
+            className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs text-slate-200 hover:border-slate-500"
+          >
+            Open Series
+          </button>
+        </form>
+
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-800 pt-3">
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <span className="rounded-full bg-indigo-500/20 px-2.5 py-0.5 font-mono text-indigo-300">
+              GET {apiEndpoint}
+            </span>
+            {result && (
+              <>
+                <span className="rounded-full bg-slate-800 px-2 py-0.5 text-slate-300">
+                  source: {result.source || "-"}
+                </span>
+                <span className="text-slate-400">{result.items.length} series</span>
+              </>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={page <= 1 || loading}
+              onClick={() => updateParams({ page: String(page - 1) }, true)}
+              className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs text-slate-200 hover:border-slate-500 disabled:opacity-40"
+            >
+              <ChevronLeft className="h-3.5 w-3.5" />
+              Prev
+            </button>
+            <span className="text-xs text-slate-400">Page {page}</span>
+            <button
+              type="button"
+              disabled={!result?.hasNextPage || loading}
+              onClick={() => updateParams({ page: String(page + 1) }, true)}
+              className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs text-slate-200 hover:border-slate-500 disabled:opacity-40"
+            >
+              Next
+              <ChevronRight className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Series Grid */}
+      {loading && !result ? (
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
+          {Array.from({ length: 10 }).map((_, i) => (
+            <div
+              key={i}
+              className="aspect-[2/3] animate-pulse rounded-xl border border-slate-800 bg-slate-900/60"
+            />
+          ))}
+        </div>
+      ) : error && !result ? (
+        <div className="rounded-xl border border-red-500/40 bg-red-950/30 p-4 text-sm text-red-200">
+          {error}
+        </div>
+      ) : !result || result.items.length === 0 ? (
+        <div className="rounded-xl border border-dashed border-slate-800 p-8 text-center text-sm text-slate-400">
+          No series found for this query and filter.
+        </div>
+      ) : (
+        <>
+          <div
+            className={`grid grid-cols-2 gap-3 transition-opacity duration-150 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 ${
+              loading ? "pointer-events-none opacity-60" : "opacity-100"
+            }`}
+          >
+            {result.items.map((item) => (
+              <Link
+                key={item.id}
+                to={`/series/${encodeURIComponent(item.id)}`}
+                className="group flex flex-col overflow-hidden rounded-xl border border-slate-800 bg-slate-900/80 transition hover:-translate-y-0.5 hover:border-indigo-500/60"
+              >
+                <div className="relative aspect-[2/3] w-full overflow-hidden bg-slate-950">
+                  {item.coverUrl ? (
+                    <img
+                      src={item.coverUrl}
+                      alt={item.title}
+                      loading="lazy"
+                      className="h-full w-full object-cover transition duration-200 group-hover:scale-[1.03]"
+                      onError={(e) => {
+                        (e.currentTarget as HTMLImageElement).style.display = "none";
+                      }}
+                    />
+                  ) : (
+                    <div className="flex h-full items-center justify-center p-3 text-center text-xs text-slate-500">
+                      No Cover
+                    </div>
+                  )}
+                  <span
+                    className={`absolute left-2 top-2 rounded-full px-2 py-0.5 text-[10px] font-medium backdrop-blur ${
+                      item.matched
+                        ? "bg-emerald-950/80 text-emerald-300 ring-1 ring-emerald-500/40"
+                        : "bg-amber-950/80 text-amber-300 ring-1 ring-amber-500/40"
+                    }`}
+                  >
+                    {item.matched ? item.id : "Nyaa Fallback"}
+                  </span>
+                </div>
+
+                <div className="flex flex-1 flex-col gap-1.5 p-2.5">
+                  <div className="line-clamp-2 text-xs font-semibold leading-snug text-slate-100">
+                    {item.title}
+                  </div>
+                  {item.genres && item.genres.length > 0 && (
+                    <div className="flex flex-wrap gap-1">
+                      {item.genres.slice(0, 2).map((g) => (
+                        <span
+                          key={g}
+                          className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300"
+                        >
+                          {g}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                  <div className="mt-auto pt-1 text-[11px] text-slate-400">
+                    {item.releaseCount} rel • {item.maxSeeders} seeds • {fmtDate(item.latestAt)}
+                  </div>
+                </div>
+              </Link>
+            ))}
+          </div>
+
+          <div className="flex items-center justify-center gap-3 pt-2">
+            <button
+              type="button"
+              disabled={page <= 1 || loading}
+              onClick={() => updateParams({ page: String(page - 1) }, true)}
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs text-slate-200 hover:border-slate-500 disabled:opacity-40"
+            >
+              <ChevronLeft className="h-3.5 w-3.5" />
+              Prev Page
+            </button>
+            <span className="text-xs text-slate-400">Page {page}</span>
+            <button
+              type="button"
+              disabled={!result.hasNextPage || loading}
+              onClick={() => updateParams({ page: String(page + 1) }, true)}
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs text-slate-200 hover:border-slate-500 disabled:opacity-40"
+            >
+              Next Page
+              <ChevronRight className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}

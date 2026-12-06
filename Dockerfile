@@ -1,9 +1,18 @@
+FROM node:26-alpine AS web-builder
+
+WORKDIR /web/frontend
+COPY web/frontend/package*.json ./
+RUN if [ -f package-lock.json ]; then npm ci; else npm install --no-audit --no-fund; fi
+COPY web/frontend/ ./
+RUN npm run build
+
 FROM golang:1.27-alpine AS builder
 
 WORKDIR /src
 COPY go.mod go.sum* ./
 RUN --mount=type=cache,target=/go/pkg/mod go mod download
 COPY . .
+COPY --from=web-builder /web/dist ./web/dist
 
 RUN mkdir -p /data /data/torrents /repo
 RUN --mount=type=cache,target=/go/pkg/mod \

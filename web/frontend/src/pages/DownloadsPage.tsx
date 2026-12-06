@@ -1,0 +1,524 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  ChevronDown,
+  ChevronRight,
+  Pause,
+  Pin,
+  PinOff,
+  Play,
+  RefreshCw,
+  Trash2,
+} from "lucide-react";
+import { useApp } from "../context/AppContext";
+import { apiJSON } from "../lib/api";
+import { fmtBytes, fmtRate } from "../lib/format";
+import type { DownloadsResponse, P2PDownload } from "../types/api";
+
+type PollSetting = "auto" | "2000" | "5000" | "10000" | "off";
+
+export function DownloadsPage() {
+  const { notify, confirm, refreshOverview } = useApp();
+  const [data, setData] = useState<DownloadsResponse>({ p2p: [], debrid: [] });
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
+  const [pollSetting, setPollSetting] = useState<PollSetting>("auto");
+  const [expandedHashes, setExpandedHashes] = useState<Record<string, boolean>>({});
+  const [draftFiles, setDraftFiles] = useState<Record<string, number[]>>({});
+  const [busyHash, setBusyHash] = useState<string | null>(null);
+
+  const fetchDownloads = useCallback(
+    async (silent: boolean) => {
+      if (!silent) setRefreshing(true);
+      try {
+        const res = await apiJSON<DownloadsResponse>("/admin/api/downloads");
+        setData({
+          p2p: res.p2p || [],
+          debrid: res.debrid || [],
+          debridError: res.debridError,
+        });
+        setLastUpdated(new Date());
+      } catch (err) {
+        if (!silent) {
+          notify(err instanceof Error ? err.message : "Failed to load downloads", "error");
+        }
+      } finally {
+        setLoading(false);
+        setRefreshing(false);
+      }
+    },
+    [notify],
+  );
+
+  const p2pList = data.p2p || [];
+  const debridList = data.debrid || [];
+
+  const hasActiveTransfer = useMemo(() => {
+    const p2pActive = p2pList.some(
+      (t) =>
+        t.state !== "paused" &&
+        (t.progress < 1 || t.downloadRateBps > 0 || t.uploadRateBps > 0),
+    );
+    const debActive = debridList.some((d) => !d.ready && d.progress < 1);
+    return p2pActive || debActive;
+  }, [p2pList, debridList]);
+
+  const effectiveIntervalMs = useMemo(() => {
+    if (pollSetting === "off") return 0;
+    if (pollSetting === "auto") return hasActiveTransfer ? 2000 : 5000;
+    return Number(pollSetting);
+  }, [pollSetting, hasActiveTransfer]);
+
+  useEffect(() => {
+    void fetchDownloads(false);
+  }, [fetchDownloads]);
+
+  useEffect(() => {
+    if (effectiveIntervalMs <= 0) return;
+
+    let timer: number | undefined;
+    let cancelled = false;
+
+    const schedule = () => {
+      timer = window.setTimeout(async () => {
+        if (cancelled) return;
+        if (document.visibilityState === "visible") {
+          await fetchDownloads(true);
+        }
+        if (!cancelled) schedule();
+      }, effectiveIntervalMs);
+    };
+    schedule();
+
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") {
+        void fetchDownloads(true);
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+
+    return () => {
+      cancelled = true;
+      if (timer) window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [effectiveIntervalMs, fetchDownloads]);
+
+  const totals = useMemo(() => {
+    let downBps = 0;
+    let upBps = 0;
+    let activeCount = 0;
+    for (const t of p2pList) {
+      downBps += t.downloadRateBps || 0;
+      upBps += t.uploadRateBps || 0;
+      if (t.state !== "paused" && t.progress < 1) activeCount++;
+    }
+    return { downBps, upBps, activeCount };
+  }, [p2pList]);
+
+  const togglePauseResume = async (t: P2PDownload) => {
+    const action = t.state === "paused" ? "resume" : "pause";
+    setBusyHash(t.infoHash);
+    try {
+      await apiJSON(`/admin/api/downloads/${t.infoHash}/${action}`, { method: "POST" });
+      notify(action === "pause" ? "Torrent paused" : "Torrent resumed", "success");
+      await fetchDownloads(true);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Failed to update torrent", "error");
+    } finally {
+      setBusyHash(null);
+    }
+  };
+
+  const togglePin = async (t: P2PDownload) => {
+    setBusyHash(t.infoHash);
+    try {
+      await apiJSON(`/admin/api/downloads/${t.infoHash}/pin`, {
+        method: "POST",
+        body: JSON.stringify({ pinned: !t.pinned }),
+      });
+      notify(!t.pinned ? "Pinned in cache" : "Unpinned", "success");
+      await fetchDownloads(true);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Failed to update pin", "error");
+    } finally {
+      setBusyHash(null);
+    }
+  };
+
+  const removeTorrent = async (t: P2PDownload) => {
+    const isCache = t.storageTier === "cache";
+    const ok = await confirm({
+      title: "Remove Torrent",
+      message: isCache
+        ? `Remove "${t.name || t.infoHash}" and delete its cached files from disk?`
+        : `Untrack permanent torrent "${t.name || t.infoHash}"? (Files in permanent storage are never deleted.)`,
+      confirmLabel: isCache ? "Remove & Delete Cache" : "Untrack Torrent",
+      danger: true,
+    });
+    if (!ok) return;
+
+    setBusyHash(t.infoHash);
+    try {
+      await apiJSON(`/admin/api/downloads/${t.infoHash}?deleteFiles=${isCache}`, {
+        method: "DELETE",
+      });
+      notify("Torrent removed", "success");
+      await Promise.all([fetchDownloads(true), refreshOverview()]);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Failed to remove torrent", "error");
+    } finally {
+      setBusyHash(null);
+    }
+  };
+
+  const applyFileSelection = async (t: P2PDownload) => {
+    const selected = draftFiles[t.infoHash] ?? t.selectedFiles ?? [];
+    setBusyHash(t.infoHash);
+    try {
+      await apiJSON(`/admin/api/downloads/${t.infoHash}/files`, {
+        method: "PUT",
+        body: JSON.stringify({ selectedFiles: selected }),
+      });
+      setDraftFiles((prev) => {
+        const copy = { ...prev };
+        delete copy[t.infoHash];
+        return copy;
+      });
+      notify("Updated file priorities", "success");
+      await fetchDownloads(true);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Failed to update files", "error");
+    } finally {
+      setBusyHash(null);
+    }
+  };
+
+  const toggleFileCheckbox = (t: P2PDownload, fileIndex: number) => {
+    const current = draftFiles[t.infoHash] ?? t.selectedFiles ?? [];
+    const next = current.includes(fileIndex)
+      ? current.filter((i) => i !== fileIndex)
+      : [...current, fileIndex].sort((a, b) => a - b);
+    setDraftFiles((prev) => ({ ...prev, [t.infoHash]: next }));
+  };
+
+  return (
+    <div className="space-y-6">
+      {/* Header & Live Refresh Controls */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-xl font-bold text-slate-100">Downloads &amp; Queue</h2>
+          <p className="text-xs text-slate-400">
+            Live P2P BitTorrent and Debrid transfer monitor
+            {lastUpdated ? ` • Updated ${lastUpdated.toLocaleTimeString()}` : ""}
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex items-center gap-2 rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs text-slate-300">
+            <span
+              className={`h-2 w-2 rounded-full ${
+                effectiveIntervalMs === 0
+                  ? "bg-slate-500"
+                  : hasActiveTransfer
+                    ? "animate-pulse bg-emerald-400"
+                    : "bg-indigo-400"
+              }`}
+            />
+            <span>Auto-refresh:</span>
+            <select
+              value={pollSetting}
+              onChange={(e) => setPollSetting(e.target.value as PollSetting)}
+              className="bg-transparent text-xs font-medium text-slate-100 outline-none"
+            >
+              <option value="auto" className="bg-slate-900">
+                Smart ({hasActiveTransfer ? "2s" : "5s"})
+              </option>
+              <option value="2000" className="bg-slate-900">
+                Every 2s
+              </option>
+              <option value="5000" className="bg-slate-900">
+                Every 5s
+              </option>
+              <option value="10000" className="bg-slate-900">
+                Every 10s
+              </option>
+              <option value="off" className="bg-slate-900">
+                Paused
+              </option>
+            </select>
+          </div>
+          <button
+            type="button"
+            onClick={() => void fetchDownloads(false)}
+            disabled={refreshing}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-slate-500 disabled:opacity-60"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} />
+            Refresh
+          </button>
+        </div>
+      </div>
+
+      {/* Live Metrics Summary */}
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <div className="rounded-xl border border-slate-800 bg-slate-900/80 p-3.5">
+          <div className="text-[11px] uppercase tracking-wider text-slate-400">Tracked P2P</div>
+          <div className="mt-1 text-lg font-semibold text-slate-100">
+            {p2pList.length}{" "}
+            <span className="text-xs font-normal text-slate-400">({totals.activeCount} downloading)</span>
+          </div>
+        </div>
+        <div className="rounded-xl border border-slate-800 bg-slate-900/80 p-3.5">
+          <div className="text-[11px] uppercase tracking-wider text-slate-400">Download Speed</div>
+          <div className="mt-1 text-lg font-semibold text-sky-300">↓ {fmtRate(totals.downBps)}</div>
+        </div>
+        <div className="rounded-xl border border-slate-800 bg-slate-900/80 p-3.5">
+          <div className="text-[11px] uppercase tracking-wider text-slate-400">Upload Speed</div>
+          <div className="mt-1 text-lg font-semibold text-emerald-300">↑ {fmtRate(totals.upBps)}</div>
+        </div>
+        <div className="rounded-xl border border-slate-800 bg-slate-900/80 p-3.5">
+          <div className="text-[11px] uppercase tracking-wider text-slate-400">Debrid Queue</div>
+          <div className="mt-1 text-lg font-semibold text-slate-100">{debridList.length}</div>
+        </div>
+      </div>
+
+      {/* P2P Torrents */}
+      <section className="rounded-xl border border-slate-800 bg-slate-900/80 p-4">
+        <div className="mb-3 flex items-center justify-between">
+          <h3 className="text-sm font-semibold text-slate-100">P2P Torrents</h3>
+          <span className="text-xs text-slate-400">{p2pList.length} tracked</span>
+        </div>
+
+        {loading ? (
+          <div className="text-sm text-slate-400">Loading transfers...</div>
+        ) : p2pList.length === 0 ? (
+          <div className="rounded-lg border border-dashed border-slate-800 p-6 text-center text-sm text-slate-400">
+            No active or cached P2P torrents. Stream an uncached release to start a transfer.
+          </div>
+        ) : (
+          <div className="space-y-3">
+            {p2pList.map((t) => {
+              const pct = Math.min(100, Math.round((t.progress || 0) * 100));
+              const ratio = t.bytesDone > 0 ? (t.bytesUploaded / t.bytesDone).toFixed(2) : "0.00";
+              const isExpanded = Boolean(expandedHashes[t.infoHash]);
+              const selectedSet = draftFiles[t.infoHash] ?? t.selectedFiles ?? [];
+              const hasDraft = draftFiles[t.infoHash] !== undefined;
+              const isBusy = busyHash === t.infoHash;
+
+              return (
+                <div
+                  key={t.infoHash}
+                  className="rounded-lg border border-slate-800 bg-slate-950/70 p-3.5"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="min-w-0 flex-1">
+                      <div className="break-words text-sm font-semibold text-slate-100">
+                        {t.name || t.infoHash}
+                      </div>
+                      <div className="mt-1.5 flex flex-wrap gap-1.5">
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                            t.storageTier === "permanent"
+                              ? "bg-emerald-500/20 text-emerald-300"
+                              : "bg-amber-500/20 text-amber-300"
+                          }`}
+                        >
+                          {t.storageTier}
+                        </span>
+                        {t.external && (
+                          <span className="rounded-full bg-indigo-500/20 px-2 py-0.5 text-[11px] text-indigo-300">
+                            external
+                          </span>
+                        )}
+                        {t.pinned && (
+                          <span className="rounded-full bg-slate-700 px-2 py-0.5 text-[11px] text-slate-200">
+                            pinned
+                          </span>
+                        )}
+                        <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[11px] text-slate-300">
+                          {t.state}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap gap-1.5">
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => void togglePauseResume(t)}
+                        className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs text-slate-200 hover:border-slate-500 disabled:opacity-50"
+                      >
+                        {t.state === "paused" ? (
+                          <>
+                            <Play className="h-3 w-3" /> Resume
+                          </>
+                        ) : (
+                          <>
+                            <Pause className="h-3 w-3" /> Pause
+                          </>
+                        )}
+                      </button>
+
+                      {t.storageTier === "cache" && (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => void togglePin(t)}
+                          className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs text-slate-200 hover:border-slate-500 disabled:opacity-50"
+                        >
+                          {t.pinned ? (
+                            <>
+                              <PinOff className="h-3 w-3" /> Unpin
+                            </>
+                          ) : (
+                            <>
+                              <Pin className="h-3 w-3" /> Pin
+                            </>
+                          )}
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => void removeTorrent(t)}
+                        className="inline-flex items-center gap-1 rounded-md border border-red-500/40 bg-red-500/15 px-2.5 py-1 text-xs text-red-300 hover:bg-red-500/25 disabled:opacity-50"
+                      >
+                        <Trash2 className="h-3 w-3" /> Remove
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Progress bar */}
+                  <div className="my-2.5 h-2 w-full overflow-hidden rounded-full bg-slate-800">
+                    <div
+                      className={`h-full transition-all duration-300 ${
+                        t.state === "paused"
+                          ? "bg-slate-500"
+                          : pct >= 100
+                            ? "bg-emerald-500"
+                            : "bg-indigo-500"
+                      }`}
+                      style={{ width: `${pct}%` }}
+                    />
+                  </div>
+
+                  <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-slate-400">
+                    <span className="font-medium text-slate-200">{pct}%</span>
+                    <span>
+                      {fmtBytes(t.bytesDone)}
+                      {t.totalBytes > 0 ? ` / ${fmtBytes(t.totalBytes)}` : ""}
+                    </span>
+                    <span className="text-sky-300">↓ {fmtRate(t.downloadRateBps)}</span>
+                    <span className="text-emerald-300">↑ {fmtRate(t.uploadRateBps)}</span>
+                    <span>Ratio {ratio}</span>
+                    <span>
+                      Peers {t.peers} (Seeds {t.seeders})
+                    </span>
+                  </div>
+
+                  {t.files && t.files.length > 1 && (
+                    <div className="mt-2.5 border-t border-slate-800 pt-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExpandedHashes((prev) => ({
+                            ...prev,
+                            [t.infoHash]: !isExpanded,
+                          }))
+                        }
+                        className="inline-flex items-center gap-1 text-xs text-slate-400 hover:text-slate-200"
+                      >
+                        {isExpanded ? (
+                          <ChevronDown className="h-3.5 w-3.5" />
+                        ) : (
+                          <ChevronRight className="h-3.5 w-3.5" />
+                        )}
+                        Files ({t.files.length})
+                      </button>
+
+                      {isExpanded && (
+                        <div className="mt-2 space-y-1.5 pl-2">
+                          <div className="max-h-56 space-y-1 overflow-y-auto pr-1">
+                            {t.files.map((f) => (
+                              <label
+                                key={f.fileIndex}
+                                className="flex cursor-pointer items-center gap-2 text-xs text-slate-300 hover:text-white"
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={selectedSet.includes(f.fileIndex)}
+                                  onChange={() => toggleFileCheckbox(t, f.fileIndex)}
+                                  className="rounded border-slate-600 bg-slate-900 text-indigo-500"
+                                />
+                                <span className="truncate">{f.path}</span>
+                                <span className="shrink-0 text-slate-500">({fmtBytes(f.size)})</span>
+                              </label>
+                            ))}
+                          </div>
+                          <button
+                            type="button"
+                            disabled={isBusy || !hasDraft}
+                            onClick={() => void applyFileSelection(t)}
+                            className="mt-2 rounded-md border border-indigo-500/40 bg-indigo-500/20 px-2.5 py-1 text-xs font-medium text-indigo-200 hover:bg-indigo-500/30 disabled:opacity-40"
+                          >
+                            Apply File Selection
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      {/* Debrid Queue */}
+      <section className="rounded-xl border border-slate-800 bg-slate-900/80 p-4">
+        <div className="mb-3 flex items-center justify-between">
+          <h3 className="text-sm font-semibold text-slate-100">Debrid Queue &amp; Library</h3>
+          <span className="text-xs text-slate-400">
+            {data.debridError ? data.debridError : `${debridList.length} torrents`}
+          </span>
+        </div>
+
+        {debridList.length === 0 ? (
+          <div className="text-sm text-slate-400">
+            {data.debridError ? data.debridError : "No Debrid transfers."}
+          </div>
+        ) : (
+          <div className="space-y-2.5">
+            {debridList.map((d) => {
+              const pct = Math.min(100, Math.round((d.progress || 0) * 100));
+              return (
+                <div
+                  key={d.hash || d.id}
+                  className="rounded-lg border border-slate-800 bg-slate-950/70 p-3"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-sm font-medium text-slate-100">{d.name || d.hash}</span>
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                        d.ready
+                          ? "bg-emerald-500/20 text-emerald-300"
+                          : "bg-sky-500/20 text-sky-300"
+                      }`}
+                    >
+                      {d.state} ({pct}%)
+                    </span>
+                  </div>
+                  <div className="mt-1 text-xs text-slate-400">
+                    {fmtBytes(d.size)} • {(d.files || []).length} files
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}

@@ -1,0 +1,227 @@
+import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
+import { apiJSON, getStoredToken, setStoredToken, setUnauthorizedHandler } from "../lib/api";
+import type { AdminOverview } from "../types/api";
+
+export interface ToastItem {
+  id: number;
+  message: string;
+  tone: "info" | "success" | "error";
+}
+
+export interface ConfirmOptions {
+  title: string;
+  message: string;
+  confirmLabel?: string;
+  danger?: boolean;
+}
+
+interface AppContextValue {
+  token: string;
+  saveToken: (next: string) => void;
+  openTokenModal: () => void;
+  authRequired: boolean;
+  overview: AdminOverview | null;
+  overviewError: string | null;
+  refreshOverview: () => Promise<void>;
+  notify: (message: string, tone?: ToastItem["tone"]) => void;
+  confirm: (opts: ConfirmOptions) => Promise<boolean>;
+}
+
+const AppContext = createContext<AppContextValue | null>(null);
+
+export function AppProvider({ children }: { children: React.ReactNode }) {
+  const [token, setToken] = useState<string>(() => getStoredToken());
+  const [tokenModalOpen, setTokenModalOpen] = useState(false);
+  const [tokenDraft, setTokenDraft] = useState("");
+  const [authRequired, setAuthRequired] = useState(false);
+  const [overview, setOverview] = useState<AdminOverview | null>(null);
+  const [overviewError, setOverviewError] = useState<string | null>(null);
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const [confirmState, setConfirmState] = useState<{
+    opts: ConfirmOptions;
+    resolve: (v: boolean) => void;
+  } | null>(null);
+
+  const notify = useCallback((message: string, tone: ToastItem["tone"] = "info") => {
+    const id = Date.now() + Math.floor(Math.random() * 1000);
+    setToasts((prev) => [...prev.slice(-3), { id, message, tone }]);
+    setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 3200);
+  }, []);
+
+  const refreshOverview = useCallback(async () => {
+    try {
+      const ov = await apiJSON<AdminOverview>("/admin/api/overview");
+      setOverview(ov);
+      setOverviewError(null);
+      setAuthRequired(false);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Failed to connect";
+      setOverviewError(msg);
+    }
+  }, []);
+
+  const saveToken = useCallback(
+    (next: string) => {
+      const trimmed = next.trim();
+      setStoredToken(trimmed);
+      setToken(trimmed);
+      setTokenModalOpen(false);
+      setAuthRequired(false);
+      void refreshOverview();
+    },
+    [refreshOverview],
+  );
+
+  const openTokenModal = useCallback(() => {
+    setTokenDraft(getStoredToken());
+    setTokenModalOpen(true);
+  }, []);
+
+  const confirm = useCallback((opts: ConfirmOptions) => {
+    return new Promise<boolean>((resolve) => {
+      setConfirmState({ opts, resolve });
+    });
+  }, []);
+
+  useEffect(() => {
+    setUnauthorizedHandler(() => {
+      setAuthRequired(true);
+      setTokenDraft(getStoredToken());
+      setTokenModalOpen(true);
+    });
+    return () => setUnauthorizedHandler(null);
+  }, []);
+
+  useEffect(() => {
+    void refreshOverview();
+    const id = window.setInterval(() => {
+      void refreshOverview();
+    }, 15000);
+    return () => window.clearInterval(id);
+  }, [refreshOverview]);
+
+  const closeConfirm = (result: boolean) => {
+    if (confirmState) {
+      confirmState.resolve(result);
+      setConfirmState(null);
+    }
+  };
+
+  return (
+    <AppContext.Provider
+      value={{
+        token,
+        saveToken,
+        openTokenModal,
+        authRequired,
+        overview,
+        overviewError,
+        refreshOverview,
+        notify,
+        confirm,
+      }}
+    >
+      {children}
+
+      {/* Toast stack */}
+      <div className="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-sm">
+        {toasts.map((t) => (
+          <div
+            key={t.id}
+            className={`rounded-lg border px-3.5 py-2.5 text-sm shadow-lg backdrop-blur transition-all ${
+              t.tone === "error"
+                ? "border-red-500/50 bg-red-950/90 text-red-200"
+                : t.tone === "success"
+                  ? "border-emerald-500/50 bg-emerald-950/90 text-emerald-200"
+                  : "border-indigo-500/40 bg-slate-900/95 text-slate-100"
+            }`}
+          >
+            {t.message}
+          </div>
+        ))}
+      </div>
+
+      {/* API Token Modal */}
+      {tokenModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              saveToken(tokenDraft);
+              notify("API token updated", "success");
+            }}
+            className="w-full max-w-md rounded-xl border border-slate-700 bg-slate-900 p-5 shadow-2xl"
+          >
+            <h3 className="text-base font-semibold text-slate-100">
+              {authRequired ? "API Authentication Required" : "API Bearer Token"}
+            </h3>
+            <p className="mt-1 text-xs text-slate-400">
+              Enter your <code className="text-indigo-300">KOMABOX_API_TOKEN</code> (leave blank to clear).
+            </p>
+            <input
+              type="password"
+              autoFocus
+              value={tokenDraft}
+              onChange={(e) => setTokenDraft(e.target.value)}
+              placeholder="Bearer token..."
+              className="mt-3 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-indigo-500"
+            />
+            <div className="mt-4 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setTokenModalOpen(false)}
+                className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-sm text-slate-200 hover:bg-slate-700"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="rounded-lg bg-indigo-600 px-3.5 py-1.5 text-sm font-medium text-white hover:bg-indigo-500"
+              >
+                Save Token
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Confirm Modal */}
+      {confirmState && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
+          <div className="w-full max-w-md rounded-xl border border-slate-700 bg-slate-900 p-5 shadow-2xl">
+            <h3 className="text-base font-semibold text-slate-100">{confirmState.opts.title}</h3>
+            <p className="mt-2 text-sm text-slate-300">{confirmState.opts.message}</p>
+            <div className="mt-4 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => closeConfirm(false)}
+                className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-sm text-slate-200 hover:bg-slate-700"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => closeConfirm(true)}
+                className={`rounded-lg px-3.5 py-1.5 text-sm font-medium text-white ${
+                  confirmState.opts.danger
+                    ? "bg-red-600 hover:bg-red-500"
+                    : "bg-indigo-600 hover:bg-indigo-500"
+                }`}
+              >
+                {confirmState.opts.confirmLabel || "Confirm"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </AppContext.Provider>
+  );
+}
+
+export function useApp(): AppContextValue {
+  const ctx = useContext(AppContext);
+  if (!ctx) throw new Error("useApp must be used inside AppProvider");
+  return ctx;
+}

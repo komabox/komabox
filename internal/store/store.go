@@ -66,6 +66,27 @@ type P2PTorrentRecord struct {
 	CompletedAt   int64  `json:"completedAt"`
 }
 
+// MetadataRecord stores cached canonical AniList manga metadata.
+type MetadataRecord struct {
+	AniListID   int      `json:"anilistId"`
+	Title       string   `json:"title"`
+	AltTitles   []string `json:"altTitles"`
+	CoverURL    string   `json:"coverUrl"`
+	Description string   `json:"description"`
+	Genres      []string `json:"genres"`
+	Status      string   `json:"status"`
+	ExpiresAt   int64    `json:"expiresAt"`
+}
+
+// TitleMappingRecord maps a normalized Nyaa series title to an AniList ID and optional custom cover.
+type TitleMappingRecord struct {
+	NormalizedTitle string `json:"normalizedTitle"`
+	AniListID       int    `json:"anilistId"`
+	ManualOverride  bool   `json:"manualOverride"`
+	CustomCoverURL  string `json:"customCoverUrl"`
+	UpdatedAt       int64  `json:"updatedAt"`
+}
+
 // Store wraps SQLite state operations.
 type Store struct {
 	db *sql.DB
@@ -361,6 +382,81 @@ LIMIT 1
 		return nil, err
 	}
 	return &rec, nil
+}
+
+// GetTorrentsByNyaaIDs returns torrent records matching nyaaIDs in the same order as nyaaIDs.
+func (s *Store) GetTorrentsByNyaaIDs(ctx context.Context, nyaaIDs []int64) ([]TorrentRecord, error) {
+	if len(nyaaIDs) == 0 {
+		return nil, nil
+	}
+	placeholders := make([]string, len(nyaaIDs))
+	args := make([]any, len(nyaaIDs))
+	for i, id := range nyaaIDs {
+		placeholders[i] = "?"
+		args[i] = id
+	}
+	query := fmt.Sprintf(`
+SELECT info_hash, nyaa_id, title, raw_metainfo, category, size, size_label,
+       seeders, leechers, completed, published_at, updated_at
+FROM torrents
+WHERE nyaa_id IN (%s)
+`, strings.Join(placeholders, ","))
+
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	byID := make(map[int64]TorrentRecord, len(nyaaIDs))
+	for rows.Next() {
+		rec, err := scanTorrentRecord(rows)
+		if err != nil {
+			return nil, err
+		}
+		if _, exists := byID[rec.NyaaID]; !exists {
+			byID[rec.NyaaID] = rec
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	out := make([]TorrentRecord, 0, len(byID))
+	for _, id := range nyaaIDs {
+		if rec, ok := byID[id]; ok {
+			out = append(out, rec)
+		}
+	}
+	return out, nil
+}
+
+// ListRecentTorrents returns up to limit torrents ordered by published date descending.
+func (s *Store) ListRecentTorrents(ctx context.Context, limit int) ([]TorrentRecord, error) {
+	if limit <= 0 {
+		limit = 200
+	}
+	rows, err := s.db.QueryContext(ctx, `
+SELECT info_hash, nyaa_id, title, raw_metainfo, category, size, size_label,
+       seeders, leechers, completed, published_at, updated_at
+FROM torrents
+ORDER BY published_at DESC, updated_at DESC
+LIMIT ?
+`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []TorrentRecord
+	for rows.Next() {
+		rec, err := scanTorrentRecord(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, rec)
+	}
+	return out, rows.Err()
 }
 
 // SaveTorrentMetainfo stores immutable raw .torrent bytes for an infohash if not already stored.
@@ -675,6 +771,182 @@ ORDER BY last_accessed_at ASC
 // DeleteP2PTorrent deletes a P2P tracking row by infohash.
 func (s *Store) DeleteP2PTorrent(ctx context.Context, infoHash string) error {
 	_, err := s.db.ExecContext(ctx, `DELETE FROM p2p_torrents WHERE info_hash = ?`, strings.ToLower(strings.TrimSpace(infoHash)))
+	return err
+}
+
+// UpsertMetadata inserts or updates cached AniList metadata.
+func (s *Store) UpsertMetadata(ctx context.Context, rec MetadataRecord) error {
+	if rec.AniListID <= 0 {
+		return errors.New("anilistId must be positive")
+	}
+	altJSON, err := json.Marshal(rec.AltTitles)
+	if err != nil {
+		return err
+	}
+	if rec.AltTitles == nil {
+		altJSON = []byte("[]")
+	}
+	genresJSON, err := json.Marshal(rec.Genres)
+	if err != nil {
+		return err
+	}
+	if rec.Genres == nil {
+		genresJSON = []byte("[]")
+	}
+	_, err = s.db.ExecContext(ctx, `
+INSERT INTO metadata_cache (
+	anilist_id, title, alt_titles_json, cover_url, description, genres_json, status, expires_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(anilist_id) DO UPDATE SET
+	title = excluded.title,
+	alt_titles_json = excluded.alt_titles_json,
+	cover_url = excluded.cover_url,
+	description = excluded.description,
+	genres_json = excluded.genres_json,
+	status = excluded.status,
+	expires_at = excluded.expires_at
+`, rec.AniListID, rec.Title, string(altJSON), rec.CoverURL, rec.Description, string(genresJSON), rec.Status, rec.ExpiresAt)
+	return err
+}
+
+// GetMetadata retrieves cached AniList metadata and indicates whether its TTL has expired.
+func (s *Store) GetMetadata(ctx context.Context, anilistID int, now time.Time) (*MetadataRecord, bool, error) {
+	var rec MetadataRecord
+	var altJSON, genresJSON string
+	err := s.db.QueryRowContext(ctx, `
+SELECT anilist_id, title, alt_titles_json, cover_url, description, genres_json, status, expires_at
+FROM metadata_cache
+WHERE anilist_id = ?
+`, anilistID).Scan(
+		&rec.AniListID, &rec.Title, &altJSON, &rec.CoverURL,
+		&rec.Description, &genresJSON, &rec.Status, &rec.ExpiresAt,
+	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	_ = json.Unmarshal([]byte(altJSON), &rec.AltTitles)
+	_ = json.Unmarshal([]byte(genresJSON), &rec.Genres)
+	expired := rec.ExpiresAt <= now.UTC().Unix()
+	return &rec, expired, nil
+}
+
+// GetTitleMapping retrieves a normalized-title -> AniList mapping if present.
+func (s *Store) GetTitleMapping(ctx context.Context, normalizedTitle string) (*TitleMappingRecord, error) {
+	key := strings.TrimSpace(strings.ToLower(normalizedTitle))
+	if key == "" {
+		return nil, nil
+	}
+	var rec TitleMappingRecord
+	var manualInt int
+	err := s.db.QueryRowContext(ctx, `
+SELECT normalized_title, anilist_id, manual_override, custom_cover_url, updated_at
+FROM title_mappings
+WHERE normalized_title = ?
+`, key).Scan(&rec.NormalizedTitle, &rec.AniListID, &manualInt, &rec.CustomCoverURL, &rec.UpdatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	rec.ManualOverride = manualInt != 0
+	return &rec, nil
+}
+
+// UpsertTitleMapping stores a title mapping; automatic updates never overwrite manual overrides.
+func (s *Store) UpsertTitleMapping(ctx context.Context, rec TitleMappingRecord) error {
+	key := strings.TrimSpace(strings.ToLower(rec.NormalizedTitle))
+	if key == "" {
+		return errors.New("normalizedTitle is required")
+	}
+	manualInt := 0
+	if rec.ManualOverride {
+		manualInt = 1
+	}
+	updated := rec.UpdatedAt
+	if updated == 0 {
+		updated = time.Now().UTC().Unix()
+	}
+
+	if rec.ManualOverride {
+		_, err := s.db.ExecContext(ctx, `
+INSERT INTO title_mappings (normalized_title, anilist_id, manual_override, custom_cover_url, updated_at)
+VALUES (?, ?, 1, ?, ?)
+ON CONFLICT(normalized_title) DO UPDATE SET
+	anilist_id = excluded.anilist_id,
+	manual_override = 1,
+	custom_cover_url = excluded.custom_cover_url,
+	updated_at = excluded.updated_at
+`, key, rec.AniListID, rec.CustomCoverURL, updated)
+		return err
+	}
+
+	_, err := s.db.ExecContext(ctx, `
+INSERT INTO title_mappings (normalized_title, anilist_id, manual_override, custom_cover_url, updated_at)
+VALUES (?, ?, ?, ?, ?)
+ON CONFLICT(normalized_title) DO UPDATE SET
+	anilist_id = excluded.anilist_id,
+	custom_cover_url = CASE WHEN excluded.custom_cover_url != '' THEN excluded.custom_cover_url ELSE title_mappings.custom_cover_url END,
+	updated_at = excluded.updated_at
+WHERE title_mappings.manual_override = 0
+`, key, rec.AniListID, manualInt, rec.CustomCoverURL, updated)
+	return err
+}
+
+// ListTitleMappings returns all stored title mappings ordered by updated_at descending.
+func (s *Store) ListTitleMappings(ctx context.Context) ([]TitleMappingRecord, error) {
+	rows, err := s.db.QueryContext(ctx, `
+SELECT normalized_title, anilist_id, manual_override, custom_cover_url, updated_at
+FROM title_mappings
+ORDER BY updated_at DESC, normalized_title ASC
+`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []TitleMappingRecord
+	for rows.Next() {
+		var rec TitleMappingRecord
+		var manualInt int
+		if err := rows.Scan(&rec.NormalizedTitle, &rec.AniListID, &manualInt, &rec.CustomCoverURL, &rec.UpdatedAt); err != nil {
+			return nil, err
+		}
+		rec.ManualOverride = manualInt != 0
+		out = append(out, rec)
+	}
+	return out, rows.Err()
+}
+
+// ListNormalizedTitlesForAniList returns all normalized_title keys mapped to anilistID.
+func (s *Store) ListNormalizedTitlesForAniList(ctx context.Context, anilistID int) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `
+SELECT normalized_title
+FROM title_mappings
+WHERE anilist_id = ?
+`, anilistID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []string
+	for rows.Next() {
+		var t string
+		if err := rows.Scan(&t); err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
+// DeleteTitleMapping deletes a title mapping by normalized title key.
+func (s *Store) DeleteTitleMapping(ctx context.Context, normalizedTitle string) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM title_mappings WHERE normalized_title = ?`, strings.TrimSpace(strings.ToLower(normalizedTitle)))
 	return err
 }
 

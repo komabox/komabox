@@ -1,0 +1,189 @@
+// Package catalog orchestrates Nyaa browse/search, series grouping, AniList enrichment, and lazy release expansion.
+package catalog
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+
+	"github.com/eridil3/komabox/internal/nyaa"
+)
+
+// Availability ranking states for releases.
+const (
+	AvailLocal        = "local"
+	AvailDebridCached = "debrid_cached"
+	AvailP2PSeeded    = "p2p_seeded"
+	AvailUncached     = "uncached"
+)
+
+// CloudRelease represents a release discovered in a user's remote Debrid/cloud library (future extension hook).
+type CloudRelease struct {
+	InfoHash string
+	Title    string
+	FilePath string
+	Size     int64
+}
+
+// CloudSearcher is an optional extension hook for searching directly inside a user's Debrid cloud library.
+type CloudSearcher interface {
+	SearchCloud(ctx context.Context, query string) ([]CloudRelease, error)
+}
+
+// DebridChecker checks whether torrent infohashes are instantly cached on a configured Debrid provider.
+type DebridChecker interface {
+	CheckCached(ctx context.Context, hashes []string) (map[string]bool, error)
+}
+
+// BrowseRequest configures a browse or search query.
+type BrowseRequest struct {
+	Query    string
+	Category string
+	Sort     string
+	Page     int
+}
+
+// BrowseResult holds grouped series summaries for a browse/search page.
+type BrowseResult struct {
+	Items       []SeriesSummary `json:"items"`
+	Page        int             `json:"page"`
+	HasNextPage bool            `json:"hasNextPage"`
+	Source      string          `json:"source"`
+}
+
+// SeriesSummary represents a grouped manga entry in browse/search results.
+type SeriesSummary struct {
+	ID           string   `json:"id"`
+	AniListID    int      `json:"anilistId,omitempty"`
+	Title        string   `json:"title"`
+	CoverURL     string   `json:"coverUrl"`
+	Status       string   `json:"status,omitempty"`
+	Genres       []string `json:"genres,omitempty"`
+	Matched      bool     `json:"matched"`
+	ReleaseCount int      `json:"releaseCount"`
+	MaxSeeders   int      `json:"maxSeeders"`
+	LatestAt     int64    `json:"latestAt"`
+}
+
+// SeriesDetail represents full canonical or fallback metadata for a series.
+type SeriesDetail struct {
+	ID             string   `json:"id"`
+	AniListID      int      `json:"anilistId,omitempty"`
+	Title          string   `json:"title"`
+	AltTitles      []string `json:"altTitles,omitempty"`
+	CoverURL       string   `json:"coverUrl"`
+	Description    string   `json:"description,omitempty"`
+	Genres         []string `json:"genres,omitempty"`
+	Status         string   `json:"status,omitempty"`
+	Matched        bool     `json:"matched"`
+	NormalizedKey  string   `json:"normalizedKey"`
+	ManualOverride bool     `json:"manualOverride"`
+}
+
+// ReleasesOptions controls release listing and availability filtering for a series.
+type ReleasesOptions struct {
+	UncachedPolicy string
+	Category       string
+}
+
+// ReleaseItem represents a single readable volume, chapter, or loose-image directory inside a torrent.
+type ReleaseItem struct {
+	ReleaseToken  string  `json:"releaseToken"`
+	NyaaID        int64   `json:"nyaaId"`
+	InfoHash      string  `json:"infoHash"`
+	FileIndex     int     `json:"fileIndex"`
+	FilePath      string  `json:"filePath,omitempty"`
+	Title         string  `json:"title"`
+	TorrentTitle  string  `json:"torrentTitle"`
+	Group         string  `json:"group,omitempty"`
+	Volume        string  `json:"volume,omitempty"`
+	Chapter       string  `json:"chapter,omitempty"`
+	VolumeNumber  float64 `json:"volumeNumber"`
+	ChapterNumber float64 `json:"chapterNumber"`
+	Category      string  `json:"category"`
+	Size          int64   `json:"size"`
+	Seeders       int     `json:"seeders"`
+	Leechers      int     `json:"leechers"`
+	Completed     int     `json:"completed"`
+	PublishedAt   int64   `json:"publishedAt"`
+	Availability  string  `json:"availability"`
+	StorageTier   string  `json:"storageTier,omitempty"`
+	Format        string  `json:"format,omitempty"`
+}
+
+// ReleaseTokenPayload identifies the exact torrent and file/directory for Phase 3 streaming.
+type ReleaseTokenPayload struct {
+	InfoHash  string `json:"h"`
+	FileIndex int    `json:"i"`
+	DirPrefix string `json:"d,omitempty"`
+	Torrent   string `json:"t,omitempty"`
+}
+
+// EncodeReleaseToken encodes a ReleaseTokenPayload into a URL-safe opaque token.
+func EncodeReleaseToken(p ReleaseTokenPayload) (string, error) {
+	p.InfoHash = strings.ToLower(strings.TrimSpace(p.InfoHash))
+	if p.InfoHash == "" {
+		return "", errors.New("infoHash is required")
+	}
+	raw, err := json.Marshal(p)
+	if err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(raw), nil
+}
+
+// DecodeReleaseToken decodes a URL-safe release token back into its payload.
+func DecodeReleaseToken(token string) (ReleaseTokenPayload, error) {
+	var out ReleaseTokenPayload
+	raw, err := base64.RawURLEncoding.DecodeString(strings.TrimSpace(token))
+	if err != nil {
+		return out, fmt.Errorf("decode release token: %w", err)
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return out, fmt.Errorf("unmarshal release token: %w", err)
+	}
+	if out.InfoHash == "" {
+		return out, errors.New("release token missing infoHash")
+	}
+	return out, nil
+}
+
+// FormatNyaaSeriesID creates a deterministic fallback series ID from a normalized title.
+func FormatNyaaSeriesID(normalizedTitle string) string {
+	slug := strings.Join(strings.Fields(nyaa.NormalizeTitle(normalizedTitle)), "-")
+	if slug == "" {
+		slug = "unknown"
+	}
+	return "nyaa:" + slug
+}
+
+// ParseSeriesID parses "al:<id>", numeric "<id>", or "nyaa:<slug>" into either an AniList ID or normalized fallback key.
+func ParseSeriesID(seriesID string) (anilistID int, nyaaNormKey string, err error) {
+	s := strings.TrimSpace(seriesID)
+	if s == "" {
+		return 0, "", errors.New("empty seriesId")
+	}
+	if strings.HasPrefix(s, "al:") {
+		id, convErr := strconv.Atoi(strings.TrimPrefix(s, "al:"))
+		if convErr != nil || id <= 0 {
+			return 0, "", fmt.Errorf("invalid AniList seriesId %q", seriesID)
+		}
+		return id, "", nil
+	}
+	if strings.HasPrefix(s, "nyaa:") {
+		slug := strings.TrimPrefix(s, "nyaa:")
+		norm := nyaa.NormalizeTitle(strings.ReplaceAll(slug, "-", " "))
+		if norm == "" {
+			return 0, "", fmt.Errorf("invalid nyaa seriesId %q", seriesID)
+		}
+		return 0, norm, nil
+	}
+	if id, convErr := strconv.Atoi(s); convErr == nil && id > 0 {
+		return id, "", nil
+	}
+	return 0, "", fmt.Errorf("unsupported seriesId format %q", seriesID)
+}

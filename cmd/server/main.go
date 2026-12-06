@@ -3,7 +3,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -12,7 +11,10 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/eridil3/komabox/internal/api"
+	"github.com/eridil3/komabox/internal/catalog"
 	"github.com/eridil3/komabox/internal/config"
+	"github.com/eridil3/komabox/internal/metadata"
 	"github.com/eridil3/komabox/internal/nyaa"
 	"github.com/eridil3/komabox/internal/store"
 )
@@ -58,33 +60,14 @@ func main() {
 	}
 
 	httpClient := &http.Client{Timeout: cfg.RequestTimeout}
-	_ = nyaa.NewClient(cfg.NyaaURL, cfg.UserAgent, httpClient)
-
-	startedAt := time.Now().UTC()
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
-		dbErr := st.Ping(r.Context())
-		status := http.StatusOK
-		dbState := "ok"
-		if dbErr != nil {
-			status = http.StatusServiceUnavailable
-			dbState = "error"
-		}
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(status)
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"service":          "komabox",
-			"status":           dbState,
-			"uptimeSec":        int64(time.Since(startedAt).Seconds()),
-			"nyaaUrl":          cfg.NyaaURL,
-			"storageTier":      cfg.ActiveStorageTier(),
-			"permanentStorage": cfg.HasPermanentStorage(),
-		})
-	})
+	nyaaClient := nyaa.NewClient(cfg.NyaaURL, cfg.UserAgent, httpClient)
+	anilistClient := metadata.NewAniListClient(cfg.AniListURL, cfg.UserAgent, httpClient)
+	catalogSvc := catalog.NewService(st, nyaaClient, anilistClient)
+	handler := api.NewRouter(cfg, st, catalogSvc)
 
 	srv := &http.Server{
 		Addr:              cfg.Addr,
-		Handler:           mux,
+		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 

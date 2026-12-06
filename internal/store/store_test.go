@@ -226,3 +226,60 @@ func TestP2PTorrentsStorageTiersAndEviction(t *testing.T) {
 		t.Fatalf("unexpected permanent record: %+v", perm)
 	}
 }
+
+func TestMetadataAndTitleMappings(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatalf("Open failed: %v", err)
+	}
+	defer s.Close()
+
+	ctx := context.Background()
+	now := time.Unix(1700000000, 0).UTC()
+	if err := s.UpsertMetadata(ctx, MetadataRecord{
+		AniListID:   4242,
+		Title:       "Sample Series",
+		AltTitles:   []string{"Sample Series Alt"},
+		CoverURL:    "https://img.example.test/cover.jpg",
+		Description: "Synthetic description",
+		Genres:      []string{"Action", "Adventure"},
+		Status:      "RELEASING",
+		ExpiresAt:   now.Add(24 * time.Hour).Unix(),
+	}); err != nil {
+		t.Fatalf("UpsertMetadata failed: %v", err)
+	}
+
+	meta, expired, err := s.GetMetadata(ctx, 4242, now.Add(time.Hour))
+	if err != nil || meta == nil || expired {
+		t.Fatalf("expected fresh metadata, got meta=%+v expired=%v err=%v", meta, expired, err)
+	}
+	_, expiredAfter, err := s.GetMetadata(ctx, 4242, now.Add(25*time.Hour))
+	if err != nil || !expiredAfter {
+		t.Fatalf("expected expired metadata after 25h, expired=%v err=%v", expiredAfter, err)
+	}
+
+	// Manual override must not be overwritten by auto mapping.
+	if err := s.UpsertTitleMapping(ctx, TitleMappingRecord{
+		NormalizedTitle: "sample series",
+		AniListID:       4242,
+		ManualOverride:  true,
+		CustomCoverURL:  "https://img.example.test/custom.jpg",
+	}); err != nil {
+		t.Fatalf("UpsertTitleMapping manual failed: %v", err)
+	}
+	if err := s.UpsertTitleMapping(ctx, TitleMappingRecord{
+		NormalizedTitle: "sample series",
+		AniListID:       9999,
+		ManualOverride:  false,
+	}); err != nil {
+		t.Fatalf("UpsertTitleMapping auto failed: %v", err)
+	}
+
+	gotMap, err := s.GetTitleMapping(ctx, "sample series")
+	if err != nil || gotMap == nil {
+		t.Fatalf("GetTitleMapping failed: %v", err)
+	}
+	if gotMap.AniListID != 4242 || !gotMap.ManualOverride || gotMap.CustomCoverURL != "https://img.example.test/custom.jpg" {
+		t.Fatalf("manual override was overwritten: %+v", gotMap)
+	}
+}

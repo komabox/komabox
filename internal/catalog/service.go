@@ -1,0 +1,857 @@
+package catalog
+
+import (
+	"context"
+	"fmt"
+	"path"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/eridil3/komabox/internal/config"
+	"github.com/eridil3/komabox/internal/metadata"
+	"github.com/eridil3/komabox/internal/nyaa"
+	"github.com/eridil3/komabox/internal/store"
+)
+
+const (
+	nyaaQueryCacheTTL   = 10 * time.Minute
+	metadataCacheTTL    = 24 * time.Hour
+	negativeMatchTTL    = 6 * time.Hour
+	maxReleaseTorrents  = 25
+	recentTorrentWindow = 400
+)
+
+// Service coordinates Nyaa discovery, series grouping, AniList enrichment, and release expansion.
+type Service struct {
+	store         *store.Store
+	nyaa          *nyaa.Client
+	enricher      metadata.MetadataEnricher
+	debrid        DebridChecker
+	cloudSearcher CloudSearcher
+	nowFn         func() time.Time
+}
+
+// NewService constructs a catalog Service backed by SQLite store, Nyaa client, and optional enricher/hooks.
+func NewService(st *store.Store, nyaaClient *nyaa.Client, enricher metadata.MetadataEnricher) *Service {
+	return &Service{
+		store:    st,
+		nyaa:     nyaaClient,
+		enricher: enricher,
+		nowFn:    func() time.Time { return time.Now().UTC() },
+	}
+}
+
+// SetDebridChecker attaches an optional Debrid cache checker (used in Phase 3+).
+func (s *Service) SetDebridChecker(d DebridChecker) {
+	s.debrid = d
+}
+
+// SetCloudSearcher attaches an optional future Debrid library searcher hook.
+func (s *Service) SetCloudSearcher(cs CloudSearcher) {
+	s.cloudSearcher = cs
+}
+
+// Browse fetches a Nyaa browse/search page (cached in SQLite) and groups torrents into series summaries.
+func (s *Service) Browse(ctx context.Context, req BrowseRequest) (BrowseResult, error) {
+	page := req.Page
+	if page < 1 {
+		page = 1
+	}
+	cat := nyaa.NormalizeCategory(req.Category)
+	sortKey := nyaa.NormalizeSort(req.Sort)
+	q := strings.TrimSpace(req.Query)
+
+	torrents, hasNext, source, err := s.fetchOrLoadQuery(ctx, q, cat, sortKey, page)
+	if err != nil {
+		return BrowseResult{}, err
+	}
+
+	resolvedByNorm := make(map[string]resolvedSeries)
+	var orderedKeys []string
+	grouped := make(map[string]*SeriesSummary)
+
+	for _, rec := range torrents {
+		meta := nyaa.ParseTitle(rec.Title)
+		norm := meta.NormalizedTitle
+		if norm == "" {
+			norm = nyaa.NormalizeTitle(rec.Title)
+		}
+		if norm == "" {
+			norm = rec.InfoHash
+		}
+
+		res, ok := resolvedByNorm[norm]
+		if !ok {
+			res = s.resolveSeriesForTitle(ctx, meta.SeriesTitle, norm)
+			resolvedByNorm[norm] = res
+		}
+
+		summary, exists := grouped[res.ID]
+		if !exists {
+			copySummary := res.Summary
+			grouped[res.ID] = &copySummary
+			summary = grouped[res.ID]
+			orderedKeys = append(orderedKeys, res.ID)
+		}
+		summary.ReleaseCount++
+		if rec.Seeders > summary.MaxSeeders {
+			summary.MaxSeeders = rec.Seeders
+		}
+		if rec.PublishedAt > summary.LatestAt {
+			summary.LatestAt = rec.PublishedAt
+		}
+	}
+
+	items := make([]SeriesSummary, 0, len(orderedKeys))
+	for _, k := range orderedKeys {
+		items = append(items, *grouped[k])
+	}
+
+	return BrowseResult{
+		Items:       items,
+		Page:        page,
+		HasNextPage: hasNext,
+		Source:      source,
+	}, nil
+}
+
+// GetSeries returns canonical or fallback metadata for a series ID ("al:<id>" or "nyaa:<slug>").
+func (s *Service) GetSeries(ctx context.Context, seriesID string) (SeriesDetail, error) {
+	anilistID, nyaaKey, err := ParseSeriesID(seriesID)
+	if err != nil {
+		return SeriesDetail{}, err
+	}
+
+	if anilistID > 0 {
+		meta, err := s.loadOrFetchAniList(ctx, anilistID)
+		if err != nil {
+			return SeriesDetail{}, err
+		}
+		detail := SeriesDetail{
+			ID:            fmt.Sprintf("al:%d", anilistID),
+			AniListID:     anilistID,
+			Title:         meta.Title,
+			AltTitles:     meta.AltTitles,
+			CoverURL:      meta.CoverURL,
+			Description:   meta.Description,
+			Genres:        meta.Genres,
+			Status:        meta.Status,
+			Matched:       true,
+			NormalizedKey: nyaa.NormalizeTitle(meta.Title),
+		}
+		if detail.NormalizedKey != "" {
+			if mapping, err := s.store.GetTitleMapping(ctx, detail.NormalizedKey); err == nil && mapping != nil {
+				detail.ManualOverride = mapping.ManualOverride
+				if mapping.CustomCoverURL != "" {
+					detail.CoverURL = mapping.CustomCoverURL
+				}
+			}
+		}
+		return detail, nil
+	}
+
+	// Fallback Nyaa-only series metadata.
+	mapping, _ := s.store.GetTitleMapping(ctx, nyaaKey)
+	torrents, err := s.findTorrentsForSeries(ctx, 0, nyaaKey, nil)
+	if err != nil {
+		return SeriesDetail{}, err
+	}
+
+	displayTitle := strings.Title(nyaaKey) //nolint:staticcheck // Simple fallback display casing when no torrent title exists.
+	var genres []string
+	seenTag := make(map[string]struct{})
+	for _, t := range torrents {
+		pm := nyaa.ParseTitle(t.Title)
+		if pm.SeriesTitle != "" {
+			displayTitle = pm.SeriesTitle
+		}
+		if pm.Format != "" {
+			tag := strings.ToUpper(pm.Format)
+			if _, ok := seenTag[tag]; !ok {
+				seenTag[tag] = struct{}{}
+				genres = append(genres, tag)
+			}
+		}
+		if pm.IsDigital {
+			if _, ok := seenTag["Digital"]; !ok {
+				seenTag["Digital"] = struct{}{}
+				genres = append(genres, "Digital")
+			}
+		}
+	}
+
+	cover := ""
+	manual := false
+	if mapping != nil {
+		cover = mapping.CustomCoverURL
+		manual = mapping.ManualOverride
+	}
+
+	return SeriesDetail{
+		ID:             FormatNyaaSeriesID(nyaaKey),
+		Title:          displayTitle,
+		CoverURL:       cover,
+		Genres:         genres,
+		Matched:        false,
+		NormalizedKey:  nyaaKey,
+		ManualOverride: manual,
+	}, nil
+}
+
+// GetReleases returns expanded, availability-ranked releases for a series, lazily inspecting .torrent files.
+func (s *Service) GetReleases(ctx context.Context, seriesID string, opts ReleasesOptions) ([]ReleaseItem, error) {
+	anilistID, nyaaKey, err := ParseSeriesID(seriesID)
+	if err != nil {
+		return nil, err
+	}
+
+	var canonicalMeta *metadata.SeriesMetadata
+	if anilistID > 0 {
+		if m, err := s.loadOrFetchAniList(ctx, anilistID); err == nil {
+			canonicalMeta = &m
+		}
+	}
+
+	torrents, err := s.findTorrentsForSeries(ctx, anilistID, nyaaKey, canonicalMeta)
+	if err != nil {
+		return nil, err
+	}
+
+	catFilter := strings.TrimSpace(opts.Category)
+	if catFilter == nyaa.CategoryAllLiterature {
+		catFilter = ""
+	}
+	policy := config.NormalizeUncachedPolicy(opts.UncachedPolicy)
+
+	var filtered []store.TorrentRecord
+	for _, t := range torrents {
+		if catFilter != "" && t.Category != "" && t.Category != catFilter {
+			continue
+		}
+		filtered = append(filtered, t)
+		if len(filtered) >= maxReleaseTorrents {
+			break
+		}
+	}
+
+	hashes := make([]string, 0, len(filtered))
+	for _, t := range filtered {
+		hashes = append(hashes, t.InfoHash)
+	}
+	var debridCached map[string]bool
+	if s.debrid != nil && len(hashes) > 0 {
+		if res, err := s.debrid.CheckCached(ctx, hashes); err == nil {
+			debridCached = res
+		}
+	}
+
+	var items []ReleaseItem
+	for _, t := range filtered {
+		p2pState, _ := s.store.GetP2PTorrent(ctx, t.InfoHash)
+		isDebrid := debridCached[t.InfoHash]
+		avail, tier := classifyAvailability(t, p2pState, isDebrid)
+
+		if policy == config.UncachedPolicyHide && avail != AvailLocal && avail != AvailDebridCached {
+			continue
+		}
+
+		files, err := s.ensureTorrentFiles(ctx, t)
+		if err != nil || len(files) == 0 {
+			// Fall back to a single release entry from the torrent metadata itself.
+			if item, ok := s.releaseFromTorrentOnly(t, avail, tier); ok {
+				items = append(items, item)
+			}
+			continue
+		}
+
+		items = append(items, s.expandFilesToReleases(t, files, avail, tier)...)
+	}
+
+	sortReleases(items)
+	return items, nil
+}
+
+func (s *Service) fetchOrLoadQuery(ctx context.Context, q, cat, sortKey string, page int) ([]store.TorrentRecord, bool, string, error) {
+	cacheKey := fmt.Sprintf("%s|%s|%s|%d", strings.ToLower(q), cat, sortKey, page)
+	now := s.nowFn()
+
+	if cached, err := s.store.GetNyaaQueryCache(ctx, cacheKey, now); err == nil && cached != nil {
+		recs, err := s.store.GetTorrentsByNyaaIDs(ctx, cached.NyaaIDs)
+		if err == nil && len(recs) == len(cached.NyaaIDs) {
+			return recs, cached.HasNext, "cache", nil
+		}
+	}
+
+	res, err := s.nyaa.Search(ctx, nyaa.SearchQuery{
+		Query:    q,
+		Category: cat,
+		Sort:     sortKey,
+		Page:     page,
+	})
+	if err != nil {
+		return nil, false, "", err
+	}
+
+	recs := make([]store.TorrentRecord, 0, len(res.Torrents))
+	nyaaIDs := make([]int64, 0, len(res.Torrents))
+	for _, t := range res.Torrents {
+		rec := toTorrentRecord(t)
+		recs = append(recs, rec)
+		if t.NyaaID > 0 {
+			nyaaIDs = append(nyaaIDs, t.NyaaID)
+		}
+	}
+	if len(recs) > 0 {
+		_ = s.store.UpsertTorrents(ctx, recs)
+	}
+	if len(nyaaIDs) > 0 && len(nyaaIDs) == len(recs) {
+		_ = s.store.SetNyaaQueryCache(ctx, cacheKey, nyaaIDs, res.HasNextPage, now.Add(nyaaQueryCacheTTL))
+	}
+	return recs, res.HasNextPage, res.Source, nil
+}
+
+type resolvedSeries struct {
+	ID      string
+	Summary SeriesSummary
+}
+
+func (s *Service) resolveSeriesForTitle(ctx context.Context, rawSeriesTitle, norm string) resolvedSeries {
+	fallbackTitle := strings.TrimSpace(rawSeriesTitle)
+	if fallbackTitle == "" {
+		fallbackTitle = norm
+	}
+	fallback := resolvedSeries{
+		ID: FormatNyaaSeriesID(norm),
+		Summary: SeriesSummary{
+			ID:      FormatNyaaSeriesID(norm),
+			Title:   fallbackTitle,
+			Matched: false,
+		},
+	}
+
+	now := s.nowFn()
+	mapping, _ := s.store.GetTitleMapping(ctx, norm)
+	if mapping != nil {
+		if mapping.AniListID > 0 {
+			if meta, err := s.loadOrFetchAniList(ctx, mapping.AniListID); err == nil {
+				cover := meta.CoverURL
+				if mapping.CustomCoverURL != "" {
+					cover = mapping.CustomCoverURL
+				}
+				id := fmt.Sprintf("al:%d", meta.AniListID)
+				return resolvedSeries{
+					ID: id,
+					Summary: SeriesSummary{
+						ID:        id,
+						AniListID: meta.AniListID,
+						Title:     meta.Title,
+						CoverURL:  cover,
+						Status:    meta.Status,
+						Genres:    meta.Genres,
+						Matched:   true,
+					},
+				}
+			}
+		}
+		if mapping.ManualOverride || (mapping.AniListID == 0 && now.Unix()-mapping.UpdatedAt < int64(negativeMatchTTL.Seconds())) {
+			if mapping.CustomCoverURL != "" {
+				fallback.Summary.CoverURL = mapping.CustomCoverURL
+			}
+			return fallback
+		}
+	}
+
+	if s.enricher == nil || strings.TrimSpace(rawSeriesTitle) == "" {
+		return fallback
+	}
+
+	matched, score, err := s.enricher.MatchTitle(ctx, rawSeriesTitle)
+	if err != nil {
+		return fallback
+	}
+	if matched.AniListID <= 0 || score < metadata.DefaultMatchThreshold {
+		_ = s.store.UpsertTitleMapping(ctx, store.TitleMappingRecord{
+			NormalizedTitle: norm,
+			AniListID:       0,
+			ManualOverride:  false,
+			UpdatedAt:       now.Unix(),
+		})
+		return fallback
+	}
+
+	_ = s.store.UpsertMetadata(ctx, store.MetadataRecord{
+		AniListID:   matched.AniListID,
+		Title:       matched.Title,
+		AltTitles:   matched.AltTitles,
+		CoverURL:    matched.CoverURL,
+		Description: matched.Description,
+		Genres:      matched.Genres,
+		Status:      matched.Status,
+		ExpiresAt:   now.Add(metadataCacheTTL).Unix(),
+	})
+	_ = s.store.UpsertTitleMapping(ctx, store.TitleMappingRecord{
+		NormalizedTitle: norm,
+		AniListID:       matched.AniListID,
+		ManualOverride:  false,
+		UpdatedAt:       now.Unix(),
+	})
+
+	id := fmt.Sprintf("al:%d", matched.AniListID)
+	return resolvedSeries{
+		ID: id,
+		Summary: SeriesSummary{
+			ID:        id,
+			AniListID: matched.AniListID,
+			Title:     matched.Title,
+			CoverURL:  matched.CoverURL,
+			Status:    matched.Status,
+			Genres:    matched.Genres,
+			Matched:   true,
+		},
+	}
+}
+
+func (s *Service) loadOrFetchAniList(ctx context.Context, anilistID int) (metadata.SeriesMetadata, error) {
+	now := s.nowFn()
+	cached, expired, err := s.store.GetMetadata(ctx, anilistID, now)
+	if err == nil && cached != nil && !expired {
+		return metadata.SeriesMetadata{
+			AniListID:   cached.AniListID,
+			Title:       cached.Title,
+			AltTitles:   cached.AltTitles,
+			CoverURL:    cached.CoverURL,
+			Description: cached.Description,
+			Genres:      cached.Genres,
+			Status:      cached.Status,
+		}, nil
+	}
+
+	if s.enricher == nil {
+		if cached != nil {
+			return metadata.SeriesMetadata{
+				AniListID:   cached.AniListID,
+				Title:       cached.Title,
+				AltTitles:   cached.AltTitles,
+				CoverURL:    cached.CoverURL,
+				Description: cached.Description,
+				Genres:      cached.Genres,
+				Status:      cached.Status,
+			}, nil
+		}
+		return metadata.SeriesMetadata{}, fmt.Errorf("metadata %d unavailable", anilistID)
+	}
+
+	fresh, fetchErr := s.enricher.GetMangaByID(ctx, anilistID)
+	if fetchErr != nil {
+		if cached != nil {
+			return metadata.SeriesMetadata{
+				AniListID:   cached.AniListID,
+				Title:       cached.Title,
+				AltTitles:   cached.AltTitles,
+				CoverURL:    cached.CoverURL,
+				Description: cached.Description,
+				Genres:      cached.Genres,
+				Status:      cached.Status,
+			}, nil
+		}
+		return metadata.SeriesMetadata{}, fetchErr
+	}
+
+	_ = s.store.UpsertMetadata(ctx, store.MetadataRecord{
+		AniListID:   fresh.AniListID,
+		Title:       fresh.Title,
+		AltTitles:   fresh.AltTitles,
+		CoverURL:    fresh.CoverURL,
+		Description: fresh.Description,
+		Genres:      fresh.Genres,
+		Status:      fresh.Status,
+		ExpiresAt:   now.Add(metadataCacheTTL).Unix(),
+	})
+	return fresh, nil
+}
+
+func (s *Service) findTorrentsForSeries(ctx context.Context, anilistID int, nyaaKey string, meta *metadata.SeriesMetadata) ([]store.TorrentRecord, error) {
+	targetNorms := make(map[string]struct{})
+	var searchQuery string
+
+	if anilistID > 0 {
+		if mapped, err := s.store.ListNormalizedTitlesForAniList(ctx, anilistID); err == nil {
+			for _, n := range mapped {
+				targetNorms[n] = struct{}{}
+			}
+		}
+		if meta != nil {
+			if n := nyaa.NormalizeTitle(meta.Title); n != "" {
+				targetNorms[n] = struct{}{}
+			}
+			for _, alt := range meta.AltTitles {
+				if n := nyaa.NormalizeTitle(alt); n != "" {
+					targetNorms[n] = struct{}{}
+				}
+			}
+			searchQuery = meta.Title
+		}
+	} else if nyaaKey != "" {
+		targetNorms[nyaaKey] = struct{}{}
+		searchQuery = nyaaKey
+	}
+
+	recent, err := s.store.ListRecentTorrents(ctx, recentTorrentWindow)
+	if err != nil {
+		return nil, err
+	}
+
+	match := func(recs []store.TorrentRecord) []store.TorrentRecord {
+		var out []store.TorrentRecord
+		seen := make(map[string]struct{})
+		for _, r := range recs {
+			if _, ok := seen[r.InfoHash]; ok {
+				continue
+			}
+			pm := nyaa.ParseTitle(r.Title)
+			if _, ok := targetNorms[pm.NormalizedTitle]; ok {
+				seen[r.InfoHash] = struct{}{}
+				out = append(out, r)
+			}
+		}
+		return out
+	}
+
+	matched := match(recent)
+	if len(matched) == 0 && searchQuery != "" && s.nyaa != nil {
+		res, err := s.nyaa.Search(ctx, nyaa.SearchQuery{
+			Query:    searchQuery,
+			Category: nyaa.CategoryAllLiterature,
+			Sort:     nyaa.SortSeeders,
+			Page:     1,
+		})
+		if err == nil && len(res.Torrents) > 0 {
+			recs := make([]store.TorrentRecord, 0, len(res.Torrents))
+			for _, t := range res.Torrents {
+				recs = append(recs, toTorrentRecord(t))
+			}
+			_ = s.store.UpsertTorrents(ctx, recs)
+			matched = match(recs)
+		}
+	}
+
+	return matched, nil
+}
+
+func (s *Service) ensureTorrentFiles(ctx context.Context, t store.TorrentRecord) ([]store.TorrentFileRecord, error) {
+	has, err := s.store.HasTorrentFiles(ctx, t.InfoHash)
+	if err == nil && has {
+		return s.store.GetTorrentFiles(ctx, t.InfoHash)
+	}
+
+	var mi *nyaa.Metainfo
+	var raw []byte
+	if len(t.RawMetainfo) > 0 {
+		mi, err = nyaa.DecodeMetainfo(t.RawMetainfo)
+		raw = t.RawMetainfo
+	} else if s.nyaa != nil && t.NyaaID > 0 {
+		torrentURL := fmt.Sprintf("/download/%d.torrent", t.NyaaID)
+		mi, raw, err = s.nyaa.FetchMetainfo(ctx, torrentURL)
+	}
+	if err != nil || mi == nil {
+		return nil, err
+	}
+
+	if len(raw) > 0 && len(t.RawMetainfo) == 0 {
+		_ = s.store.SaveTorrentMetainfo(ctx, t.InfoHash, raw)
+	}
+
+	fileRecs := make([]store.TorrentFileRecord, 0, len(mi.Files))
+	for _, f := range mi.Files {
+		fileRecs = append(fileRecs, store.TorrentFileRecord{
+			InfoHash:      t.InfoHash,
+			FileIndex:     f.Index,
+			Path:          f.Path,
+			Size:          f.Size,
+			ParsedVolume:  f.Meta.Volume,
+			ParsedChapter: f.Meta.Chapter,
+			GroupName:     f.Meta.Group,
+			IsArchive:     f.IsArchive,
+		})
+	}
+	if len(fileRecs) > 0 {
+		_ = s.store.ReplaceTorrentFiles(ctx, t.InfoHash, fileRecs)
+	}
+	return fileRecs, nil
+}
+
+func (s *Service) expandFilesToReleases(t store.TorrentRecord, files []store.TorrentFileRecord, avail, tier string) []ReleaseItem {
+	torrentMeta := nyaa.ParseTitle(t.Title)
+	var items []ReleaseItem
+
+	// Track loose image directories so multiple images in one folder become a single readable release.
+	type dirBucket struct {
+		dir      string
+		size     int64
+		count    int
+		firstIdx int
+	}
+	dirs := make(map[string]*dirBucket)
+	var dirOrder []string
+
+	for _, f := range files {
+		if f.IsArchive {
+			fileMeta := nyaa.ParseTitle(path.Base(f.Path))
+			group := firstNonEmpty(f.GroupName, fileMeta.Group, torrentMeta.Group)
+			vol := firstNonEmpty(f.ParsedVolume, fileMeta.Volume)
+			chap := firstNonEmpty(f.ParsedChapter, fileMeta.Chapter)
+			if vol == "" && chap == "" && !torrentMeta.IsBatch {
+				vol = torrentMeta.Volume
+				chap = torrentMeta.Chapter
+			}
+
+			tok, err := EncodeReleaseToken(ReleaseTokenPayload{
+				InfoHash:  t.InfoHash,
+				FileIndex: f.FileIndex,
+				Torrent:   t.Title,
+			})
+			if err != nil {
+				continue
+			}
+
+			items = append(items, ReleaseItem{
+				ReleaseToken:  tok,
+				NyaaID:        t.NyaaID,
+				InfoHash:      t.InfoHash,
+				FileIndex:     f.FileIndex,
+				FilePath:      f.Path,
+				Title:         formatReleaseTitle(path.Base(f.Path), vol, chap, group),
+				TorrentTitle:  t.Title,
+				Group:         group,
+				Volume:        vol,
+				Chapter:       chap,
+				VolumeNumber:  parseNumberOrNegOne(vol),
+				ChapterNumber: chapterNumberForRelease(vol, chap),
+				Category:      t.Category,
+				Size:          f.Size,
+				Seeders:       t.Seeders,
+				Leechers:      t.Leechers,
+				Completed:     t.Completed,
+				PublishedAt:   t.PublishedAt,
+				Availability:  avail,
+				StorageTier:   tier,
+				Format:        strings.TrimPrefix(strings.ToLower(path.Ext(f.Path)), "."),
+			})
+			continue
+		}
+
+		if nyaa.IsImagePath(f.Path) {
+			dir := path.Dir(f.Path)
+			b, ok := dirs[dir]
+			if !ok {
+				b = &dirBucket{dir: dir, firstIdx: f.FileIndex}
+				dirs[dir] = b
+				dirOrder = append(dirOrder, dir)
+			}
+			b.size += f.Size
+			b.count++
+		}
+	}
+
+	for _, dir := range dirOrder {
+		b := dirs[dir]
+		label := dir
+		if label == "." || label == "" {
+			label = t.Title
+		}
+		pm := nyaa.ParseTitle(path.Base(label))
+		group := firstNonEmpty(pm.Group, torrentMeta.Group)
+		vol := firstNonEmpty(pm.Volume, torrentMeta.Volume)
+		chap := firstNonEmpty(pm.Chapter, torrentMeta.Chapter)
+
+		tok, err := EncodeReleaseToken(ReleaseTokenPayload{
+			InfoHash:  t.InfoHash,
+			FileIndex: b.firstIdx,
+			DirPrefix: b.dir,
+			Torrent:   t.Title,
+		})
+		if err != nil {
+			continue
+		}
+		items = append(items, ReleaseItem{
+			ReleaseToken:  tok,
+			NyaaID:        t.NyaaID,
+			InfoHash:      t.InfoHash,
+			FileIndex:     b.firstIdx,
+			FilePath:      b.dir,
+			Title:         fmt.Sprintf("%s (%d pages)", formatReleaseTitle(path.Base(label), vol, chap, group), b.count),
+			TorrentTitle:  t.Title,
+			Group:         group,
+			Volume:        vol,
+			Chapter:       chap,
+			VolumeNumber:  parseNumberOrNegOne(vol),
+			ChapterNumber: chapterNumberForRelease(vol, chap),
+			Category:      t.Category,
+			Size:          b.size,
+			Seeders:       t.Seeders,
+			Leechers:      t.Leechers,
+			Completed:     t.Completed,
+			PublishedAt:   t.PublishedAt,
+			Availability:  avail,
+			StorageTier:   tier,
+			Format:        "dir",
+		})
+	}
+
+	if len(items) == 0 {
+		if item, ok := s.releaseFromTorrentOnly(t, avail, tier); ok {
+			items = append(items, item)
+		}
+	}
+	return items
+}
+
+func (s *Service) releaseFromTorrentOnly(t store.TorrentRecord, avail, tier string) (ReleaseItem, bool) {
+	pm := nyaa.ParseTitle(t.Title)
+	tok, err := EncodeReleaseToken(ReleaseTokenPayload{
+		InfoHash:  t.InfoHash,
+		FileIndex: 0,
+		Torrent:   t.Title,
+	})
+	if err != nil {
+		return ReleaseItem{}, false
+	}
+	return ReleaseItem{
+		ReleaseToken:  tok,
+		NyaaID:        t.NyaaID,
+		InfoHash:      t.InfoHash,
+		FileIndex:     0,
+		Title:         formatReleaseTitle(t.Title, pm.Volume, pm.Chapter, pm.Group),
+		TorrentTitle:  t.Title,
+		Group:         pm.Group,
+		Volume:        pm.Volume,
+		Chapter:       pm.Chapter,
+		VolumeNumber:  parseNumberOrNegOne(pm.Volume),
+		ChapterNumber: chapterNumberForRelease(pm.Volume, pm.Chapter),
+		Category:      t.Category,
+		Size:          t.Size,
+		Seeders:       t.Seeders,
+		Leechers:      t.Leechers,
+		Completed:     t.Completed,
+		PublishedAt:   t.PublishedAt,
+		Availability:  avail,
+		StorageTier:   tier,
+		Format:        pm.Format,
+	}, true
+}
+
+func classifyAvailability(t store.TorrentRecord, p2p *store.P2PTorrentRecord, isDebridCached bool) (string, string) {
+	if p2p != nil && (p2p.State == "seeding" || p2p.State == "completed" || p2p.External) {
+		return AvailLocal, p2p.StorageTier
+	}
+	if isDebridCached {
+		return AvailDebridCached, ""
+	}
+	if t.Seeders > 0 {
+		return AvailP2PSeeded, ""
+	}
+	return AvailUncached, ""
+}
+
+func availabilityRank(avail string) int {
+	switch avail {
+	case AvailLocal:
+		return 0
+	case AvailDebridCached:
+		return 1
+	case AvailP2PSeeded:
+		return 2
+	default:
+		return 3
+	}
+}
+
+func sortReleases(items []ReleaseItem) {
+	sort.SliceStable(items, func(i, j int) bool {
+		ri, rj := availabilityRank(items[i].Availability), availabilityRank(items[j].Availability)
+		if ri != rj {
+			return ri < rj
+		}
+		if items[i].InfoHash == items[j].InfoHash {
+			if items[i].VolumeNumber != items[j].VolumeNumber && items[i].VolumeNumber >= 0 && items[j].VolumeNumber >= 0 {
+				return items[i].VolumeNumber < items[j].VolumeNumber
+			}
+			if items[i].ChapterNumber != items[j].ChapterNumber && items[i].ChapterNumber >= 0 && items[j].ChapterNumber >= 0 {
+				return items[i].ChapterNumber < items[j].ChapterNumber
+			}
+			return items[i].FileIndex < items[j].FileIndex
+		}
+		if items[i].Seeders != items[j].Seeders {
+			return items[i].Seeders > items[j].Seeders
+		}
+		return items[i].PublishedAt > items[j].PublishedAt
+	})
+}
+
+func chapterNumberForRelease(vol, chap string) float64 {
+	// Volume-only releases keep chapter_number = -1 so Vol. 1 never collides with Ch. 1.
+	if chap == "" {
+		return -1
+	}
+	return parseNumberOrNegOne(chap)
+}
+
+func parseNumberOrNegOne(raw string) float64 {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return -1
+	}
+	v, err := strconv.ParseFloat(raw, 64)
+	if err != nil {
+		return -1
+	}
+	return v
+}
+
+func formatReleaseTitle(fallback, vol, chap, group string) string {
+	var parts []string
+	if vol != "" {
+		parts = append(parts, "Vol. "+vol)
+	}
+	if chap != "" {
+		parts = append(parts, "Ch. "+chap)
+	}
+	if len(parts) == 0 {
+		return fallback
+	}
+	label := strings.Join(parts, " ")
+	if group != "" {
+		label += " [" + group + "]"
+	}
+	return label
+}
+
+func firstNonEmpty(vals ...string) string {
+	for _, v := range vals {
+		if strings.TrimSpace(v) != "" {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
+}
+
+func toTorrentRecord(t nyaa.Torrent) store.TorrentRecord {
+	var pub int64
+	if !t.PublishedAt.IsZero() {
+		pub = t.PublishedAt.UTC().Unix()
+	}
+	return store.TorrentRecord{
+		NyaaID:      t.NyaaID,
+		InfoHash:    t.InfoHash,
+		Title:       t.Title,
+		Category:    t.Category,
+		Size:        t.SizeBytes,
+		SizeLabel:   t.SizeLabel,
+		Seeders:     t.Seeders,
+		Leechers:    t.Leechers,
+		Completed:   t.Completed,
+		PublishedAt: pub,
+	}
+}

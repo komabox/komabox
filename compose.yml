@@ -1,0 +1,28 @@
+services:
+  komabox:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: komabox:latest
+    container_name: komabox
+    restart: unless-stopped
+    ports:
+      - "${KOMABOX_PORT:-8080}:8080"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      KOMABOX_ADDR: ":8080"
+      KOMABOX_DATA_DIR: "/data"
+      KOMABOX_DB_PATH: "/data/komabox.db"
+      KOMABOX_TORRENT_DIR: "/data/torrents"
+      KOMABOX_PERMANENT_DIR: "${KOMABOX_PERMANENT_DIR:-}"
+      KOMABOX_REPO_DIR: "/repo"
+    volumes:
+      - komabox_data:/data
+      - ./repo:/repo:ro
+      # Optional: mount a host/external torrent client directory for permanent storage & seeding:
+      # - /path/to/torrent-library:/library
+
+volumes:
+  komabox_data:

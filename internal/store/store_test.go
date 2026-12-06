@@ -1,0 +1,228 @@
+package store
+
+import (
+	"bytes"
+	"context"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+func TestOpenAndMigrations(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "komabox.db")
+	s, err := Open(dbPath)
+	if err != nil {
+		t.Fatalf("Open failed: %v", err)
+	}
+	defer s.Close()
+
+	if err := s.Ping(context.Background()); err != nil {
+		t.Fatalf("Ping failed: %v", err)
+	}
+
+	expectedTables := []string{
+		"torrents",
+		"torrent_files",
+		"nyaa_query_cache",
+		"metadata_cache",
+		"title_mappings",
+		"debrid_cache",
+		"p2p_torrents",
+		"settings",
+	}
+	for _, table := range expectedTables {
+		var name string
+		err := s.db.QueryRow(`SELECT name FROM sqlite_master WHERE type='table' AND name=?`, table).Scan(&name)
+		if err != nil {
+			t.Fatalf("expected table %s to exist: %v", table, err)
+		}
+	}
+}
+
+func TestTorrentMetainfoImmutabilityAndFiles(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatalf("Open failed: %v", err)
+	}
+	defer s.Close()
+
+	ctx := context.Background()
+	hash := "0123456789abcdef0123456789abcdef01234567"
+	initialMeta := []byte("d4:infod4:name4:teste")
+
+	if err := s.UpsertTorrents(ctx, []TorrentRecord{{
+		NyaaID:      1001,
+		InfoHash:    hash,
+		Title:       "[Group] Sample Series Vol. 01",
+		RawMetainfo: initialMeta,
+		Category:    "3_1",
+		Size:        1024,
+		SizeLabel:   "1.0 KiB",
+		Seeders:     10,
+		Leechers:    2,
+		Completed:   50,
+		PublishedAt: 1700000000,
+	}}); err != nil {
+		t.Fatalf("UpsertTorrents failed: %v", err)
+	}
+
+	// Second scrape updates counts, must NOT overwrite immutable raw_metainfo.
+	if err := s.UpsertTorrents(ctx, []TorrentRecord{{
+		NyaaID:      1001,
+		InfoHash:    hash,
+		Title:       "[Group] Sample Series Vol. 01",
+		RawMetainfo: []byte("mutated-bytes"),
+		Seeders:     25,
+		Leechers:    1,
+		Completed:   75,
+	}}); err != nil {
+		t.Fatalf("UpsertTorrents refresh failed: %v", err)
+	}
+
+	got, err := s.GetTorrentByNyaaID(ctx, 1001)
+	if err != nil || got == nil {
+		t.Fatalf("GetTorrentByNyaaID failed: rec=%v err=%v", got, err)
+	}
+	if !bytes.Equal(got.RawMetainfo, initialMeta) {
+		t.Fatalf("expected immutable metainfo %q, got %q", initialMeta, got.RawMetainfo)
+	}
+	if got.Seeders != 25 || got.Completed != 75 {
+		t.Fatalf("expected updated stats (25/75), got (%d/%d)", got.Seeders, got.Completed)
+	}
+
+	files := []TorrentFileRecord{
+		{
+			InfoHash:     hash,
+			FileIndex:    0,
+			Path:         "Sample Series v01.cbz",
+			Size:         512,
+			ParsedVolume: "1",
+			GroupName:    "Group",
+			IsArchive:    true,
+		},
+		{
+			InfoHash:      hash,
+			FileIndex:     1,
+			Path:          "Sample Series Ch. 002.cbz",
+			Size:          512,
+			ParsedChapter: "2",
+			GroupName:     "Group",
+			IsArchive:     true,
+		},
+	}
+	if err := s.ReplaceTorrentFiles(ctx, hash, files); err != nil {
+		t.Fatalf("ReplaceTorrentFiles failed: %v", err)
+	}
+
+	has, err := s.HasTorrentFiles(ctx, hash)
+	if err != nil || !has {
+		t.Fatalf("expected HasTorrentFiles true, got %v err=%v", has, err)
+	}
+	gotFiles, err := s.GetTorrentFiles(ctx, hash)
+	if err != nil || len(gotFiles) != 2 {
+		t.Fatalf("expected 2 torrent files, got %d err=%v", len(gotFiles), err)
+	}
+	if gotFiles[0].ParsedVolume != "1" || !gotFiles[0].IsArchive {
+		t.Fatalf("unexpected first file record: %+v", gotFiles[0])
+	}
+}
+
+func TestQueryCacheAndSettings(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatalf("Open failed: %v", err)
+	}
+	defer s.Close()
+
+	ctx := context.Background()
+	now := time.Unix(1700000000, 0).UTC()
+	if err := s.SetNyaaQueryCache(ctx, "sample|3_1|seeders|1", []int64{101, 102}, true, now.Add(10*time.Minute)); err != nil {
+		t.Fatalf("SetNyaaQueryCache failed: %v", err)
+	}
+
+	hit, err := s.GetNyaaQueryCache(ctx, "sample|3_1|seeders|1", now.Add(5*time.Minute))
+	if err != nil || hit == nil || !hit.HasNext || len(hit.NyaaIDs) != 2 {
+		t.Fatalf("expected valid cache hit, got %+v err=%v", hit, err)
+	}
+
+	expired, err := s.GetNyaaQueryCache(ctx, "sample|3_1|seeders|1", now.Add(11*time.Minute))
+	if err != nil || expired != nil {
+		t.Fatalf("expected expired cache miss, got %+v err=%v", expired, err)
+	}
+
+	if err := s.SetSetting(ctx, "default_uncached_policy", "debrid"); err != nil {
+		t.Fatalf("SetSetting failed: %v", err)
+	}
+	all, err := s.GetAllSettings(ctx)
+	if err != nil || string(all["default_uncached_policy"]) != `"debrid"` {
+		t.Fatalf("unexpected settings map: %+v err=%v", all, err)
+	}
+	if err := s.DeleteSetting(ctx, "default_uncached_policy"); err != nil {
+		t.Fatalf("DeleteSetting failed: %v", err)
+	}
+	_, ok, err := s.GetSetting(ctx, "default_uncached_policy")
+	if err != nil || ok {
+		t.Fatalf("expected deleted setting, ok=%v err=%v", ok, err)
+	}
+}
+
+func TestP2PTorrentsStorageTiersAndEviction(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatalf("Open failed: %v", err)
+	}
+	defer s.Close()
+
+	ctx := context.Background()
+	records := []P2PTorrentRecord{
+		{
+			InfoHash:      "1111111111111111111111111111111111111111",
+			State:         "seeding",
+			StorageTier:   "permanent",
+			StoragePath:   "/library/Sample Series",
+			External:      true,
+			SelectedFiles: []int{0, 1},
+			BytesDone:     1000,
+			LastAccessed:  100,
+		},
+		{
+			InfoHash:     "2222222222222222222222222222222222222222",
+			State:        "seeding",
+			StorageTier:  "cache",
+			StoragePath:  "/data/torrents",
+			Pinned:       true,
+			BytesDone:    500,
+			LastAccessed: 200,
+		},
+		{
+			InfoHash:     "3333333333333333333333333333333333333333",
+			State:        "seeding",
+			StorageTier:  "cache",
+			StoragePath:  "/data/torrents",
+			Pinned:       false,
+			BytesDone:    400,
+			LastAccessed: 300,
+		},
+	}
+	for _, r := range records {
+		if err := s.UpsertP2PTorrent(ctx, r); err != nil {
+			t.Fatalf("UpsertP2PTorrent failed: %v", err)
+		}
+	}
+
+	evictable, err := s.ListEvictableCacheTorrents(ctx)
+	if err != nil {
+		t.Fatalf("ListEvictableCacheTorrents failed: %v", err)
+	}
+	if len(evictable) != 1 || evictable[0].InfoHash != "3333333333333333333333333333333333333333" {
+		t.Fatalf("expected only unpinned cache torrent to be evictable, got %+v", evictable)
+	}
+
+	perm, err := s.GetP2PTorrent(ctx, "1111111111111111111111111111111111111111")
+	if err != nil || perm == nil {
+		t.Fatalf("GetP2PTorrent failed: %v", err)
+	}
+	if perm.StorageTier != "permanent" || !perm.External || perm.StoragePath != "/library/Sample Series" || len(perm.SelectedFiles) != 2 {
+		t.Fatalf("unexpected permanent record: %+v", perm)
+	}
+}

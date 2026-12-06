@@ -1,0 +1,15 @@
+# Runtime data and build outputs
+data/
+repo/
+secrets/
+*.db
+*.db-shm
+*.db-wal
+*.apk
+*.aix
+.env
+
+# Binaries & OS files
+/komabox
+/bin/
+.DS_Store

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"path"
@@ -202,6 +203,7 @@ func (e *Engine) resolveArchive(ctx context.Context, releaseToken, uncachedOverr
 	if e.p2p != nil && e.store != nil {
 		if p2pRec, _ := e.store.GetP2PTorrent(ctx, payload.InfoHash); p2pRec != nil && p2pRec.StoragePath != "" {
 			if arc, _, openErr := e.p2p.OpenRelease(graceCtx, payload.InfoHash, "", rawMetainfo, payload.FileIndex, payload.DirPrefix); openErr == nil && arc != nil {
+				slog.Info("stream resolved from local storage", "infoHash", payload.InfoHash, "fileIndex", payload.FileIndex, "tier", p2pRec.StorageTier)
 				e.archives.Put(releaseToken, arc)
 				return arc, placeholder.Status{}, nil
 			}
@@ -216,11 +218,15 @@ func (e *Engine) resolveArchive(ctx context.Context, releaseToken, uncachedOverr
 		isCached := checkErr == nil && cachedMap[payload.InfoHash]
 		if isCached || policy == config.UncachedPolicyDebrid {
 			res, resErr := e.debrid.ResolveOrQueueFile(graceCtx, magnet, payload.InfoHash, filePath, policy == config.UncachedPolicyDebrid)
-			if resErr != nil && policy == config.UncachedPolicyDebrid {
-				return nil, placeholder.Status{}, resErr
+			if resErr != nil {
+				slog.Warn("debrid stream resolution failed", "provider", e.debrid.ProviderName(), "infoHash", payload.InfoHash, "policy", policy, "err", resErr)
+				if policy == config.UncachedPolicyDebrid {
+					return nil, placeholder.Status{}, resErr
+				}
 			}
 			if resErr == nil {
 				if !res.Ready {
+					slog.Info("stream queued on debrid, serving placeholder", "provider", e.debrid.ProviderName(), "infoHash", payload.InfoHash, "state", res.State, "progress", res.Progress)
 					return nil, placeholder.Status{
 						Provider: e.debrid.ProviderName(),
 						Title:    displayTitle,
@@ -230,8 +236,10 @@ func (e *Engine) resolveArchive(ctx context.Context, releaseToken, uncachedOverr
 				}
 				arc, openErr := e.openDebridURL(ctx, payload.InfoHash, filePath, res.URL)
 				if openErr != nil {
+					slog.Warn("failed to open debrid archive", "provider", e.debrid.ProviderName(), "infoHash", payload.InfoHash, "err", openErr)
 					return nil, placeholder.Status{}, openErr
 				}
+				slog.Info("stream resolved via debrid", "provider", e.debrid.ProviderName(), "infoHash", payload.InfoHash, "fileIndex", payload.FileIndex)
 				e.archives.Put(releaseToken, arc)
 				return arc, placeholder.Status{}, nil
 			}
@@ -250,10 +258,12 @@ func (e *Engine) resolveArchive(ctx context.Context, releaseToken, uncachedOverr
 	}
 	arc, p2pStatus, err := e.p2p.OpenRelease(graceCtx, payload.InfoHash, magnet, rawMetainfo, payload.FileIndex, payload.DirPrefix)
 	if err == nil && arc != nil {
+		slog.Info("stream resolved via p2p", "infoHash", payload.InfoHash, "fileIndex", payload.FileIndex, "tier", p2pStatus.StorageTier)
 		e.archives.Put(releaseToken, arc)
 		return arc, placeholder.Status{}, nil
 	}
 	if errors.Is(err, p2p.ErrTransferInProgress) || errors.Is(graceCtx.Err(), context.DeadlineExceeded) {
+		slog.Info("p2p transfer in progress, serving placeholder", "infoHash", payload.InfoHash, "state", p2pStatus.State, "progress", p2pStatus.Progress, "peers", p2pStatus.Peers)
 		return nil, placeholder.Status{
 			Provider: "P2P",
 			Title:    displayTitle,
@@ -264,6 +274,7 @@ func (e *Engine) resolveArchive(ctx context.Context, releaseToken, uncachedOverr
 			Seeders:  p2pStatus.Seeders,
 		}, nil
 	}
+	slog.Warn("p2p stream resolution failed", "infoHash", payload.InfoHash, "fileIndex", payload.FileIndex, "err", err)
 	return nil, placeholder.Status{}, err
 }
 

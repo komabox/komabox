@@ -5,6 +5,7 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -109,7 +110,7 @@ func NewRouterWithDeps(deps Dependencies) http.Handler {
 	if deps.WebHandler != nil {
 		mux.Handle("GET /", deps.WebHandler)
 	}
-	return mux
+	return withRequestLogging(mux)
 }
 
 func (s *Server) getConfig() config.Config {
@@ -288,5 +289,61 @@ func writeJSON(w http.ResponseWriter, status int, payload any) {
 }
 
 func writeError(w http.ResponseWriter, status int, msg string) {
+	if lw, ok := w.(*loggingResponseWriter); ok {
+		lw.errMsg = msg
+	}
 	writeJSON(w, status, map[string]string{"error": msg})
+}
+
+type loggingResponseWriter struct {
+	http.ResponseWriter
+	status int
+	errMsg string
+}
+
+func (lw *loggingResponseWriter) WriteHeader(code int) {
+	lw.status = code
+	lw.ResponseWriter.WriteHeader(code)
+}
+
+func (lw *loggingResponseWriter) Write(b []byte) (int, error) {
+	if lw.status == 0 {
+		lw.status = http.StatusOK
+	}
+	return lw.ResponseWriter.Write(b)
+}
+
+func (lw *loggingResponseWriter) Unwrap() http.ResponseWriter {
+	return lw.ResponseWriter
+}
+
+func withRequestLogging(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		lw := &loggingResponseWriter{ResponseWriter: w, status: http.StatusOK}
+		next.ServeHTTP(lw, r)
+
+		durMs := time.Since(start).Milliseconds()
+		p := r.URL.Path
+		switch {
+		case lw.status >= 500:
+			slog.Error("http request", "method", r.Method, "path", p, "status", lw.status, "durationMs", durMs, "err", lw.errMsg)
+		case lw.status >= 400:
+			slog.Warn("http request", "method", r.Method, "path", p, "status", lw.status, "durationMs", durMs, "err", lw.errMsg)
+		case isVerboseHTTPPath(p):
+			slog.Debug("http request", "method", r.Method, "path", p, "status", lw.status, "durationMs", durMs)
+		default:
+			slog.Info("http request", "method", r.Method, "path", p, "status", lw.status, "durationMs", durMs)
+		}
+	})
+}
+
+func isVerboseHTTPPath(p string) bool {
+	if p == "/healthz" {
+		return true
+	}
+	if strings.HasPrefix(p, "/api/v1/stream/") && strings.Contains(p, "/pages/") {
+		return true
+	}
+	return !strings.HasPrefix(p, "/api/") && !strings.HasPrefix(p, "/admin/api/") && !strings.HasPrefix(p, "/repo/")
 }

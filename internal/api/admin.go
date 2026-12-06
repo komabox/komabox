@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -177,6 +178,7 @@ func (s *Server) handleAdminStorageScan(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	slog.Info("admin permanent storage scan completed", "torrents", res.ScannedTorrents, "adopted", res.AdoptedEntries)
 	writeJSON(w, http.StatusOK, res)
 }
 
@@ -205,6 +207,7 @@ func (s *Server) handleAdminCachePurge(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	slog.Info("admin cache purged", "scope", scope)
 	writeJSON(w, http.StatusOK, map[string]string{"purged": scope})
 }
 
@@ -268,6 +271,7 @@ func (s *Server) handleAdminUpsertMapping(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	slog.Info("admin saved title mapping override", "normalizedTitle", body.NormalizedTitle, "anilistId", body.AniListID)
 	writeJSON(w, http.StatusOK, map[string]string{"status": "saved"})
 }
 
@@ -277,6 +281,7 @@ func (s *Server) handleAdminDeleteMapping(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	slog.Info("admin deleted title mapping", "normalizedTitle", norm)
 	writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
 }
 
@@ -419,6 +424,13 @@ func (s *Server) handleAdminUpdateSettings(w http.ResponseWriter, r *http.Reques
 		s.stream.UpdateConfig(updatedCfg)
 	}
 
+	slog.Info("admin updated runtime settings",
+		"nyaaUrl", updatedCfg.NyaaURL,
+		"defaultUncachedPolicy", updatedCfg.DefaultUncachedPolicy,
+		"storageTier", updatedCfg.ActiveStorageTier(),
+		"debridEnabled", updatedCfg.TorBoxAPIKey != "",
+		"apiAuthEnabled", updatedCfg.APIToken != "",
+	)
 	s.handleAdminGetSettings(w, r)
 }
 

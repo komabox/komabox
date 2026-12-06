@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -24,7 +25,9 @@ import (
 )
 
 func main() {
-	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	logLevel := parseLogLevel(os.Getenv("KOMABOX_LOG_LEVEL"))
+	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: logLevel}))
+	slog.SetDefault(logger)
 	cfg := config.Load()
 
 	if err := os.MkdirAll(cfg.TorrentDir, 0o755); err != nil {
@@ -120,10 +123,14 @@ func main() {
 	go func() {
 		logger.Info("komabox server listening",
 			"addr", cfg.Addr,
+			"logLevel", logLevel.String(),
 			"db", cfg.DBPath,
 			"nyaaUrl", cfg.NyaaURL,
+			"anilistUrl", cfg.AniListURL,
 			"storageTier", cfg.ActiveStorageTier(),
 			"torrentDir", cfg.ActiveTorrentDir(),
+			"debridEnabled", debridMgr.Enabled(),
+			"apiAuthEnabled", cfg.APIToken != "",
 		)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- err
@@ -145,5 +152,18 @@ func main() {
 	defer cancel()
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		logger.Error("graceful shutdown failed", "err", err)
+	}
+}
+
+func parseLogLevel(raw string) slog.Level {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "debug":
+		return slog.LevelDebug
+	case "warn", "warning":
+		return slog.LevelWarn
+	case "error":
+		return slog.LevelError
+	default:
+		return slog.LevelInfo
 	}
 }

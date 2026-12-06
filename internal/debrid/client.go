@@ -4,6 +4,7 @@ package debrid
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"strings"
 	"sync"
 	"time"
@@ -157,6 +158,7 @@ func (m *Manager) CheckCached(ctx context.Context, hashes []string) (map[string]
 	}
 	upstream, err := cl.CheckCached(ctx, missing)
 	if err != nil {
+		slog.Warn("debrid cache check failed", "provider", cl.Name(), "hashes", len(missing), "err", err)
 		return out, err
 	}
 

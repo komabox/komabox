@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -134,6 +135,9 @@ func (m *Manager) PurgeCacheTorrents(ctx context.Context) (int, error) {
 			removed++
 		}
 	}
+	if removed > 0 {
+		slog.Info("p2p cache torrents purged", "removed", removed)
+	}
 	return removed, nil
 }
 
@@ -250,6 +254,7 @@ func (m *Manager) OpenRelease(
 
 	t, err := m.addOrGetTorrent(ctx, hash, magnet, rawMetainfo)
 	if err != nil {
+		slog.Warn("p2p failed to add torrent", "infoHash", hash, "err", err)
 		return nil, TransferStatus{InfoHash: hash, State: "error"}, err
 	}
 
@@ -548,6 +553,9 @@ func (m *Manager) SyncAndEnforcePolicies(ctx context.Context) {
 			durExceeded := maxDur > 0 && completedAt > 0 && now.Unix()-completedAt >= int64(maxDur.Seconds())
 			if ratioExceeded || durExceeded {
 				t.DisallowDataUpload()
+				if rec == nil || rec.State != "completed" {
+					slog.Info("p2p seeding limit reached, upload paused", "infoHash", hash, "tier", tier, "ratioExceeded", ratioExceeded, "durExceeded", durExceeded)
+				}
 				state = "completed"
 			}
 		}
@@ -599,6 +607,7 @@ func (m *Manager) EnforceCacheQuota(ctx context.Context) error {
 			break
 		}
 		if err := m.RemoveTorrent(ctx, r.InfoHash, true); err == nil {
+			slog.Info("p2p cache quota eviction", "infoHash", r.InfoHash, "freedBytes", r.BytesDone)
 			cacheUsed -= r.BytesDone
 		}
 	}

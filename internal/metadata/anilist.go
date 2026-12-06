@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -165,8 +166,10 @@ func (c *AniListClient) MatchTitle(ctx context.Context, title string) (SeriesMet
 	}
 	best, score := MatchBest(title, candidates)
 	if score < DefaultMatchThreshold {
+		slog.Debug("anilist title match below threshold", "query", title, "bestTitle", best.Title, "bestId", best.AniListID, "score", score, "threshold", DefaultMatchThreshold)
 		return SeriesMetadata{}, score, nil
 	}
+	slog.Debug("anilist title matched", "query", title, "title", best.Title, "anilistId", best.AniListID, "score", score)
 	return best, score, nil
 }
 
@@ -281,18 +284,31 @@ func (c *AniListClient) do(ctx context.Context, query string, vars map[string]an
 
 	resp, err := c.http.Do(req)
 	if err != nil {
+		slog.Warn("anilist request failed", "endpoint", c.endpoint, "err", err)
 		return fmt.Errorf("anilist request failed: %w", err)
 	}
 	defer resp.Body.Close()
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 4*1024*1024))
 	if err != nil {
+		slog.Warn("anilist read response failed", "status", resp.StatusCode, "err", err)
 		return fmt.Errorf("read anilist response: %w", err)
+	}
+	if resp.StatusCode == http.StatusTooManyRequests {
+		slog.Warn("anilist rate limited",
+			"status", resp.StatusCode,
+			"retryAfter", resp.Header.Get("Retry-After"),
+			"rateLimitRemaining", resp.Header.Get("X-RateLimit-Remaining"),
+			"rateLimitReset", resp.Header.Get("X-RateLimit-Reset"),
+		)
+	} else if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		slog.Warn("anilist unexpected status", "status", resp.StatusCode, "body", strings.TrimSpace(string(body)))
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return fmt.Errorf("anilist status %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
 	}
 	if err := json.Unmarshal(body, out); err != nil {
+		slog.Warn("anilist decode failed", "err", err)
 		return fmt.Errorf("decode anilist response: %w", err)
 	}
 	return nil

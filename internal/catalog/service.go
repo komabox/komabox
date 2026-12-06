@@ -3,6 +3,7 @@ package catalog
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"path"
 	"sort"
 	"strconv"
@@ -104,6 +105,7 @@ func (s *Service) Browse(ctx context.Context, req BrowseRequest) (BrowseResult, 
 		items = append(items, *grouped[k])
 	}
 
+	slog.Debug("catalog browse", "query", q, "category", cat, "sort", sortKey, "page", page, "items", len(items), "hasNext", hasNext, "source", source)
 	return BrowseResult{
 		Items:       items,
 		Page:        page,
@@ -237,7 +239,10 @@ func (s *Service) GetReleases(ctx context.Context, seriesID string, opts Release
 	}
 	var debridCached map[string]bool
 	if s.debrid != nil && len(hashes) > 0 {
-		if res, err := s.debrid.CheckCached(ctx, hashes); err == nil {
+		res, err := s.debrid.CheckCached(ctx, hashes)
+		if err != nil {
+			slog.Warn("debrid cache check failed during release listing", "seriesId", seriesID, "hashes", len(hashes), "err", err)
+		} else {
 			debridCached = res
 		}
 	}
@@ -450,9 +455,11 @@ func (s *Service) resolveSeriesForTitle(ctx context.Context, rawSeriesTitle, nor
 
 	matched, score, err := s.enricher.MatchTitle(ctx, rawSeriesTitle)
 	if err != nil {
+		slog.Warn("anilist title match failed, using nyaa fallback", "title", rawSeriesTitle, "norm", norm, "err", err)
 		return fallback
 	}
 	if matched.AniListID <= 0 || score < metadata.DefaultMatchThreshold {
+		slog.Debug("anilist title match missed threshold, caching negative mapping", "title", rawSeriesTitle, "norm", norm, "score", score)
 		_ = s.store.UpsertTitleMapping(ctx, store.TitleMappingRecord{
 			NormalizedTitle: norm,
 			AniListID:       0,
@@ -526,6 +533,7 @@ func (s *Service) loadOrFetchAniList(ctx context.Context, anilistID int) (metada
 
 	fresh, fetchErr := s.enricher.GetMangaByID(ctx, anilistID)
 	if fetchErr != nil {
+		slog.Warn("anilist metadata fetch failed", "anilistId", anilistID, "usingStaleCache", cached != nil, "err", fetchErr)
 		if cached != nil {
 			return metadata.SeriesMetadata{
 				AniListID:   cached.AniListID,
@@ -637,6 +645,9 @@ func (s *Service) ensureTorrentFiles(ctx context.Context, t store.TorrentRecord)
 		mi, raw, err = s.nyaa.FetchMetainfo(ctx, torrentURL)
 	}
 	if err != nil || mi == nil {
+		if err != nil {
+			slog.Warn("failed to inspect torrent file list", "infoHash", t.InfoHash, "nyaaId", t.NyaaID, "err", err)
+		}
 		return nil, err
 	}
 

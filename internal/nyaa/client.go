@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"path"
@@ -74,8 +75,10 @@ func (c *Client) Search(ctx context.Context, q SearchQuery) (SearchResult, error
 	if htmlErr == nil {
 		return res, nil
 	}
+	slog.Warn("nyaa html search failed, falling back to rss", "query", q.Query, "category", q.Category, "sort", q.Sort, "page", q.Page, "err", htmlErr)
 	rssRes, rssErr := c.SearchRSS(ctx, q)
 	if rssErr != nil {
+		slog.Error("nyaa search failed on both html and rss", "query", q.Query, "category", q.Category, "sort", q.Sort, "page", q.Page, "htmlErr", htmlErr, "rssErr", rssErr)
 		return SearchResult{}, fmt.Errorf("nyaa html (%v) and rss (%w) both failed", htmlErr, rssErr)
 	}
 	return rssRes, nil
@@ -109,6 +112,7 @@ func (c *Client) SearchHTML(ctx context.Context, q SearchQuery) (SearchResult, e
 	if err != nil {
 		return SearchResult{}, err
 	}
+	slog.Debug("nyaa html search completed", "query", strings.TrimSpace(q.Query), "category", cat, "sort", sortKey, "page", page, "results", len(torrents), "hasNext", hasNext)
 	return SearchResult{
 		Torrents:    torrents,
 		Page:        page,
@@ -140,6 +144,7 @@ func (c *Client) SearchRSS(ctx context.Context, q SearchQuery) (SearchResult, er
 	if err != nil {
 		return SearchResult{}, err
 	}
+	slog.Debug("nyaa rss search completed", "query", strings.TrimSpace(q.Query), "category", cat, "sort", sortKey, "results", len(torrents))
 	return SearchResult{
 		Torrents:    torrents,
 		Page:        1,

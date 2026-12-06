@@ -1,0 +1,28 @@
+[
+  {
+    "type": "select",
+    "id": "sort",
+    "title": "Sort By",
+    "options": [
+      "Default",
+      "Popular (Seeders)",
+      "Latest",
+      "Active (Leechers)",
+      "Most Completed"
+    ],
+    "ids": ["", "seeders", "latest", "leechers", "downloads"]
+  },
+  {
+    "type": "select",
+    "id": "category",
+    "title": "Category",
+    "options": [
+      "Settings Default",
+      "All Literature (3_0)",
+      "English (3_1)",
+      "Non-English (3_2)",
+      "Raw (3_3)"
+    ],
+    "ids": ["", "3_0", "3_1", "3_2", "3_3"]
+  }
+]

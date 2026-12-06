@@ -1,0 +1,354 @@
+#![no_std]
+
+use aidoku::{
+	alloc::{vec, String, Vec},
+	helpers::uri::encode_uri_component,
+	imports::{defaults::defaults_get, net::Request},
+	prelude::*,
+	Chapter, ContentRating, FilterValue, Listing, ListingProvider, Manga, MangaPageResult,
+	MangaStatus, Page, PageContent, Result, Source, Viewer,
+};
+use serde::Deserialize;
+
+const DEFAULT_BASE_URL: &str = "http://localhost:8080";
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ApiSeriesSummary {
+	id: String,
+	#[serde(default)]
+	title: String,
+	#[serde(default)]
+	cover_url: String,
+	#[serde(default)]
+	status: String,
+	#[serde(default)]
+	genres: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ApiSeriesDetail {
+	id: String,
+	#[serde(default)]
+	title: String,
+	#[serde(default)]
+	cover_url: String,
+	#[serde(default)]
+	description: String,
+	#[serde(default)]
+	status: String,
+	#[serde(default)]
+	genres: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ApiBrowseResponse {
+	#[serde(default)]
+	items: Vec<ApiSeriesSummary>,
+	#[serde(default)]
+	has_next_page: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ApiRelease {
+	release_token: String,
+	#[serde(default)]
+	title: String,
+	#[serde(default)]
+	torrent_title: String,
+	#[serde(default)]
+	group: String,
+	#[serde(default)]
+	volume_number: f32,
+	#[serde(default)]
+	chapter_number: f32,
+	#[serde(default)]
+	seeders: i32,
+	#[serde(default)]
+	published_at: i64,
+	#[serde(default)]
+	availability: String,
+	#[serde(default)]
+	format: String,
+}
+
+#[derive(Deserialize)]
+struct ApiReleasesResponse {
+	#[serde(default)]
+	releases: Vec<ApiRelease>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ApiPageInfo {
+	index: i32,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ApiPagesResponse {
+	release_token: String,
+	#[serde(default)]
+	pages: Vec<ApiPageInfo>,
+}
+
+struct Komabox;
+
+fn pref_string(key: &str, fallback: &str) -> String {
+	let raw = defaults_get::<String>(key).unwrap_or_else(|| String::from(fallback));
+	let trimmed = raw.trim();
+	if trimmed.is_empty() {
+		String::from(fallback)
+	} else {
+		String::from(trimmed)
+	}
+}
+
+fn base_url() -> String {
+	let raw = pref_string("server_url", DEFAULT_BASE_URL);
+	String::from(raw.trim_end_matches('/'))
+}
+
+fn api_token() -> String {
+	defaults_get::<String>("api_token")
+		.map(|s| String::from(s.trim()))
+		.unwrap_or_default()
+}
+
+fn nyaa_category() -> String {
+	pref_string("nyaa_category", "3_1")
+}
+
+fn uncached_policy() -> String {
+	pref_string("uncached_policy", "p2p")
+}
+
+fn default_browse_order() -> String {
+	pref_string("default_browse_order", "seeders")
+}
+
+fn authorized_get(url: &str) -> Result<Request> {
+	let mut req = Request::get(url)?;
+	let token = api_token();
+	if !token.is_empty() {
+		req = req.header("Authorization", &format!("Bearer {token}"));
+	}
+	Ok(req)
+}
+
+fn parse_status(status: &str) -> MangaStatus {
+	match status {
+		"RELEASING" => MangaStatus::Ongoing,
+		"FINISHED" => MangaStatus::Completed,
+		"CANCELLED" => MangaStatus::Cancelled,
+		"HIATUS" => MangaStatus::Hiatus,
+		_ => MangaStatus::Unknown,
+	}
+}
+
+fn summary_to_manga(m: ApiSeriesSummary, base: &str) -> Manga {
+	let key = m.id;
+	Manga {
+		key: key.clone(),
+		title: m.title,
+		cover: (!m.cover_url.is_empty()).then_some(m.cover_url),
+		url: Some(format!("{base}/api/v1/manga/{}", encode_uri_component(&key))),
+		tags: (!m.genres.is_empty()).then_some(m.genres),
+		status: parse_status(&m.status),
+		content_rating: ContentRating::Safe,
+		viewer: Viewer::RightToLeft,
+		..Default::default()
+	}
+}
+
+fn detail_to_manga(m: ApiSeriesDetail, base: &str) -> Manga {
+	let key = m.id;
+	Manga {
+		key: key.clone(),
+		title: m.title,
+		cover: (!m.cover_url.is_empty()).then_some(m.cover_url),
+		description: (!m.description.is_empty()).then_some(m.description),
+		url: Some(format!("{base}/api/v1/manga/{}", encode_uri_component(&key))),
+		tags: (!m.genres.is_empty()).then_some(m.genres),
+		status: parse_status(&m.status),
+		content_rating: ContentRating::Safe,
+		viewer: Viewer::RightToLeft,
+		..Default::default()
+	}
+}
+
+impl Source for Komabox {
+	fn new() -> Self {
+		Self
+	}
+
+	fn get_search_manga_list(
+		&self,
+		query: Option<String>,
+		page: i32,
+		filters: Vec<FilterValue>,
+	) -> Result<MangaPageResult> {
+		let base = base_url();
+		let mut sort = default_browse_order();
+		let mut cat = nyaa_category();
+
+		for f in filters {
+			if let FilterValue::Select { id, value } = f {
+				if id == "sort" && !value.is_empty() {
+					sort = value;
+				} else if id == "category" && !value.is_empty() {
+					cat = value;
+				}
+			}
+		}
+
+		let trimmed = query.as_deref().unwrap_or("").trim();
+		let url = if trimmed.is_empty() {
+			format!("{base}/api/v1/browse?sort={sort}&category={cat}&page={page}")
+		} else {
+			format!(
+				"{base}/api/v1/search?q={}&sort={sort}&category={cat}&page={page}",
+				encode_uri_component(trimmed)
+			)
+		};
+
+		let resp: ApiBrowseResponse = authorized_get(&url)?.json_owned()?;
+		let entries = resp
+			.items
+			.into_iter()
+			.map(|m| summary_to_manga(m, &base))
+			.collect();
+		Ok(MangaPageResult {
+			entries,
+			has_next_page: resp.has_next_page,
+		})
+	}
+
+	fn get_manga_update(
+		&self,
+		mut manga: Manga,
+		needs_details: bool,
+		needs_chapters: bool,
+	) -> Result<Manga> {
+		let base = base_url();
+		let key_enc = encode_uri_component(&manga.key);
+		if needs_details {
+			let url = format!("{base}/api/v1/manga/{key_enc}");
+			let detail: ApiSeriesDetail = authorized_get(&url)?.json_owned()?;
+			manga.copy_from(detail_to_manga(detail, &base));
+		}
+		if needs_chapters {
+			let policy = uncached_policy();
+			let cat = nyaa_category();
+			let url = format!(
+				"{base}/api/v1/manga/{key_enc}/releases?uncached={}&category={}",
+				encode_uri_component(&policy),
+				encode_uri_component(&cat)
+			);
+			let resp: ApiReleasesResponse = authorized_get(&url)?.json_owned()?;
+			let chapters = resp
+				.releases
+				.into_iter()
+				.map(|rel| {
+					let badge = match rel.availability.as_str() {
+						"local" => String::from("Local"),
+						"debrid_cached" => String::from("Debrid"),
+						"p2p_seeded" => format!("P2P · {} seeds", rel.seeders),
+						_ => String::from("Uncached"),
+					};
+					let mut scan_parts = vec![format!("[{badge}]")];
+					if !rel.format.is_empty() {
+						scan_parts.push(rel.format.to_uppercase());
+					}
+					if !rel.group.is_empty() {
+						scan_parts.push(rel.group);
+					}
+					let title = if rel.title.is_empty() {
+						Some(rel.torrent_title)
+					} else {
+						Some(rel.title)
+					};
+					let chapter_number = (rel.chapter_number >= 0.0).then_some(rel.chapter_number);
+					let volume_number = (rel.volume_number >= 0.0).then_some(rel.volume_number);
+
+					Chapter {
+						key: rel.release_token.clone(),
+						title,
+						chapter_number,
+						volume_number,
+						scanlators: Some(vec![scan_parts.join(" · ")]),
+						url: Some(format!(
+							"{base}/api/v1/stream/{}/pages",
+							encode_uri_component(&rel.release_token)
+						)),
+						date_uploaded: (rel.published_at > 0).then_some(rel.published_at),
+						..Default::default()
+					}
+				})
+				.collect();
+			manga.chapters = Some(chapters);
+		}
+		Ok(manga)
+	}
+
+	fn get_page_list(&self, _manga: Manga, chapter: Chapter) -> Result<Vec<Page>> {
+		let base = base_url();
+		let policy = uncached_policy();
+		let url = format!(
+			"{base}/api/v1/stream/{}/pages?uncached={}",
+			encode_uri_component(&chapter.key),
+			encode_uri_component(&policy)
+		);
+		let resp: ApiPagesResponse = authorized_get(&url)?.json_owned()?;
+		let token = api_token();
+		let tok_enc = encode_uri_component(&resp.release_token);
+
+		let pages = resp
+			.pages
+			.into_iter()
+			.map(|p| {
+				let mut img_url = format!(
+					"{base}/api/v1/stream/{tok_enc}/pages/{}?uncached={}",
+					p.index,
+					encode_uri_component(&policy)
+				);
+				if !token.is_empty() {
+					img_url.push_str("&token=");
+					img_url.push_str(&encode_uri_component(&token));
+				}
+				Page {
+					content: PageContent::url(img_url),
+					..Default::default()
+				}
+			})
+			.collect();
+		Ok(pages)
+	}
+}
+
+impl ListingProvider for Komabox {
+	fn get_manga_list(&self, listing: Listing, page: i32) -> Result<MangaPageResult> {
+		let base = base_url();
+		let cat = nyaa_category();
+		let sort = match listing.id.as_str() {
+			"latest" | "seeders" | "leechers" | "downloads" => listing.id,
+			_ => default_browse_order(),
+		};
+		let url = format!("{base}/api/v1/browse?sort={sort}&category={cat}&page={page}");
+		let resp: ApiBrowseResponse = authorized_get(&url)?.json_owned()?;
+		let entries = resp
+			.items
+			.into_iter()
+			.map(|m| summary_to_manga(m, &base))
+			.collect();
+		Ok(MangaPageResult {
+			entries,
+			has_next_page: resp.has_next_page,
+		})
+	}
+}
+
+register_source!(Komabox, ListingProvider);

@@ -1,0 +1,62 @@
+[
+  {
+    "type": "group",
+    "title": "Server",
+    "items": [
+      {
+        "type": "text",
+        "key": "server_url",
+        "title": "Komabox Server URL",
+        "placeholder": "http://localhost:8080",
+        "default": "http://localhost:8080"
+      },
+      {
+        "type": "text",
+        "key": "api_token",
+        "title": "API Token (Optional)",
+        "placeholder": "Leave blank if auth is disabled",
+        "default": ""
+      },
+      {
+        "type": "select",
+        "key": "nyaa_category",
+        "title": "Nyaa Category",
+        "values": ["3_0", "3_1", "3_2", "3_3"],
+        "titles": [
+          "All Literature (3_0)",
+          "English (3_1)",
+          "Non-English (3_2)",
+          "Raw (3_3)"
+        ],
+        "default": "3_1",
+        "refreshes": ["content", "listings"]
+      },
+      {
+        "type": "select",
+        "key": "uncached_policy",
+        "title": "Uncached Torrent Policy",
+        "subtitle": "P2P fallback streams uncached torrents locally; Debrid-only queues on Debrid; Hide shows cached/local only",
+        "values": ["p2p", "debrid", "hide"],
+        "titles": [
+          "P2P Fallback",
+          "Debrid-Only",
+          "Hide Uncached"
+        ],
+        "default": "p2p",
+        "refreshes": ["content"]
+      },
+      {
+        "type": "select",
+        "key": "default_browse_order",
+        "title": "Default Browse Order",
+        "values": ["seeders", "latest"],
+        "titles": [
+          "Popular First (Seeders)",
+          "Latest First"
+        ],
+        "default": "seeders",
+        "refreshes": ["listings"]
+      }
+    ]
+  }
+]

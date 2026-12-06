@@ -1,0 +1,22 @@
+services:
+  mihon-builder:
+    platform: linux/amd64
+    build:
+      context: ../extensions/mihon
+      dockerfile: Dockerfile
+    image: komabox-mihon-builder:latest
+    profiles: ["mihon", "all"]
+    restart: "no"
+    environment:
+      GRADLE_USER_HOME: /gradle-cache
+      KEYSTORE_ALIAS: ${MIHON_KEYSTORE_ALIAS:-komabox}
+      KEYSTORE_PASS: ${MIHON_KEYSTORE_PASS:-komabox-dev-pass}
+      EXTENSION_DEFAULT_URL: ${KOMABOX_PUBLIC_URL:-}
+    volumes:
+      - ../extensions/mihon:/workspace:ro
+      - ../repo/mihon:/out
+      - ../secrets:/secrets
+      - mihon-gradle-cache:/gradle-cache
+
+volumes:
+  mihon-gradle-cache:

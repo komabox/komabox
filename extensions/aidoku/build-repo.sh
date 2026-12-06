@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+AIX_NAME="all.komabox-v1.aix"
+
+rm -rf /tmp/aidoku-build /tmp/aidoku-pkg
+cp -r /workspace /tmp/aidoku-build
+cd /tmp/aidoku-build
+
+DEFAULT_URL="${EXTENSION_DEFAULT_URL%/}"
+if [ -n "$DEFAULT_URL" ]; then
+  sed -i "s|http://localhost:8080|${DEFAULT_URL}|g" \
+    src/lib.rs res/source.json res/settings.json
+fi
+
+cargo build --release --target wasm32-unknown-unknown
+
+WASM_FILE="target/wasm32-unknown-unknown/release/aidoku_komabox.wasm"
+if [ ! -f "$WASM_FILE" ]; then
+  echo "error: compiled wasm not found at $WASM_FILE" >&2
+  exit 1
+fi
+
+mkdir -p /tmp/aidoku-pkg/Payload
+cp "$WASM_FILE" /tmp/aidoku-pkg/Payload/main.wasm
+cp res/* /tmp/aidoku-pkg/Payload/
+
+(cd /tmp/aidoku-pkg && zip -qr "/tmp/aidoku-pkg/${AIX_NAME}" Payload)
+aidoku verify "/tmp/aidoku-pkg/${AIX_NAME}"
+
+mkdir -p /out
+aidoku build "/tmp/aidoku-pkg/${AIX_NAME}" -o /out
+
+echo "Built Aidoku .aix and store index in /out"

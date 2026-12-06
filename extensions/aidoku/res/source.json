@@ -1,0 +1,32 @@
+{
+  "info": {
+    "id": "all.komabox",
+    "name": "Komabox",
+    "version": 1,
+    "url": "http://localhost:8080",
+    "contentRating": 0,
+    "languages": ["multi"]
+  },
+  "listings": [
+    {
+      "id": "default",
+      "name": "Home"
+    },
+    {
+      "id": "latest",
+      "name": "Latest"
+    },
+    {
+      "id": "seeders",
+      "name": "Popular (Seeders)"
+    },
+    {
+      "id": "leechers",
+      "name": "Active (Leechers)"
+    },
+    {
+      "id": "downloads",
+      "name": "Most Completed"
+    }
+  ]
+}

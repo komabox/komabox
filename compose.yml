@@ -1,3 +1,8 @@
+include:
+  - deploy/compose.mihon.yml
+  - deploy/compose.aidoku.yml
+  - deploy/compose.paperback.yml
+
 services:
   komabox:
     build:

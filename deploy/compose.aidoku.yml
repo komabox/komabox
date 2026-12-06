@@ -1,0 +1,19 @@
+services:
+  aidoku-builder:
+    build:
+      context: ../extensions/aidoku
+      dockerfile: Dockerfile
+    image: komabox-aidoku-builder:latest
+    profiles: ["aidoku", "all"]
+    restart: "no"
+    environment:
+      EXTENSION_DEFAULT_URL: ${KOMABOX_PUBLIC_URL:-}
+    volumes:
+      - ../extensions/aidoku:/workspace:ro
+      - ../repo/aidoku:/out
+      - aidoku-cargo-registry:/usr/local/cargo/registry
+      - aidoku-cargo-git:/usr/local/cargo/git
+
+volumes:
+  aidoku-cargo-registry:
+  aidoku-cargo-git:

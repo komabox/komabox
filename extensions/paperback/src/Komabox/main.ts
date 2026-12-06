@@ -1,0 +1,255 @@
+import {
+  Chapter,
+  ChapterDetails,
+  ChapterProviding,
+  ContentRating,
+  DiscoverSection,
+  DiscoverSectionItem,
+  DiscoverSectionProviding,
+  DiscoverSectionType,
+  Extension,
+  Form,
+  MangaProviding,
+  PagedResults,
+  SearchFilter,
+  SearchQuery,
+  SearchResultItem,
+  SearchResultsProviding,
+  SettingsFormProviding,
+  SourceManga,
+} from "@paperback/types";
+import { KomaboxSettingsForm, loadPrefs } from "./KomaboxSettings";
+
+interface ApiSeriesSummary {
+  id: string;
+  title: string;
+  coverUrl?: string;
+  status?: string;
+  genres?: string[];
+}
+
+interface ApiSeriesDetail extends ApiSeriesSummary {
+  description?: string;
+}
+
+interface ApiBrowseResponse {
+  items?: ApiSeriesSummary[];
+  hasNextPage?: boolean;
+}
+
+interface ApiRelease {
+  releaseToken: string;
+  title?: string;
+  torrentTitle?: string;
+  group?: string;
+  volumeNumber?: number;
+  chapterNumber?: number;
+  seeders?: number;
+  publishedAt?: number;
+  availability?: string;
+  format?: string;
+}
+
+interface ApiReleasesResponse {
+  releases?: ApiRelease[];
+}
+
+interface ApiPagesResponse {
+  releaseToken: string;
+  pages?: Array<{ index: number; name?: string }>;
+}
+
+export class KomaboxExtension
+  implements
+    Extension,
+    DiscoverSectionProviding,
+    SearchResultsProviding,
+    MangaProviding,
+    ChapterProviding,
+    SettingsFormProviding
+{
+  async initialise(): Promise<void> {}
+
+  async getSettingsForm(): Promise<Form> {
+    return new KomaboxSettingsForm();
+  }
+
+  private async fetchJSON<T>(path: string): Promise<T> {
+    const prefs = loadPrefs();
+    const headers: Record<string, string> = { Accept: "application/json" };
+    if (prefs.apiToken) {
+      headers["Authorization"] = `Bearer ${prefs.apiToken}`;
+    }
+    const [, buffer] = await Application.scheduleRequest({
+      url: `${prefs.serverUrl}${path}`,
+      method: "GET",
+      headers,
+    });
+    return JSON.parse(Application.arrayBufferToUTF8String(buffer)) as T;
+  }
+
+  async getDiscoverSections(): Promise<DiscoverSection[]> {
+    const prefs = loadPrefs();
+    const ordered: DiscoverSection[] = [
+      { id: "seeders", title: "Popular — Seeders", type: DiscoverSectionType.simpleCarousel },
+      { id: "latest", title: "Latest Releases", type: DiscoverSectionType.simpleCarousel },
+      { id: "leechers", title: "Active — Leechers", type: DiscoverSectionType.simpleCarousel },
+      { id: "downloads", title: "Most Completed", type: DiscoverSectionType.simpleCarousel },
+    ];
+    if (prefs.browseOrder === "latest") {
+      const latest = ordered.splice(1, 1)[0];
+      ordered.unshift(latest);
+    }
+    return ordered;
+  }
+
+  async getDiscoverSectionItems(
+    section: DiscoverSection,
+    metadata: { page?: number } | undefined,
+  ): Promise<PagedResults<DiscoverSectionItem>> {
+    const prefs = loadPrefs();
+    const page = metadata?.page ?? 1;
+    const data = await this.fetchJSON<ApiBrowseResponse>(
+      `/api/v1/browse?sort=${encodeURIComponent(section.id)}&category=${encodeURIComponent(prefs.category)}&page=${page}`,
+    );
+    const items: DiscoverSectionItem[] = (data.items ?? []).map((m) => ({
+      type: "simpleCarouselItem",
+      mangaId: m.id,
+      title: m.title,
+      imageUrl: m.coverUrl || "",
+      contentRating: ContentRating.EVERYONE,
+    }));
+    return {
+      items,
+      metadata: data.hasNextPage ? { page: page + 1 } : undefined,
+    };
+  }
+
+  async getSearchFilters(): Promise<SearchFilter[]> {
+    return [
+      {
+        id: "sort",
+        type: "dropdown",
+        title: "Sort By",
+        options: [
+          { id: "seeders", value: "Popular (Seeders)" },
+          { id: "latest", value: "Latest" },
+          { id: "leechers", value: "Active (Leechers)" },
+          { id: "downloads", value: "Most Completed" },
+        ],
+        value: loadPrefs().browseOrder,
+      },
+      {
+        id: "category",
+        type: "dropdown",
+        title: "Category",
+        options: [
+          { id: "", value: "Settings Default" },
+          { id: "3_0", value: "All Literature (3_0)" },
+          { id: "3_1", value: "English (3_1)" },
+          { id: "3_2", value: "Non-English (3_2)" },
+          { id: "3_3", value: "Raw (3_3)" },
+        ],
+        value: "",
+      },
+    ];
+  }
+
+  async getSearchResults(
+    query: SearchQuery,
+    metadata: { page?: number } | undefined,
+  ): Promise<PagedResults<SearchResultItem>> {
+    const prefs = loadPrefs();
+    const page = metadata?.page ?? 1;
+    const sortFilter = query.filters?.find((f) => f.id === "sort")?.value as string | undefined;
+    const catFilter = query.filters?.find((f) => f.id === "category")?.value as string | undefined;
+    const sort = sortFilter || prefs.browseOrder;
+    const cat = catFilter || prefs.category;
+    const q = (query.title ?? "").trim();
+
+    const endpoint = q
+      ? `/api/v1/search?q=${encodeURIComponent(q)}&sort=${encodeURIComponent(sort)}&category=${encodeURIComponent(cat)}&page=${page}`
+      : `/api/v1/browse?sort=${encodeURIComponent(sort)}&category=${encodeURIComponent(cat)}&page=${page}`;
+
+    const data = await this.fetchJSON<ApiBrowseResponse>(endpoint);
+    const items: SearchResultItem[] = (data.items ?? []).map((m) => ({
+      mangaId: m.id,
+      title: m.title,
+      imageUrl: m.coverUrl || "",
+      contentRating: ContentRating.EVERYONE,
+    }));
+    return {
+      items,
+      metadata: data.hasNextPage ? { page: page + 1 } : undefined,
+    };
+  }
+
+  async getMangaDetails(mangaId: string): Promise<SourceManga> {
+    const detail = await this.fetchJSON<ApiSeriesDetail>(`/api/v1/manga/${encodeURIComponent(mangaId)}`);
+    return {
+      mangaId: detail.id,
+      mangaInfo: {
+        primaryTitle: detail.title,
+        secondaryTitles: [],
+        thumbnailUrl: detail.coverUrl || "",
+        synopsis: detail.description || "",
+        status: detail.status || "UNKNOWN",
+        contentRating: ContentRating.EVERYONE,
+        tagGroups: detail.genres?.length
+          ? [{ id: "genres", title: "Genres", tags: detail.genres.map((g) => ({ id: g.toLowerCase(), title: g })) }]
+          : [],
+      },
+    };
+  }
+
+  async getChapters(sourceManga: SourceManga): Promise<Chapter[]> {
+    const prefs = loadPrefs();
+    const data = await this.fetchJSON<ApiReleasesResponse>(
+      `/api/v1/manga/${encodeURIComponent(sourceManga.mangaId)}/releases?uncached=${encodeURIComponent(prefs.uncachedPolicy)}&category=${encodeURIComponent(prefs.category)}`,
+    );
+    return (data.releases ?? []).map((rel, idx) => {
+      const badge =
+        rel.availability === "local"
+          ? "Local"
+          : rel.availability === "debrid_cached"
+            ? "Debrid"
+            : rel.availability === "p2p_seeded"
+              ? `P2P · ${rel.seeders ?? 0} seeds`
+              : "Uncached";
+      const parts = [`[${badge}]`];
+      if (rel.format) parts.push(rel.format.toUpperCase());
+      if (rel.group) parts.push(rel.group);
+
+      return {
+        chapterId: rel.releaseToken,
+        sourceManga,
+        langCode: "en",
+        chapNum: rel.chapterNumber !== undefined && rel.chapterNumber >= 0 ? rel.chapterNumber : 0,
+        volume: rel.volumeNumber !== undefined && rel.volumeNumber >= 0 ? rel.volumeNumber : undefined,
+        title: rel.title || rel.torrentTitle || `Release ${idx + 1}`,
+        version: parts.join(" · "),
+        publishDate: rel.publishedAt ? new Date(rel.publishedAt * 1000) : undefined,
+        sortingIndex: idx,
+      };
+    });
+  }
+
+  async getChapterDetails(chapter: Chapter): Promise<ChapterDetails> {
+    const prefs = loadPrefs();
+    const data = await this.fetchJSON<ApiPagesResponse>(
+      `/api/v1/stream/${encodeURIComponent(chapter.chapterId)}/pages?uncached=${encodeURIComponent(prefs.uncachedPolicy)}`,
+    );
+    const tokenQ = prefs.apiToken ? `&token=${encodeURIComponent(prefs.apiToken)}` : "";
+    const pages = (data.pages ?? []).map(
+      (p) =>
+        `${prefs.serverUrl}/api/v1/stream/${encodeURIComponent(data.releaseToken)}/pages/${p.index}?uncached=${encodeURIComponent(prefs.uncachedPolicy)}${tokenQ}`,
+    );
+    return {
+      id: chapter.chapterId,
+      mangaId: chapter.sourceManga.mangaId,
+      pages,
+    };
+  }
+}
+
+export const Komabox = new KomaboxExtension();

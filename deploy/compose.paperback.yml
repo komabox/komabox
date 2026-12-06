@@ -1,0 +1,17 @@
+services:
+  paperback-builder:
+    build:
+      context: ../extensions/paperback
+      dockerfile: Dockerfile
+    image: komabox-paperback-builder:latest
+    profiles: ["paperback", "all"]
+    restart: "no"
+    environment:
+      EXTENSION_DEFAULT_URL: ${KOMABOX_PUBLIC_URL:-}
+    volumes:
+      - ../extensions/paperback:/workspace:ro
+      - ../repo/paperback:/out
+      - paperback-npm-cache:/root/.npm
+
+volumes:
+  paperback-npm-cache:

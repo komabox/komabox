@@ -26,7 +26,10 @@ import (
 	"github.com/eridil3/komabox/internal/store"
 )
 
-const defaultGraceWindow = 6 * time.Second
+const (
+	defaultGraceWindow   = 6 * time.Second
+	placeholderPageCount = 100
+)
 
 // PageInfo describes one streamable page in a release.
 type PageInfo struct {
@@ -110,12 +113,16 @@ func (e *Engine) GetPages(ctx context.Context, releaseToken, uncachedOverride st
 		return PagesResult{}, err
 	}
 	if arc == nil {
+		pages := make([]PageInfo, placeholderPageCount)
+		for i := range pages {
+			pages[i] = PageInfo{Index: i, Name: "status.png"}
+		}
 		return PagesResult{
 			ReleaseToken:  releaseToken,
 			Ready:         false,
 			IsPlaceholder: true,
-			PageCount:     1,
-			Pages:         []PageInfo{{Index: 0, Name: "status.png"}},
+			PageCount:     placeholderPageCount,
+			Pages:         pages,
 			Provider:      status.Provider,
 			State:         status.State,
 			Progress:      status.Progress,

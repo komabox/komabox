@@ -151,7 +151,7 @@ func TestStreamEngineDebridRangeAndP2PPlaceholder(t *testing.T) {
 		Torrent:   "Sample Series v02.cbz",
 	})
 	phRes, err := eng.GetPages(context.Background(), tokUncached, "p2p")
-	if err != nil || phRes.Ready || !phRes.IsPlaceholder || phRes.PageCount != 1 {
+	if err != nil || phRes.Ready || !phRes.IsPlaceholder || phRes.PageCount != placeholderPageCount || len(phRes.Pages) != placeholderPageCount {
 		t.Fatalf("expected placeholder pages response, got %+v err=%v", phRes, err)
 	}
 	phRC, _, phCT, phFlag, err := eng.OpenPage(context.Background(), tokUncached, 0, "p2p")

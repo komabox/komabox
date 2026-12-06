@@ -11,13 +11,15 @@ if [ -n "$DEFAULT_URL" ]; then
 fi
 
 npm install --no-audit --no-fund
-npx paperback bundle
+./node_modules/.bin/tsc --noEmit
+./node_modules/.bin/paperback-cli bundle
+
+if [ ! -d bundles ]; then
+  echo "error: bundles directory not found after paperback-cli bundle" >&2
+  exit 1
+fi
 
 mkdir -p /out
-if [ -d builds ]; then
-  cp -r builds/* /out/
-elif [ -d dist ]; then
-  cp -r dist/* /out/
-fi
+cp -r bundles/* /out/
 
 echo "Built Paperback 0.9 repository artifacts in /out"

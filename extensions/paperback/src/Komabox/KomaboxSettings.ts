@@ -1,5 +1,6 @@
 import {
   Form,
+  FormSectionElement,
   InputRow,
   Section,
   SelectRow,
@@ -29,7 +30,7 @@ export function loadPrefs(): KomaboxPrefs {
 }
 
 export class KomaboxSettingsForm extends Form {
-  override getSections(): Application.FormSectionElement[] {
+  override getSections(): FormSectionElement[] {
     const prefs = loadPrefs();
     return [
       Section("server", [

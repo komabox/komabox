@@ -301,29 +301,17 @@ class Komabox : HttpSource(), ConfigurableSource {
         "Sort By",
         arrayOf("Popular (Seeders)", "Latest", "Active (Leechers)", "Most Completed"),
     ) {
-        private val values = arrayOf("seeders", "latest", "leechers", "downloads")
-        fun selectedValue(): String = values.getOrElse(state) { "seeders" }
+        private val optionValues = arrayOf("seeders", "latest", "leechers", "downloads")
+        fun selectedValue(): String = optionValues.getOrElse(state) { "seeders" }
     }
 
     private class CategoryFilter : Filter.Select<String>(
         "Category",
         arrayOf("Settings Default", "All Literature (3_0)", "English (3_1)", "Non-English (3_2)", "Raw (3_3)"),
     ) {
-        private val values = arrayOf("", "3_0", "3_1", "3_2", "3_3")
-        fun selectedValue(): String = values.getOrElse(state) { "" }
+        private val optionValues = arrayOf("", "3_0", "3_1", "3_2", "3_3")
+        fun selectedValue(): String = optionValues.getOrElse(state) { "" }
     }
-
-    // Legacy abstract overrides unused when suspend overrides are implemented.
-    override fun popularMangaRequest(page: Int) = throw UnsupportedOperationException("Not used")
-    override fun popularMangaParse(response: Response) = throw UnsupportedOperationException("Not used")
-    override fun latestUpdatesRequest(page: Int) = throw UnsupportedOperationException("Not used")
-    override fun latestUpdatesParse(response: Response) = throw UnsupportedOperationException("Not used")
-    override fun searchMangaRequest(page: Int, query: String, filters: FilterList) = throw UnsupportedOperationException("Not used")
-    override fun searchMangaParse(response: Response) = throw UnsupportedOperationException("Not used")
-    override fun mangaDetailsParse(response: Response) = throw UnsupportedOperationException("Not used")
-    override fun chapterListParse(response: Response) = throw UnsupportedOperationException("Not used")
-    override fun pageListParse(response: Response) = throw UnsupportedOperationException("Not used")
-    override fun imageUrlParse(response: Response) = throw UnsupportedOperationException("Not used")
 
     private fun encodeSegment(v: String): String =
         URLEncoder.encode(v, "UTF-8").replace("+", "%20")

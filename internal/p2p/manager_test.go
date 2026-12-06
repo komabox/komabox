@@ -4,9 +4,14 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"crypto/sha1"
+	"encoding/hex"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/eridil3/komabox/internal/config"
 	"github.com/eridil3/komabox/internal/store"
@@ -127,5 +132,62 @@ func TestPermanentStorageScanAdoptAndCacheQuotaEviction(t *testing.T) {
 	}
 	if got, _ := st.GetP2PTorrent(ctx, permHash); got == nil {
 		t.Fatalf("permanent storage torrent must never be evicted")
+	}
+}
+
+func bencodeTestStr(s string) string {
+	return fmt.Sprintf("%d:%s", len(s), s)
+}
+
+func TestOpenReleaseProgressScopedToSelectedFile(t *testing.T) {
+	tmp := t.TempDir()
+	st, err := store.Open(filepath.Join(tmp, "p2p.db"))
+	if err != nil {
+		t.Fatalf("Open store failed: %v", err)
+	}
+	defer st.Close()
+
+	cfg := config.Load()
+	cfg.TorrentDir = filepath.Join(tmp, "cache")
+
+	mgr, err := NewManager(cfg, st, Options{DisableNetwork: true})
+	if err != nil {
+		t.Fatalf("NewManager failed: %v", err)
+	}
+	defer mgr.Close()
+
+	filesList := "l" +
+		"d6:lengthi32e4:pathl" + bencodeTestStr("v01.cbr") + "ee" +
+		"d6:lengthi64e4:pathl" + bencodeTestStr("v02.cbr") + "ee" +
+		"e"
+	pieces := "01234567890123456789" + "01234567890123456789" + "01234567890123456789" // 3 * 20 bytes
+	infoDict := "d" +
+		"5:files" + filesList +
+		"4:name" + bencodeTestStr("Sample Batch") +
+		"12:piece lengthi32e" +
+		"6:pieces" + bencodeTestStr(pieces) +
+		"e"
+	rawMetainfo := []byte("d4:info" + infoDict + "e")
+	sum := sha1.Sum([]byte(infoDict))
+	infoHash := hex.EncodeToString(sum[:])
+
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+
+	_, status, err := mgr.OpenRelease(ctx, infoHash, "", rawMetainfo, 0, "")
+	if !errors.Is(err, ErrTransferInProgress) {
+		t.Fatalf("expected ErrTransferInProgress, got %v", err)
+	}
+	if status.TotalBytes != 32 || status.BytesDone != 0 || status.Progress != 0 {
+		t.Fatalf("expected file-scoped status (total=32, done=0, progress=0), got %+v", status)
+	}
+
+	// ListStatus remains torrent-wide for dashboard monitoring.
+	statuses, err := mgr.ListStatus(context.Background())
+	if err != nil || len(statuses) != 1 {
+		t.Fatalf("expected 1 torrent status, got %+v err=%v", statuses, err)
+	}
+	if statuses[0].TotalBytes != 96 {
+		t.Fatalf("expected torrent-wide total bytes 96, got %d", statuses[0].TotalBytes)
 	}
 }

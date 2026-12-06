@@ -288,12 +288,12 @@ func (m *Manager) OpenRelease(
 		case ".cbz", ".zip":
 			arc, openErr := archive.OpenLocalZIP(fullPath)
 			if openErr == nil {
-				return arc, m.snapshotForTorrent(ctx, t), nil
+				return arc, m.snapshotForFiles(ctx, t, targetFile), nil
 			}
 		case ".cbr", ".rar":
 			arc, openErr := archive.OpenRAR(fullPath)
 			if openErr == nil {
-				return arc, m.snapshotForTorrent(ctx, t), nil
+				return arc, m.snapshotForFiles(ctx, t, targetFile), nil
 			}
 		}
 	}
@@ -301,13 +301,13 @@ func (m *Manager) OpenRelease(
 	if ext == ".cbr" || ext == ".rar" {
 		targetFile.SetPriority(torrent.PiecePriorityHigh)
 		if err := waitForFileComplete(ctx, targetFile); err != nil {
-			return nil, m.snapshotForTorrent(ctx, t), ErrTransferInProgress
+			return nil, m.snapshotForFiles(ctx, t, targetFile), ErrTransferInProgress
 		}
 		arc, err := archive.OpenRAR(fullPath)
 		if err != nil {
-			return nil, m.snapshotForTorrent(ctx, t), err
+			return nil, m.snapshotForFiles(ctx, t, targetFile), err
 		}
-		return arc, m.snapshotForTorrent(ctx, t), nil
+		return arc, m.snapshotForFiles(ctx, t, targetFile), nil
 	}
 
 	// Default streaming path for .cbz/.zip: prioritize tail pieces (ZIP CD) + first piece, then open ReaderAt.
@@ -316,13 +316,13 @@ func (m *Manager) OpenRelease(
 	if err != nil {
 		_ = ra.Close()
 		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) || ctx.Err() != nil {
-			return nil, m.snapshotForTorrent(ctx, t), ErrTransferInProgress
+			return nil, m.snapshotForFiles(ctx, t, targetFile), ErrTransferInProgress
 		}
-		return nil, m.snapshotForTorrent(ctx, t), ErrTransferInProgress
+		return nil, m.snapshotForFiles(ctx, t, targetFile), ErrTransferInProgress
 	}
 	// Detach from the short grace-window context so subsequent page reads use request contexts/live stream.
 	ra.SetContext(context.Background())
-	return arc, m.snapshotForTorrent(ctx, t), nil
+	return arc, m.snapshotForFiles(ctx, t, targetFile), nil
 }
 
 func (m *Manager) openLooseDirFromTorrent(
@@ -364,19 +364,19 @@ func (m *Manager) openLooseDirFromTorrent(
 		dirOnDisk := filepath.Join(baseDir, filepath.FromSlash(selected[0].Path()))
 		dirOnDisk = filepath.Dir(dirOnDisk)
 		if arc, err := archive.OpenDir(dirOnDisk); err == nil {
-			return arc, m.snapshotForTorrent(ctx, t), nil
+			return arc, m.snapshotForFiles(ctx, t, selected...), nil
 		}
 	}
 
 	// Ensure at least the first image is ready within the grace window, otherwise return status placeholder.
 	if err := waitForFileComplete(ctx, selected[0]); err != nil {
-		return nil, m.snapshotForTorrent(ctx, t), ErrTransferInProgress
+		return nil, m.snapshotForFiles(ctx, t, selected...), ErrTransferInProgress
 	}
 	arc, err := newTorrentDirArchive(selected)
 	if err != nil {
-		return nil, m.snapshotForTorrent(ctx, t), err
+		return nil, m.snapshotForFiles(ctx, t, selected...), err
 	}
-	return arc, m.snapshotForTorrent(ctx, t), nil
+	return arc, m.snapshotForFiles(ctx, t, selected...), nil
 }
 
 func (m *Manager) addOrGetTorrent(ctx context.Context, infoHash, magnet string, rawMetainfo []byte) (*torrent.Torrent, error) {
@@ -719,6 +719,37 @@ func (m *Manager) RemoveTorrent(ctx context.Context, infoHash string, deleteCach
 		}
 	}
 	return m.store.DeleteP2PTorrent(ctx, hash)
+}
+
+func (m *Manager) snapshotForFiles(ctx context.Context, t *torrent.Torrent, files ...*torrent.File) TransferStatus {
+	st := m.snapshotForTorrent(ctx, t)
+	done, total, prog, ok := selectedFilesProgress(files...)
+	if ok {
+		st.Progress = prog
+		st.BytesDone = done
+		st.TotalBytes = total
+	}
+	return st
+}
+
+func selectedFilesProgress(files ...*torrent.File) (done, total int64, progress float64, ok bool) {
+	for _, f := range files {
+		if f == nil {
+			continue
+		}
+		done += f.BytesCompleted()
+		total += f.Length()
+	}
+	if total <= 0 {
+		return 0, 0, 0, false
+	}
+	progress = float64(done) / float64(total)
+	if progress < 0 {
+		progress = 0
+	} else if progress > 1 {
+		progress = 1
+	}
+	return done, total, progress, true
 }
 
 func (m *Manager) snapshotForTorrent(ctx context.Context, t *torrent.Torrent) TransferStatus {

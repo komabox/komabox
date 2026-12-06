@@ -47,6 +47,7 @@ interface ApiRelease {
   seeders?: number;
   publishedAt?: number;
   availability?: string;
+  downloadProgress?: number;
   format?: string;
 }
 
@@ -213,9 +214,11 @@ export class KomaboxExtension
           ? "Local"
           : rel.availability === "debrid_cached"
             ? "Debrid"
-            : rel.availability === "p2p_seeded"
-              ? `P2P · ${rel.seeders ?? 0} seeds`
-              : "Uncached";
+            : rel.availability === "downloading"
+              ? `Downloading · ${Math.min(100, Math.max(0, Math.floor((rel.downloadProgress ?? 0) * 100)))}%`
+              : rel.availability === "p2p_seeded"
+                ? `P2P · ${rel.seeders ?? 0} seeds`
+                : "Uncached";
       const parts = [`[${badge}]`];
       if (rel.format) parts.push(rel.format.toUpperCase());
       if (rel.group) parts.push(rel.group);

@@ -17,6 +17,7 @@ import (
 const (
 	AvailLocal        = "local"
 	AvailDebridCached = "debrid_cached"
+	AvailDownloading  = "downloading"
 	AvailP2PSeeded    = "p2p_seeded"
 	AvailUncached     = "uncached"
 )
@@ -37,6 +38,18 @@ type CloudSearcher interface {
 // DebridChecker checks whether torrent infohashes are instantly cached on a configured Debrid provider.
 type DebridChecker interface {
 	CheckCached(ctx context.Context, hashes []string) (map[string]bool, error)
+}
+
+// LocalReleaseState describes the live local or in-progress P2P state for a single release.
+type LocalReleaseState struct {
+	Availability string
+	StorageTier  string
+	Progress     float64
+}
+
+// LocalAvailabilityChecker inspects per-release local completion and active P2P download state.
+type LocalAvailabilityChecker interface {
+	CheckReleaseAvailability(ctx context.Context, infoHash string, fileIndex int, dirPrefix string) LocalReleaseState
 }
 
 // BrowseRequest configures a browse or search query.
@@ -109,10 +122,11 @@ type ReleaseItem struct {
 	Seeders       int     `json:"seeders"`
 	Leechers      int     `json:"leechers"`
 	Completed     int     `json:"completed"`
-	PublishedAt   int64   `json:"publishedAt"`
-	Availability  string  `json:"availability"`
-	StorageTier   string  `json:"storageTier,omitempty"`
-	Format        string  `json:"format,omitempty"`
+	PublishedAt      int64   `json:"publishedAt"`
+	Availability     string  `json:"availability"`
+	DownloadProgress float64 `json:"downloadProgress,omitempty"`
+	StorageTier      string  `json:"storageTier,omitempty"`
+	Format           string  `json:"format,omitempty"`
 }
 
 // ReleaseTokenPayload identifies the exact torrent and file/directory for Phase 3 streaming.

@@ -96,6 +96,7 @@ func main() {
 
 	catalogSvc := catalog.NewService(st, nyaaClient, anilistClient)
 	catalogSvc.SetDebridChecker(debridMgr)
+	catalogSvc.SetLocalChecker(p2pMgr)
 
 	streamEng := stream.NewEngine(cfg, st, debridMgr, p2pMgr, httpClient)
 	defer streamEng.Close()

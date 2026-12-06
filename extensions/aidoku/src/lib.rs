@@ -72,6 +72,8 @@ struct ApiRelease {
 	#[serde(default)]
 	availability: String,
 	#[serde(default)]
+	download_progress: f32,
+	#[serde(default)]
 	format: String,
 }
 
@@ -256,6 +258,10 @@ impl Source for Komabox {
 					let badge = match rel.availability.as_str() {
 						"local" => String::from("Local"),
 						"debrid_cached" => String::from("Debrid"),
+						"downloading" => {
+							let pct = (rel.download_progress * 100.0).clamp(0.0, 100.0) as i32;
+							format!("Downloading · {pct}%")
+						}
 						"p2p_seeded" => format!("P2P · {} seeds", rel.seeders),
 						_ => String::from("Uncached"),
 					};

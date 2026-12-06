@@ -204,6 +204,7 @@ class Komabox : HttpSource(), ConfigurableSource {
             val rel = arr.getJSONObject(i)
             val tok = rel.optString("releaseToken")
             val avail = rel.optString("availability")
+            val dlProg = rel.optDouble("downloadProgress", 0.0)
             val seeders = rel.optInt("seeders", 0)
             val group = rel.optString("group")
             val format = rel.optString("format").uppercase()
@@ -211,6 +212,7 @@ class Komabox : HttpSource(), ConfigurableSource {
             val badge = when (avail) {
                 "local" -> "Local"
                 "debrid_cached" -> "Debrid"
+                "downloading" -> "Downloading · ${(dlProg * 100.0).coerceIn(0.0, 100.0).toInt()}%"
                 "p2p_seeded" -> "P2P · $seeders seeds"
                 else -> "Uncached"
             }

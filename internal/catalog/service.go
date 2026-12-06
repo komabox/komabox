@@ -32,6 +32,7 @@ type Service struct {
 	nyaa          *nyaa.Client
 	enricher      metadata.MetadataEnricher
 	debrid        DebridChecker
+	local         LocalAvailabilityChecker
 	cloudSearcher CloudSearcher
 	nowFn         func() time.Time
 }
@@ -49,6 +50,11 @@ func NewService(st *store.Store, nyaaClient *nyaa.Client, enricher metadata.Meta
 // SetDebridChecker attaches an optional Debrid cache checker (used in Phase 3+).
 func (s *Service) SetDebridChecker(d DebridChecker) {
 	s.debrid = d
+}
+
+// SetLocalChecker attaches an optional per-release local/P2P availability checker.
+func (s *Service) SetLocalChecker(l LocalAvailabilityChecker) {
+	s.local = l
 }
 
 // SetCloudSearcher attaches an optional future Debrid library searcher hook.
@@ -253,20 +259,27 @@ func (s *Service) GetReleases(ctx context.Context, seriesID string, opts Release
 		isDebrid := debridCached[t.InfoHash]
 		avail, tier := classifyAvailability(t, p2pState, isDebrid)
 
-		if policy == config.UncachedPolicyHide && avail != AvailLocal && avail != AvailDebridCached {
+		if policy == config.UncachedPolicyHide && p2pState == nil && !isDebrid {
 			continue
 		}
 
 		files, err := s.ensureTorrentFiles(ctx, t)
+		var expanded []ReleaseItem
 		if err != nil || len(files) == 0 {
 			// Fall back to a single release entry from the torrent metadata itself.
-			if item, ok := s.releaseFromTorrentOnly(t, avail, tier); ok {
-				items = append(items, item)
+			if item, ok := s.releaseFromTorrentOnly(ctx, t, avail, tier); ok {
+				expanded = append(expanded, item)
 			}
-			continue
+		} else {
+			expanded = s.expandFilesToReleases(ctx, t, files, avail, tier)
 		}
 
-		items = append(items, s.expandFilesToReleases(t, files, avail, tier)...)
+		for _, item := range expanded {
+			if policy == config.UncachedPolicyHide && item.Availability != AvailLocal && item.Availability != AvailDebridCached {
+				continue
+			}
+			items = append(items, item)
+		}
 	}
 
 	sortReleases(items)
@@ -674,7 +687,7 @@ func (s *Service) ensureTorrentFiles(ctx context.Context, t store.TorrentRecord)
 	return fileRecs, nil
 }
 
-func (s *Service) expandFilesToReleases(t store.TorrentRecord, files []store.TorrentFileRecord, avail, tier string) []ReleaseItem {
+func (s *Service) expandFilesToReleases(ctx context.Context, t store.TorrentRecord, files []store.TorrentFileRecord, avail, tier string) []ReleaseItem {
 	torrentMeta := nyaa.ParseTitle(t.Title)
 	var items []ReleaseItem
 
@@ -708,28 +721,30 @@ func (s *Service) expandFilesToReleases(t store.TorrentRecord, files []store.Tor
 				continue
 			}
 
+			itemAvail, itemTier, itemProg := s.resolveReleaseAvailability(ctx, t.InfoHash, f.FileIndex, "", avail, tier)
 			items = append(items, ReleaseItem{
-				ReleaseToken:  tok,
-				NyaaID:        t.NyaaID,
-				InfoHash:      t.InfoHash,
-				FileIndex:     f.FileIndex,
-				FilePath:      f.Path,
-				Title:         formatReleaseTitle(path.Base(f.Path), vol, chap, group),
-				TorrentTitle:  t.Title,
-				Group:         group,
-				Volume:        vol,
-				Chapter:       chap,
-				VolumeNumber:  parseNumberOrNegOne(vol),
-				ChapterNumber: chapterNumberForRelease(vol, chap),
-				Category:      t.Category,
-				Size:          f.Size,
-				Seeders:       t.Seeders,
-				Leechers:      t.Leechers,
-				Completed:     t.Completed,
-				PublishedAt:   t.PublishedAt,
-				Availability:  avail,
-				StorageTier:   tier,
-				Format:        strings.TrimPrefix(strings.ToLower(path.Ext(f.Path)), "."),
+				ReleaseToken:     tok,
+				NyaaID:           t.NyaaID,
+				InfoHash:         t.InfoHash,
+				FileIndex:        f.FileIndex,
+				FilePath:         f.Path,
+				Title:            formatReleaseTitle(path.Base(f.Path), vol, chap, group),
+				TorrentTitle:     t.Title,
+				Group:            group,
+				Volume:           vol,
+				Chapter:          chap,
+				VolumeNumber:     parseNumberOrNegOne(vol),
+				ChapterNumber:    chapterNumberForRelease(vol, chap),
+				Category:         t.Category,
+				Size:             f.Size,
+				Seeders:          t.Seeders,
+				Leechers:         t.Leechers,
+				Completed:        t.Completed,
+				PublishedAt:      t.PublishedAt,
+				Availability:     itemAvail,
+				DownloadProgress: itemProg,
+				StorageTier:      itemTier,
+				Format:           strings.TrimPrefix(strings.ToLower(path.Ext(f.Path)), "."),
 			})
 			continue
 		}
@@ -767,40 +782,42 @@ func (s *Service) expandFilesToReleases(t store.TorrentRecord, files []store.Tor
 		if err != nil {
 			continue
 		}
+		itemAvail, itemTier, itemProg := s.resolveReleaseAvailability(ctx, t.InfoHash, b.firstIdx, b.dir, avail, tier)
 		items = append(items, ReleaseItem{
-			ReleaseToken:  tok,
-			NyaaID:        t.NyaaID,
-			InfoHash:      t.InfoHash,
-			FileIndex:     b.firstIdx,
-			FilePath:      b.dir,
-			Title:         fmt.Sprintf("%s (%d pages)", formatReleaseTitle(path.Base(label), vol, chap, group), b.count),
-			TorrentTitle:  t.Title,
-			Group:         group,
-			Volume:        vol,
-			Chapter:       chap,
-			VolumeNumber:  parseNumberOrNegOne(vol),
-			ChapterNumber: chapterNumberForRelease(vol, chap),
-			Category:      t.Category,
-			Size:          b.size,
-			Seeders:       t.Seeders,
-			Leechers:      t.Leechers,
-			Completed:     t.Completed,
-			PublishedAt:   t.PublishedAt,
-			Availability:  avail,
-			StorageTier:   tier,
-			Format:        "dir",
+			ReleaseToken:     tok,
+			NyaaID:           t.NyaaID,
+			InfoHash:         t.InfoHash,
+			FileIndex:        b.firstIdx,
+			FilePath:         b.dir,
+			Title:            fmt.Sprintf("%s (%d pages)", formatReleaseTitle(path.Base(label), vol, chap, group), b.count),
+			TorrentTitle:     t.Title,
+			Group:            group,
+			Volume:           vol,
+			Chapter:          chap,
+			VolumeNumber:     parseNumberOrNegOne(vol),
+			ChapterNumber:    chapterNumberForRelease(vol, chap),
+			Category:         t.Category,
+			Size:             b.size,
+			Seeders:          t.Seeders,
+			Leechers:         t.Leechers,
+			Completed:        t.Completed,
+			PublishedAt:      t.PublishedAt,
+			Availability:     itemAvail,
+			DownloadProgress: itemProg,
+			StorageTier:      itemTier,
+			Format:           "dir",
 		})
 	}
 
 	if len(items) == 0 {
-		if item, ok := s.releaseFromTorrentOnly(t, avail, tier); ok {
+		if item, ok := s.releaseFromTorrentOnly(ctx, t, avail, tier); ok {
 			items = append(items, item)
 		}
 	}
 	return items
 }
 
-func (s *Service) releaseFromTorrentOnly(t store.TorrentRecord, avail, tier string) (ReleaseItem, bool) {
+func (s *Service) releaseFromTorrentOnly(ctx context.Context, t store.TorrentRecord, avail, tier string) (ReleaseItem, bool) {
 	pm := nyaa.ParseTitle(t.Title)
 	tok, err := EncodeReleaseToken(ReleaseTokenPayload{
 		InfoHash:  t.InfoHash,
@@ -810,28 +827,48 @@ func (s *Service) releaseFromTorrentOnly(t store.TorrentRecord, avail, tier stri
 	if err != nil {
 		return ReleaseItem{}, false
 	}
+	itemAvail, itemTier, itemProg := s.resolveReleaseAvailability(ctx, t.InfoHash, 0, "", avail, tier)
 	return ReleaseItem{
-		ReleaseToken:  tok,
-		NyaaID:        t.NyaaID,
-		InfoHash:      t.InfoHash,
-		FileIndex:     0,
-		Title:         formatReleaseTitle(t.Title, pm.Volume, pm.Chapter, pm.Group),
-		TorrentTitle:  t.Title,
-		Group:         pm.Group,
-		Volume:        pm.Volume,
-		Chapter:       pm.Chapter,
-		VolumeNumber:  parseNumberOrNegOne(pm.Volume),
-		ChapterNumber: chapterNumberForRelease(pm.Volume, pm.Chapter),
-		Category:      t.Category,
-		Size:          t.Size,
-		Seeders:       t.Seeders,
-		Leechers:      t.Leechers,
-		Completed:     t.Completed,
-		PublishedAt:   t.PublishedAt,
-		Availability:  avail,
-		StorageTier:   tier,
-		Format:        pm.Format,
+		ReleaseToken:     tok,
+		NyaaID:           t.NyaaID,
+		InfoHash:         t.InfoHash,
+		FileIndex:        0,
+		Title:            formatReleaseTitle(t.Title, pm.Volume, pm.Chapter, pm.Group),
+		TorrentTitle:     t.Title,
+		Group:            pm.Group,
+		Volume:           pm.Volume,
+		Chapter:          pm.Chapter,
+		VolumeNumber:     parseNumberOrNegOne(pm.Volume),
+		ChapterNumber:    chapterNumberForRelease(pm.Volume, pm.Chapter),
+		Category:         t.Category,
+		Size:             t.Size,
+		Seeders:          t.Seeders,
+		Leechers:         t.Leechers,
+		Completed:        t.Completed,
+		PublishedAt:      t.PublishedAt,
+		Availability:     itemAvail,
+		DownloadProgress: itemProg,
+		StorageTier:      itemTier,
+		Format:           pm.Format,
 	}, true
+}
+
+func (s *Service) resolveReleaseAvailability(
+	ctx context.Context,
+	infoHash string,
+	fileIndex int,
+	dirPrefix, defaultAvail, defaultTier string,
+) (avail, tier string, progress float64) {
+	if s.local != nil {
+		ls := s.local.CheckReleaseAvailability(ctx, infoHash, fileIndex, dirPrefix)
+		switch ls.Availability {
+		case AvailLocal:
+			return AvailLocal, firstNonEmpty(ls.StorageTier, defaultTier), 0
+		case AvailDownloading:
+			return AvailDownloading, firstNonEmpty(ls.StorageTier, defaultTier), ls.Progress
+		}
+	}
+	return defaultAvail, defaultTier, 0
 }
 
 func classifyAvailability(t store.TorrentRecord, p2p *store.P2PTorrentRecord, isDebridCached bool) (string, string) {
@@ -853,10 +890,12 @@ func availabilityRank(avail string) int {
 		return 0
 	case AvailDebridCached:
 		return 1
-	case AvailP2PSeeded:
+	case AvailDownloading:
 		return 2
-	default:
+	case AvailP2PSeeded:
 		return 3
+	default:
+		return 4
 	}
 }
 

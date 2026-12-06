@@ -52,6 +52,20 @@ type fakeDebrid struct {
 	cached map[string]bool
 }
 
+type fakeLocalKey struct {
+	hash      string
+	fileIndex int
+	dirPrefix string
+}
+
+type fakeLocalChecker struct {
+	states map[fakeLocalKey]LocalReleaseState
+}
+
+func (f *fakeLocalChecker) CheckReleaseAvailability(_ context.Context, infoHash string, fileIndex int, dirPrefix string) LocalReleaseState {
+	return f.states[fakeLocalKey{hash: infoHash, fileIndex: fileIndex, dirPrefix: dirPrefix}]
+}
+
 func (f *fakeDebrid) CheckCached(_ context.Context, hashes []string) (map[string]bool, error) {
 	out := make(map[string]bool, len(hashes))
 	for _, h := range hashes {
@@ -184,6 +198,47 @@ func TestBrowseGroupingAndLazyMultiVolumeExpansion(t *testing.T) {
 	hiddenRes, err := svc.GetReleases(context.Background(), "al:555", ReleasesOptions{UncachedPolicy: "hide"})
 	if err != nil || len(hiddenRes) != 1 || hiddenRes[0].Availability != AvailDebridCached {
 		t.Fatalf("unexpected hide-policy releases: %+v err=%v", hiddenRes, err)
+	}
+
+	// Verify per-file local & downloading overrides on a multi-file torrent.
+	_ = st.UpsertP2PTorrent(context.Background(), store.P2PTorrentRecord{
+		InfoHash:    "1111111111111111111111111111111111111111",
+		State:       "downloading",
+		StorageTier: "cache",
+	})
+	svc.SetLocalChecker(&fakeLocalChecker{
+		states: map[fakeLocalKey]LocalReleaseState{
+			{hash: "1111111111111111111111111111111111111111", fileIndex: 0}: {
+				Availability: AvailLocal,
+				StorageTier:  "cache",
+				Progress:     1,
+			},
+			{hash: "1111111111111111111111111111111111111111", fileIndex: 1}: {
+				Availability: AvailDownloading,
+				StorageTier:  "cache",
+				Progress:     0.45,
+			},
+		},
+	})
+
+	perFileReleases, err := svc.GetReleases(context.Background(), "al:555", ReleasesOptions{UncachedPolicy: "p2p"})
+	if err != nil || len(perFileReleases) != 3 {
+		t.Fatalf("unexpected per-file releases: %+v err=%v", perFileReleases, err)
+	}
+	if perFileReleases[0].Availability != AvailLocal || perFileReleases[0].FileIndex != 0 {
+		t.Fatalf("expected file 0 to rank first as local, got %+v", perFileReleases[0])
+	}
+	if perFileReleases[1].Availability != AvailDebridCached {
+		t.Fatalf("expected debrid release second, got %+v", perFileReleases[1])
+	}
+	if perFileReleases[2].Availability != AvailDownloading || perFileReleases[2].DownloadProgress != 0.45 {
+		t.Fatalf("expected file 1 third as downloading at 0.45, got %+v", perFileReleases[2])
+	}
+
+	// Hide policy keeps the completed local file from the downloading batch torrent, but hides incomplete file 1.
+	hiddenWithLocal, err := svc.GetReleases(context.Background(), "al:555", ReleasesOptions{UncachedPolicy: "hide"})
+	if err != nil || len(hiddenWithLocal) != 2 {
+		t.Fatalf("expected local + debrid releases under hide policy, got %+v err=%v", hiddenWithLocal, err)
 	}
 }
 

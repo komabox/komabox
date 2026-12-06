@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/eridil3/komabox/internal/catalog"
 	"github.com/eridil3/komabox/internal/config"
 	"github.com/eridil3/komabox/internal/store"
 )
@@ -133,6 +134,11 @@ func TestPermanentStorageScanAdoptAndCacheQuotaEviction(t *testing.T) {
 	if got, _ := st.GetP2PTorrent(ctx, permHash); got == nil {
 		t.Fatalf("permanent storage torrent must never be evicted")
 	}
+
+	permState := mgr.CheckReleaseAvailability(ctx, permHash, 0, "")
+	if permState.Availability != catalog.AvailLocal {
+		t.Fatalf("expected adopted permanent torrent to report local, got %+v", permState)
+	}
 }
 
 func bencodeTestStr(s string) string {
@@ -189,5 +195,15 @@ func TestOpenReleaseProgressScopedToSelectedFile(t *testing.T) {
 	}
 	if statuses[0].TotalBytes != 96 {
 		t.Fatalf("expected torrent-wide total bytes 96, got %d", statuses[0].TotalBytes)
+	}
+
+	// Selected file 0 reports downloading while unselected sibling file 1 remains empty.
+	selState := mgr.CheckReleaseAvailability(context.Background(), infoHash, 0, "")
+	if selState.Availability != catalog.AvailDownloading {
+		t.Fatalf("expected selected file 0 to report downloading, got %+v", selState)
+	}
+	unselState := mgr.CheckReleaseAvailability(context.Background(), infoHash, 1, "")
+	if unselState.Availability != "" {
+		t.Fatalf("expected unselected file 1 to have empty local availability, got %+v", unselState)
 	}
 }

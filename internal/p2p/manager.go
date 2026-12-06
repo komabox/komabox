@@ -20,6 +20,7 @@ import (
 	"golang.org/x/time/rate"
 
 	"github.com/eridil3/komabox/internal/archive"
+	"github.com/eridil3/komabox/internal/catalog"
 	"github.com/eridil3/komabox/internal/config"
 	"github.com/eridil3/komabox/internal/nyaa"
 	"github.com/eridil3/komabox/internal/store"
@@ -330,30 +331,19 @@ func (m *Manager) openLooseDirFromTorrent(
 	t *torrent.Torrent,
 	hash, tier, torrentRoot, dirPrefix string,
 ) (archive.PageArchive, TransferStatus, error) {
-	normPrefix := strings.Trim(filepath.ToSlash(dirPrefix), "/")
-	var selected []*torrent.File
-	var indices []int
-	allDone := true
-
-	for idx, f := range t.Files() {
-		rel := strings.Trim(filepath.ToSlash(f.DisplayPath()), "/")
-		if !nyaa.IsImagePath(rel) {
-			continue
-		}
-		if normPrefix == "" || normPrefix == "." || strings.HasPrefix(rel, normPrefix+"/") || filepath.ToSlash(filepath.Dir(rel)) == normPrefix {
-			f.SetPriority(torrent.PiecePriorityNormal)
-			if len(selected) < 2 {
-				f.SetPriority(torrent.PiecePriorityHigh)
-			}
-			if f.BytesCompleted() < f.Length() {
-				allDone = false
-			}
-			selected = append(selected, f)
-			indices = append(indices, idx)
-		}
-	}
+	selected, indices := matchingLooseDirFiles(t, dirPrefix)
 	if len(selected) == 0 {
 		return nil, m.snapshotForTorrent(ctx, t), fmt.Errorf("no image files found under %q", dirPrefix)
+	}
+	allDone := true
+	for i, f := range selected {
+		f.SetPriority(torrent.PiecePriorityNormal)
+		if i < 2 {
+			f.SetPriority(torrent.PiecePriorityHigh)
+		}
+		if f.BytesCompleted() < f.Length() {
+			allDone = false
+		}
 	}
 	for _, idx := range indices {
 		m.recordSelectedFile(ctx, t, hash, tier, torrentRoot, idx)
@@ -612,6 +602,121 @@ func (m *Manager) EnforceCacheQuota(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// CheckReleaseAvailability inspects live P2P and stored state for an individual file or loose-image folder.
+func (m *Manager) CheckReleaseAvailability(ctx context.Context, infoHash string, fileIndex int, dirPrefix string) catalog.LocalReleaseState {
+	if m == nil {
+		return catalog.LocalReleaseState{}
+	}
+	hash := strings.ToLower(strings.TrimSpace(infoHash))
+	if hash == "" {
+		return catalog.LocalReleaseState{}
+	}
+
+	var rec *store.P2PTorrentRecord
+	if m.store != nil {
+		rec, _ = m.store.GetP2PTorrent(ctx, hash)
+	}
+	tier, _ := m.resolveTorrentStorage(ctx, hash)
+	if rec != nil && rec.StorageTier != "" {
+		tier = rec.StorageTier
+	}
+	if rec != nil && rec.External {
+		return catalog.LocalReleaseState{
+			Availability: catalog.AvailLocal,
+			StorageTier:  tier,
+			Progress:     1,
+		}
+	}
+
+	if m.client != nil {
+		for _, t := range m.client.Torrents() {
+			if !strings.EqualFold(t.InfoHash().HexString(), hash) {
+				continue
+			}
+			select {
+			case <-t.GotInfo():
+			default:
+				if rec != nil && rec.State != "paused" {
+					return catalog.LocalReleaseState{
+						Availability: catalog.AvailDownloading,
+						StorageTier:  tier,
+					}
+				}
+				return catalog.LocalReleaseState{}
+			}
+
+			var targetFiles []*torrent.File
+			if dirPrefix != "" {
+				targetFiles, _ = matchingLooseDirFiles(t, dirPrefix)
+			} else if files := t.Files(); fileIndex >= 0 && fileIndex < len(files) {
+				targetFiles = []*torrent.File{files[fileIndex]}
+			}
+			if len(targetFiles) == 0 {
+				break
+			}
+
+			done, total, prog, ok := selectedFilesProgress(targetFiles...)
+			if ok && done >= total {
+				return catalog.LocalReleaseState{
+					Availability: catalog.AvailLocal,
+					StorageTier:  tier,
+					Progress:     1,
+				}
+			}
+			if isReleaseActive(targetFiles, fileIndex, rec) {
+				return catalog.LocalReleaseState{
+					Availability: catalog.AvailDownloading,
+					StorageTier:  tier,
+					Progress:     prog,
+				}
+			}
+			return catalog.LocalReleaseState{}
+		}
+	}
+
+	if rec != nil && (rec.State == "seeding" || rec.State == "completed") {
+		return catalog.LocalReleaseState{
+			Availability: catalog.AvailLocal,
+			StorageTier:  tier,
+			Progress:     1,
+		}
+	}
+	return catalog.LocalReleaseState{}
+}
+
+func matchingLooseDirFiles(t *torrent.Torrent, dirPrefix string) ([]*torrent.File, []int) {
+	normPrefix := strings.Trim(filepath.ToSlash(dirPrefix), "/")
+	var selected []*torrent.File
+	var indices []int
+	for idx, f := range t.Files() {
+		rel := strings.Trim(filepath.ToSlash(f.DisplayPath()), "/")
+		if !nyaa.IsImagePath(rel) {
+			continue
+		}
+		if normPrefix == "" || normPrefix == "." || strings.HasPrefix(rel, normPrefix+"/") || filepath.ToSlash(filepath.Dir(rel)) == normPrefix {
+			selected = append(selected, f)
+			indices = append(indices, idx)
+		}
+	}
+	return selected, indices
+}
+
+func isReleaseActive(files []*torrent.File, fileIndex int, rec *store.P2PTorrentRecord) bool {
+	for _, f := range files {
+		if f != nil && f.Priority() != torrent.PiecePriorityNone {
+			return true
+		}
+	}
+	if rec != nil {
+		for _, idx := range rec.SelectedFiles {
+			if idx == fileIndex {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // ListStatus returns TransferStatus for all tracked torrents.

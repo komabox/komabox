@@ -9,6 +9,7 @@ import (
 	"image/draw"
 	"image/png"
 	"strings"
+	"sync"
 )
 
 // Status describes the live download status rendered onto a placeholder PNG page.
@@ -32,6 +33,30 @@ var (
 	textColor   = color.RGBA{R: 236, G: 240, B: 248, A: 255}
 	mutedColor  = color.RGBA{R: 156, G: 166, B: 188, A: 255}
 )
+
+var (
+	blankOnce sync.Once
+	blankPNG  []byte
+	blankErr  error
+)
+
+// RenderBlankPNG returns a 720x1080 solid-background PNG for trailing placeholder pages.
+func RenderBlankPNG() ([]byte, error) {
+	blankOnce.Do(func() {
+		const width, height = 720, 1080
+		img := image.NewPaletted(image.Rect(0, 0, width, height), color.Palette{bgColor})
+		var buf bytes.Buffer
+		if err := png.Encode(&buf, img); err != nil {
+			blankErr = err
+			return
+		}
+		blankPNG = buf.Bytes()
+	})
+	if blankErr != nil {
+		return nil, blankErr
+	}
+	return blankPNG, nil
+}
 
 // RenderStatusPNG generates a 720x1080 PNG status page for active P2P or Debrid transfers.
 func RenderStatusPNG(st Status) ([]byte, error) {

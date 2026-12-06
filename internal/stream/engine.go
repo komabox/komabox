@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/eridil3/komabox/internal/archive"
@@ -62,6 +63,7 @@ type Engine struct {
 	archives    *archive.Cache
 	http        *http.Client
 	graceWindow time.Duration
+	nonceSeq    atomic.Uint64
 }
 
 // UpdateConfig refreshes the stream engine's active runtime configuration.
@@ -108,38 +110,46 @@ func (e *Engine) Close() {
 
 // GetPages resolves a release token within the grace window and returns either page metadata or placeholder info.
 func (e *Engine) GetPages(ctx context.Context, releaseToken, uncachedOverride string) (PagesResult, error) {
-	arc, status, err := e.resolveArchive(ctx, releaseToken, uncachedOverride)
+	res, err := e.resolveArchive(ctx, releaseToken, uncachedOverride)
 	if err != nil {
 		return PagesResult{}, err
 	}
-	if arc == nil {
+	if res.arc == nil {
+		placeholderToken := res.canonicalToken
+		noncePayload := res.payload
+		noncePayload.Nonce = fmt.Sprintf("%x-%x", time.Now().UnixNano(), e.nonceSeq.Add(1))
+		if tok, encErr := catalog.EncodeReleaseToken(noncePayload); encErr == nil {
+			placeholderToken = tok
+		}
+
 		pages := make([]PageInfo, placeholderPageCount)
-		for i := range pages {
-			pages[i] = PageInfo{Index: i, Name: "status.png"}
+		pages[0] = PageInfo{Index: 0, Name: "status.png"}
+		for i := 1; i < len(pages); i++ {
+			pages[i] = PageInfo{Index: i, Name: "blank.png"}
 		}
 		return PagesResult{
-			ReleaseToken:  releaseToken,
+			ReleaseToken:  placeholderToken,
 			Ready:         false,
 			IsPlaceholder: true,
 			PageCount:     placeholderPageCount,
 			Pages:         pages,
-			Provider:      status.Provider,
-			State:         status.State,
-			Progress:      status.Progress,
-			SpeedBps:      status.SpeedBps,
-			Peers:         status.Peers,
-			Seeders:       status.Seeders,
+			Provider:      res.status.Provider,
+			State:         res.status.State,
+			Progress:      res.status.Progress,
+			SpeedBps:      res.status.SpeedBps,
+			Peers:         res.status.Peers,
+			Seeders:       res.status.Seeders,
 		}, nil
 	}
 
-	count := arc.PageCount()
+	count := res.arc.PageCount()
 	pages := make([]PageInfo, 0, count)
 	for i := 0; i < count; i++ {
-		name, _ := arc.PageName(i)
+		name, _ := res.arc.PageName(i)
 		pages = append(pages, PageInfo{Index: i, Name: name})
 	}
 	return PagesResult{
-		ReleaseToken: releaseToken,
+		ReleaseToken: res.canonicalToken,
 		Ready:        true,
 		PageCount:    count,
 		Pages:        pages,
@@ -149,32 +159,71 @@ func (e *Engine) GetPages(ctx context.Context, releaseToken, uncachedOverride st
 // OpenPage streams raw image bytes for pageIndex, or a dynamic PNG placeholder if still downloading.
 // The boolean return value is true when the returned stream is a placeholder image.
 func (e *Engine) OpenPage(ctx context.Context, releaseToken string, pageIndex int, uncachedOverride string) (io.ReadCloser, string, string, bool, error) {
-	arc, status, err := e.resolveArchive(ctx, releaseToken, uncachedOverride)
+	res, err := e.resolveArchive(ctx, releaseToken, uncachedOverride)
 	if err != nil {
 		return nil, "", "", false, err
 	}
-	if arc == nil {
-		pngBytes, renderErr := placeholder.RenderStatusPNG(status)
-		if renderErr != nil {
-			return nil, "", "", false, renderErr
+	if res.arc == nil {
+		if pageIndex < 0 || pageIndex >= placeholderPageCount {
+			return nil, "", "", false, fmt.Errorf("page index %d out of range [0, %d)", pageIndex, placeholderPageCount)
 		}
-		return io.NopCloser(bytes.NewReader(pngBytes)), "status.png", "image/png", true, nil
+		if pageIndex == 0 {
+			pngBytes, renderErr := placeholder.RenderStatusPNG(res.status)
+			if renderErr != nil {
+				return nil, "", "", false, renderErr
+			}
+			return io.NopCloser(bytes.NewReader(pngBytes)), "status.png", "image/png", true, nil
+		}
+		return openBlankPNG()
 	}
-	rc, name, ct, err := arc.OpenPage(ctx, pageIndex)
+	if res.hasNonce && pageIndex >= res.arc.PageCount() && pageIndex < placeholderPageCount {
+		return openBlankPNG()
+	}
+	rc, name, ct, err := res.arc.OpenPage(ctx, pageIndex)
 	if err != nil {
 		return nil, "", "", false, err
 	}
 	return rc, name, ct, false, nil
 }
 
-func (e *Engine) resolveArchive(ctx context.Context, releaseToken, uncachedOverride string) (archive.PageArchive, placeholder.Status, error) {
-	if arc, ok := e.archives.Get(releaseToken); ok {
-		return arc, placeholder.Status{}, nil
+func openBlankPNG() (io.ReadCloser, string, string, bool, error) {
+	pngBytes, err := placeholder.RenderBlankPNG()
+	if err != nil {
+		return nil, "", "", false, err
 	}
+	return io.NopCloser(bytes.NewReader(pngBytes)), "blank.png", "image/png", true, nil
+}
 
+type resolvedArchive struct {
+	arc            archive.PageArchive
+	status         placeholder.Status
+	canonicalToken string
+	payload        catalog.ReleaseTokenPayload
+	hasNonce       bool
+}
+
+func (e *Engine) resolveArchive(ctx context.Context, releaseToken, uncachedOverride string) (resolvedArchive, error) {
 	payload, err := catalog.DecodeReleaseToken(releaseToken)
 	if err != nil {
-		return nil, placeholder.Status{}, err
+		return resolvedArchive{}, err
+	}
+	hasNonce := payload.Nonce != ""
+	canonicalToken := releaseToken
+	if hasNonce {
+		canonicalPayload := payload
+		canonicalPayload.Nonce = ""
+		if tok, encErr := catalog.EncodeReleaseToken(canonicalPayload); encErr == nil {
+			canonicalToken = tok
+		}
+		payload = canonicalPayload
+	}
+	if arc, ok := e.archives.Get(canonicalToken); ok {
+		return resolvedArchive{
+			arc:            arc,
+			canonicalToken: canonicalToken,
+			payload:        payload,
+			hasNonce:       hasNonce,
+		}, nil
 	}
 
 	cfg := e.getConfig()
@@ -211,8 +260,8 @@ func (e *Engine) resolveArchive(ctx context.Context, releaseToken, uncachedOverr
 		if p2pRec, _ := e.store.GetP2PTorrent(ctx, payload.InfoHash); p2pRec != nil && p2pRec.StoragePath != "" {
 			if arc, _, openErr := e.p2p.OpenRelease(graceCtx, payload.InfoHash, "", rawMetainfo, payload.FileIndex, payload.DirPrefix); openErr == nil && arc != nil {
 				slog.Info("stream resolved from local storage", "infoHash", payload.InfoHash, "fileIndex", payload.FileIndex, "tier", p2pRec.StorageTier)
-				e.archives.Put(releaseToken, arc)
-				return arc, placeholder.Status{}, nil
+				e.archives.Put(canonicalToken, arc)
+				return resolvedArchive{arc: arc, canonicalToken: canonicalToken, payload: payload, hasNonce: hasNonce}, nil
 			}
 		}
 	}
@@ -228,61 +277,71 @@ func (e *Engine) resolveArchive(ctx context.Context, releaseToken, uncachedOverr
 			if resErr != nil {
 				slog.Warn("debrid stream resolution failed", "provider", e.debrid.ProviderName(), "infoHash", payload.InfoHash, "policy", policy, "err", resErr)
 				if policy == config.UncachedPolicyDebrid {
-					return nil, placeholder.Status{}, resErr
+					return resolvedArchive{}, resErr
 				}
 			}
 			if resErr == nil {
 				if !res.Ready {
 					slog.Info("stream queued on debrid, serving placeholder", "provider", e.debrid.ProviderName(), "infoHash", payload.InfoHash, "state", res.State, "progress", res.Progress)
-					return nil, placeholder.Status{
-						Provider: e.debrid.ProviderName(),
-						Title:    displayTitle,
-						State:    res.State,
-						Progress: res.Progress,
+					return resolvedArchive{
+						status: placeholder.Status{
+							Provider: e.debrid.ProviderName(),
+							Title:    displayTitle,
+							State:    res.State,
+							Progress: res.Progress,
+						},
+						canonicalToken: canonicalToken,
+						payload:        payload,
+						hasNonce:       hasNonce,
 					}, nil
 				}
 				arc, openErr := e.openDebridURL(ctx, payload.InfoHash, filePath, res.URL)
 				if openErr != nil {
 					slog.Warn("failed to open debrid archive", "provider", e.debrid.ProviderName(), "infoHash", payload.InfoHash, "err", openErr)
-					return nil, placeholder.Status{}, openErr
+					return resolvedArchive{}, openErr
 				}
 				slog.Info("stream resolved via debrid", "provider", e.debrid.ProviderName(), "infoHash", payload.InfoHash, "fileIndex", payload.FileIndex)
-				e.archives.Put(releaseToken, arc)
-				return arc, placeholder.Status{}, nil
+				e.archives.Put(canonicalToken, arc)
+				return resolvedArchive{arc: arc, canonicalToken: canonicalToken, payload: payload, hasNonce: hasNonce}, nil
 			}
 		}
 	} else if policy == config.UncachedPolicyDebrid {
-		return nil, placeholder.Status{}, errors.New("debrid-only policy selected but no debrid provider is configured")
+		return resolvedArchive{}, errors.New("debrid-only policy selected but no debrid provider is configured")
 	}
 
 	if policy == config.UncachedPolicyHide {
-		return nil, placeholder.Status{}, errors.New("release is uncached and policy is set to hide")
+		return resolvedArchive{}, errors.New("release is uncached and policy is set to hide")
 	}
 
 	// 3. P2P selective & piece-prioritized streaming.
 	if e.p2p == nil {
-		return nil, placeholder.Status{}, errors.New("p2p engine is not available")
+		return resolvedArchive{}, errors.New("p2p engine is not available")
 	}
 	arc, p2pStatus, err := e.p2p.OpenRelease(graceCtx, payload.InfoHash, magnet, rawMetainfo, payload.FileIndex, payload.DirPrefix)
 	if err == nil && arc != nil {
 		slog.Info("stream resolved via p2p", "infoHash", payload.InfoHash, "fileIndex", payload.FileIndex, "tier", p2pStatus.StorageTier)
-		e.archives.Put(releaseToken, arc)
-		return arc, placeholder.Status{}, nil
+		e.archives.Put(canonicalToken, arc)
+		return resolvedArchive{arc: arc, canonicalToken: canonicalToken, payload: payload, hasNonce: hasNonce}, nil
 	}
 	if errors.Is(err, p2p.ErrTransferInProgress) || errors.Is(graceCtx.Err(), context.DeadlineExceeded) {
 		slog.Info("p2p transfer in progress, serving placeholder", "infoHash", payload.InfoHash, "state", p2pStatus.State, "progress", p2pStatus.Progress, "peers", p2pStatus.Peers)
-		return nil, placeholder.Status{
-			Provider: "P2P",
-			Title:    displayTitle,
-			State:    p2pStatus.State,
-			Progress: p2pStatus.Progress,
-			SpeedBps: p2pStatus.DownloadRateBps,
-			Peers:    p2pStatus.Peers,
-			Seeders:  p2pStatus.Seeders,
+		return resolvedArchive{
+			status: placeholder.Status{
+				Provider: "P2P",
+				Title:    displayTitle,
+				State:    p2pStatus.State,
+				Progress: p2pStatus.Progress,
+				SpeedBps: p2pStatus.DownloadRateBps,
+				Peers:    p2pStatus.Peers,
+				Seeders:  p2pStatus.Seeders,
+			},
+			canonicalToken: canonicalToken,
+			payload:        payload,
+			hasNonce:       hasNonce,
 		}, nil
 	}
 	slog.Warn("p2p stream resolution failed", "infoHash", payload.InfoHash, "fileIndex", payload.FileIndex, "err", err)
-	return nil, placeholder.Status{}, err
+	return resolvedArchive{}, err
 }
 
 func (e *Engine) openDebridURL(ctx context.Context, infoHash, filePath, cdnURL string) (archive.PageArchive, error) {

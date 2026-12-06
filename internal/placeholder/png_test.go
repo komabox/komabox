@@ -27,3 +27,17 @@ func TestRenderStatusPNG(t *testing.T) {
 		t.Fatalf("unexpected PNG dimensions: %v", img.Bounds())
 	}
 }
+
+func TestRenderBlankPNG(t *testing.T) {
+	data, err := RenderBlankPNG()
+	if err != nil {
+		t.Fatalf("RenderBlankPNG failed: %v", err)
+	}
+	img, err := png.Decode(bytes.NewReader(data))
+	if err != nil {
+		t.Fatalf("png.Decode failed: %v", err)
+	}
+	if img.Bounds().Dx() != 720 || img.Bounds().Dy() != 1080 {
+		t.Fatalf("unexpected blank PNG dimensions: %v", img.Bounds())
+	}
+}

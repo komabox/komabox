@@ -121,6 +121,7 @@ type ReleaseTokenPayload struct {
 	FileIndex int    `json:"i"`
 	DirPrefix string `json:"d,omitempty"`
 	Torrent   string `json:"t,omitempty"`
+	Nonce     string `json:"n,omitempty"`
 }
 
 // EncodeReleaseToken encodes a ReleaseTokenPayload into a URL-safe opaque token.

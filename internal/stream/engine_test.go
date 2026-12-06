@@ -131,7 +131,7 @@ func TestStreamEngineDebridRangeAndP2PPlaceholder(t *testing.T) {
 		Torrent:   "Sample Series v01.cbz",
 	})
 	pagesRes, err := eng.GetPages(context.Background(), tokCached, "")
-	if err != nil || !pagesRes.Ready || pagesRes.PageCount != 2 {
+	if err != nil || !pagesRes.Ready || pagesRes.PageCount != 2 || pagesRes.ReleaseToken != tokCached {
 		t.Fatalf("unexpected cached GetPages result: %+v err=%v", pagesRes, err)
 	}
 	rc, name, ct, isPlaceholder, err := eng.OpenPage(context.Background(), tokCached, 0, "")
@@ -144,7 +144,28 @@ func TestStreamEngineDebridRangeAndP2PPlaceholder(t *testing.T) {
 		t.Fatalf("unexpected page body: %q", body)
 	}
 
-	// 2. Uncached torrent with network disabled -> times out grace window and serves placeholder PNG.
+	// Trailing out-of-range page on a canonical ready token still errors,
+	// whereas a nonce-tagged placeholder token serves blank.png once ready.
+	if _, _, _, _, err := eng.OpenPage(context.Background(), tokCached, 2, ""); err == nil {
+		t.Fatalf("expected out-of-range error on canonical ready token")
+	}
+	tokCachedNonce, _ := catalog.EncodeReleaseToken(catalog.ReleaseTokenPayload{
+		InfoHash:  "1111111111111111111111111111111111111111",
+		FileIndex: 0,
+		Torrent:   "Sample Series v01.cbz",
+		Nonce:     "ph-1",
+	})
+	nonceReadyPages, err := eng.GetPages(context.Background(), tokCachedNonce, "")
+	if err != nil || !nonceReadyPages.Ready || nonceReadyPages.ReleaseToken != tokCached {
+		t.Fatalf("expected ready GetPages to strip nonce and return canonical token, got %+v err=%v", nonceReadyPages, err)
+	}
+	blankRC, blankName, blankCT, blankFlag, err := eng.OpenPage(context.Background(), tokCachedNonce, 2, "")
+	if err != nil || !blankFlag || blankName != "blank.png" || blankCT != "image/png" {
+		t.Fatalf("expected trailing blank PNG on nonce token, name=%q ct=%q ph=%v err=%v", blankName, blankCT, blankFlag, err)
+	}
+	_ = blankRC.Close()
+
+	// 2. Uncached torrent with network disabled -> times out grace window and serves placeholder PNG with nonce token.
 	tokUncached, _ := catalog.EncodeReleaseToken(catalog.ReleaseTokenPayload{
 		InfoHash:  "2222222222222222222222222222222222222222",
 		FileIndex: 0,
@@ -154,13 +175,31 @@ func TestStreamEngineDebridRangeAndP2PPlaceholder(t *testing.T) {
 	if err != nil || phRes.Ready || !phRes.IsPlaceholder || phRes.PageCount != placeholderPageCount || len(phRes.Pages) != placeholderPageCount {
 		t.Fatalf("expected placeholder pages response, got %+v err=%v", phRes, err)
 	}
-	phRC, _, phCT, phFlag, err := eng.OpenPage(context.Background(), tokUncached, 0, "p2p")
-	if err != nil || !phFlag || phCT != "image/png" {
-		t.Fatalf("expected PNG placeholder, ct=%q ph=%v err=%v", phCT, phFlag, err)
+	if phRes.ReleaseToken == tokUncached || phRes.Pages[0].Name != "status.png" || phRes.Pages[1].Name != "blank.png" {
+		t.Fatalf("unexpected placeholder token/pages: tokenEq=%v first=%+v second=%+v", phRes.ReleaseToken == tokUncached, phRes.Pages[0], phRes.Pages[1])
+	}
+	phRes2, err := eng.GetPages(context.Background(), tokUncached, "p2p")
+	if err != nil || phRes2.ReleaseToken == phRes.ReleaseToken {
+		t.Fatalf("expected distinct nonce token on second placeholder GetPages, got %q vs %q err=%v", phRes2.ReleaseToken, phRes.ReleaseToken, err)
+	}
+
+	phRC, phName, phCT, phFlag, err := eng.OpenPage(context.Background(), phRes.ReleaseToken, 0, "p2p")
+	if err != nil || !phFlag || phName != "status.png" || phCT != "image/png" {
+		t.Fatalf("expected status PNG placeholder, name=%q ct=%q ph=%v err=%v", phName, phCT, phFlag, err)
 	}
 	phBytes, _ := io.ReadAll(phRC)
 	_ = phRC.Close()
 	if _, err := png.Decode(bytes.NewReader(phBytes)); err != nil {
 		t.Fatalf("invalid placeholder PNG: %v", err)
+	}
+
+	phBlankRC, phBlankName, phBlankCT, phBlankFlag, err := eng.OpenPage(context.Background(), phRes.ReleaseToken, 1, "p2p")
+	if err != nil || !phBlankFlag || phBlankName != "blank.png" || phBlankCT != "image/png" {
+		t.Fatalf("expected blank PNG placeholder for index 1, name=%q ct=%q ph=%v err=%v", phBlankName, phBlankCT, phBlankFlag, err)
+	}
+	phBlankBytes, _ := io.ReadAll(phBlankRC)
+	_ = phBlankRC.Close()
+	if _, err := png.Decode(bytes.NewReader(phBlankBytes)); err != nil {
+		t.Fatalf("invalid blank PNG: %v", err)
 	}
 }

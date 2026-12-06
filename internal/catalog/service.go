@@ -19,6 +19,8 @@ const (
 	nyaaQueryCacheTTL   = 10 * time.Minute
 	metadataCacheTTL    = 24 * time.Hour
 	negativeMatchTTL    = 6 * time.Hour
+	browsePageSize      = 12
+	maxBrowseNyaaPages  = 25
 	maxReleaseTorrents  = 25
 	recentTorrentWindow = 400
 )
@@ -53,7 +55,8 @@ func (s *Service) SetCloudSearcher(cs CloudSearcher) {
 	s.cloudSearcher = cs
 }
 
-// Browse fetches a Nyaa browse/search page (cached in SQLite) and groups torrents into series summaries.
+// Browse fetches a Nyaa browse/search page (cached in SQLite) and groups torrents into series summaries,
+// internally paginating at 12 distinct series titles per page to keep AniList enrichment rate-limit friendly.
 func (s *Service) Browse(ctx context.Context, req BrowseRequest) (BrowseResult, error) {
 	page := req.Page
 	if page < 1 {
@@ -63,7 +66,7 @@ func (s *Service) Browse(ctx context.Context, req BrowseRequest) (BrowseResult, 
 	sortKey := nyaa.NormalizeSort(req.Sort)
 	q := strings.TrimSpace(req.Query)
 
-	torrents, hasNext, source, err := s.fetchOrLoadQuery(ctx, q, cat, sortKey, page)
+	window, hasNext, source, err := s.loadBrowsePageWindow(ctx, q, cat, sortKey, page)
 	if err != nil {
 		return BrowseResult{}, err
 	}
@@ -72,20 +75,12 @@ func (s *Service) Browse(ctx context.Context, req BrowseRequest) (BrowseResult, 
 	var orderedKeys []string
 	grouped := make(map[string]*SeriesSummary)
 
-	for _, rec := range torrents {
-		meta := nyaa.ParseTitle(rec.Title)
-		norm := meta.NormalizedTitle
-		if norm == "" {
-			norm = nyaa.NormalizeTitle(rec.Title)
-		}
-		if norm == "" {
-			norm = rec.InfoHash
-		}
-
-		res, ok := resolvedByNorm[norm]
+	for _, pt := range window {
+		rec := pt.rec
+		res, ok := resolvedByNorm[pt.norm]
 		if !ok {
-			res = s.resolveSeriesForTitle(ctx, meta.SeriesTitle, norm)
-			resolvedByNorm[norm] = res
+			res = s.resolveSeriesForTitle(ctx, pt.rawSeriesTitle, pt.norm)
+			resolvedByNorm[pt.norm] = res
 		}
 
 		summary, exists := grouped[res.ID]
@@ -271,6 +266,92 @@ func (s *Service) GetReleases(ctx context.Context, seriesID string, opts Release
 
 	sortReleases(items)
 	return items, nil
+}
+
+type parsedTorrent struct {
+	rec            store.TorrentRecord
+	norm           string
+	rawSeriesTitle string
+}
+
+func parseNormalizedTorrent(rec store.TorrentRecord) parsedTorrent {
+	meta := nyaa.ParseTitle(rec.Title)
+	norm := meta.NormalizedTitle
+	if norm == "" {
+		norm = nyaa.NormalizeTitle(rec.Title)
+	}
+	if norm == "" {
+		norm = rec.InfoHash
+	}
+	return parsedTorrent{
+		rec:            rec,
+		norm:           norm,
+		rawSeriesTitle: meta.SeriesTitle,
+	}
+}
+
+// loadBrowsePageWindow slices Nyaa's (typically ~75-item) pages into internal pages of browsePageSize (12)
+// distinct normalized titles so each client page triggers at most browsePageSize AniList lookups.
+func (s *Service) loadBrowsePageWindow(ctx context.Context, q, cat, sortKey string, targetPage int) ([]parsedTorrent, bool, string, error) {
+	currentPage := 1
+	currentNorms := make(map[string]struct{}, browsePageSize)
+	var window []parsedTorrent
+	source := ""
+
+	for nyaaPage := 1; nyaaPage <= maxBrowseNyaaPages; nyaaPage++ {
+		recs, nyaaHasNext, pageSource, err := s.fetchOrLoadQuery(ctx, q, cat, sortKey, nyaaPage)
+		if err != nil {
+			// If crossing a Nyaa page boundary failed after collecting partial results for targetPage, return what we have.
+			if currentPage == targetPage && len(window) > 0 {
+				return window, false, source, nil
+			}
+			return nil, false, "", err
+		}
+		if source == "" || pageSource != "cache" {
+			source = pageSource
+		}
+		if len(recs) == 0 {
+			if currentPage == targetPage {
+				return window, false, source, nil
+			}
+			return nil, false, source, nil
+		}
+
+		for _, rec := range recs {
+			pt := parseNormalizedTorrent(rec)
+			if _, exists := currentNorms[pt.norm]; !exists && len(currentNorms) >= browsePageSize {
+				if currentPage == targetPage {
+					return window, true, source, nil
+				}
+				currentPage++
+				currentNorms = make(map[string]struct{}, browsePageSize)
+			}
+			currentNorms[pt.norm] = struct{}{}
+			if currentPage == targetPage {
+				window = append(window, pt)
+			}
+		}
+
+		if len(currentNorms) >= browsePageSize {
+			if currentPage == targetPage {
+				return window, nyaaHasNext && nyaaPage < maxBrowseNyaaPages, source, nil
+			}
+			currentPage++
+			currentNorms = make(map[string]struct{}, browsePageSize)
+		}
+
+		if !nyaaHasNext {
+			if currentPage == targetPage {
+				return window, false, source, nil
+			}
+			return nil, false, source, nil
+		}
+	}
+
+	if currentPage == targetPage {
+		return window, false, source, nil
+	}
+	return nil, false, source, nil
 }
 
 func (s *Service) fetchOrLoadQuery(ctx context.Context, q, cat, sortKey string, page int) ([]store.TorrentRecord, bool, string, error) {

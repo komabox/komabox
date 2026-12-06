@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/eridil3/komabox/internal/metadata"
@@ -21,8 +22,9 @@ func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
 }
 
 type fakeEnricher struct {
-	byTitle map[string]metadata.SeriesMetadata
-	byID    map[int]metadata.SeriesMetadata
+	byTitle    map[string]metadata.SeriesMetadata
+	byID       map[int]metadata.SeriesMetadata
+	matchCalls int
 }
 
 func (f *fakeEnricher) SearchManga(_ context.Context, _ string, _ int) ([]metadata.SeriesMetadata, error) {
@@ -38,6 +40,7 @@ func (f *fakeEnricher) GetMangaByID(_ context.Context, id int) (metadata.SeriesM
 }
 
 func (f *fakeEnricher) MatchTitle(_ context.Context, title string) (metadata.SeriesMetadata, float64, error) {
+	f.matchCalls++
 	m, ok := f.byTitle[nyaa.NormalizeTitle(title)]
 	if !ok {
 		return metadata.SeriesMetadata{}, 0, nil
@@ -181,5 +184,144 @@ func TestBrowseGroupingAndLazyMultiVolumeExpansion(t *testing.T) {
 	hiddenRes, err := svc.GetReleases(context.Background(), "al:555", ReleasesOptions{UncachedPolicy: "hide"})
 	if err != nil || len(hiddenRes) != 1 || hiddenRes[0].Availability != AvailDebridCached {
 		t.Fatalf("unexpected hide-policy releases: %+v err=%v", hiddenRes, err)
+	}
+}
+
+func TestBrowseInternalPaginationOf12(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "catalog-pagination.db"))
+	if err != nil {
+		t.Fatalf("Open store failed: %v", err)
+	}
+	defer st.Close()
+
+	type rowSpec struct {
+		nyaaID int
+		title  string
+	}
+	buildPage := func(rows []rowSpec, hasNext bool) string {
+		var b strings.Builder
+		b.WriteString(`<!doctype html><html><body><table class="table torrent-list"><tbody>`)
+		for _, r := range rows {
+			fmt.Fprintf(&b, `<tr>
+				<td><a href="/?c=3_1"></a></td>
+				<td colspan="2"><a href="/view/%d">%s</a></td>
+				<td><a href="/download/%d.torrent">dl</a><a href="magnet:?xt=urn:btih:%040x">m</a></td>
+				<td>20.0 MiB</td><td data-timestamp="1700000100">2023-11-14 22:15</td><td>10</td><td>1</td><td>20</td>
+			</tr>`, r.nyaaID, r.title, r.nyaaID, r.nyaaID)
+		}
+		b.WriteString(`</tbody></table>`)
+		if hasNext {
+			b.WriteString(`<ul class="pagination"><li class="next"><a href="/?p=2">»</a></li></ul>`)
+		}
+		b.WriteString(`</body></html>`)
+		return b.String()
+	}
+
+	// Nyaa page 1: 15 unique series (A..O) with a duplicate release for series A (16 torrents).
+	var page1Rows []rowSpec
+	page1Rows = append(page1Rows, rowSpec{nyaaID: 1, title: "[GroupA] Sample Series A Vol. 01"})
+	page1Rows = append(page1Rows, rowSpec{nyaaID: 2, title: "[GroupB] Sample Series A Vol. 02"})
+	for i := 1; i < 15; i++ {
+		letter := string(rune('A' + i))
+		page1Rows = append(page1Rows, rowSpec{
+			nyaaID: i + 2,
+			title:  fmt.Sprintf("[GroupA] Sample Series %s Vol. 01", letter),
+		})
+	}
+	// Nyaa page 2: 10 unique series (P..Y).
+	var page2Rows []rowSpec
+	for i := 0; i < 10; i++ {
+		letter := string(rune('P' + i))
+		page2Rows = append(page2Rows, rowSpec{
+			nyaaID: 100 + i,
+			title:  fmt.Sprintf("[GroupA] Sample Series %s Vol. 01", letter),
+		})
+	}
+
+	nyaaPage1HTML := buildPage(page1Rows, true)
+	nyaaPage2HTML := buildPage(page2Rows, false)
+	nyaaHits := map[string]int{}
+
+	httpClient := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			p := r.URL.Query().Get("p")
+			nyaaHits[p]++
+			body := nyaaPage1HTML
+			if p == "2" {
+				body = nyaaPage2HTML
+			}
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewBufferString(body))}, nil
+		}),
+	}
+	nyaaClient := nyaa.NewClient("https://mirror.example.test", "komabox-test/0.1", httpClient)
+
+	byTitle := make(map[string]metadata.SeriesMetadata, 25)
+	byID := make(map[int]metadata.SeriesMetadata, 25)
+	for i := 0; i < 25; i++ {
+		letter := string(rune('A' + i))
+		title := fmt.Sprintf("Sample Series %s", letter)
+		id := 1000 + i
+		m := metadata.SeriesMetadata{AniListID: id, Title: title}
+		byTitle[nyaa.NormalizeTitle(title)] = m
+		byID[id] = m
+	}
+	enricher := &fakeEnricher{byTitle: byTitle, byID: byID}
+	svc := NewService(st, nyaaClient, enricher)
+
+	// Page 1: first 12 distinct series (A..L), only 12 AniList lookups, Nyaa page 2 untouched.
+	res1, err := svc.Browse(context.Background(), BrowseRequest{Category: nyaa.CategoryEnglish, Sort: nyaa.SortSeeders, Page: 1})
+	if err != nil {
+		t.Fatalf("Browse page 1 failed: %v", err)
+	}
+	if len(res1.Items) != 12 || !res1.HasNextPage || res1.Page != 1 || res1.Source != "html" {
+		t.Fatalf("unexpected page 1 result: len=%d hasNext=%v page=%d source=%q", len(res1.Items), res1.HasNextPage, res1.Page, res1.Source)
+	}
+	if res1.Items[0].ID != "al:1000" || res1.Items[0].ReleaseCount != 2 {
+		t.Fatalf("expected series A grouped with 2 releases, got %+v", res1.Items[0])
+	}
+	if enricher.matchCalls != 12 {
+		t.Fatalf("expected 12 AniList MatchTitle calls on page 1, got %d", enricher.matchCalls)
+	}
+	if nyaaHits["1"] != 1 || nyaaHits["2"] != 0 {
+		t.Fatalf("unexpected Nyaa hits after page 1: %+v", nyaaHits)
+	}
+
+	// Page 2: remaining 3 from Nyaa page 1 (M..O, cached) + 9 from Nyaa page 2 (P..X) = 12 series.
+	res2, err := svc.Browse(context.Background(), BrowseRequest{Category: nyaa.CategoryEnglish, Sort: nyaa.SortSeeders, Page: 2})
+	if err != nil {
+		t.Fatalf("Browse page 2 failed: %v", err)
+	}
+	if len(res2.Items) != 12 || !res2.HasNextPage || res2.Page != 2 {
+		t.Fatalf("unexpected page 2 result: len=%d hasNext=%v page=%d", len(res2.Items), res2.HasNextPage, res2.Page)
+	}
+	if res2.Items[0].ID != "al:1012" || res2.Items[11].ID != "al:1023" {
+		t.Fatalf("unexpected page 2 boundaries: first=%s last=%s", res2.Items[0].ID, res2.Items[11].ID)
+	}
+	if enricher.matchCalls != 24 {
+		t.Fatalf("expected 24 total MatchTitle calls after page 2, got %d", enricher.matchCalls)
+	}
+	if nyaaHits["1"] != 1 || nyaaHits["2"] != 1 {
+		t.Fatalf("expected cached Nyaa page 1 and single fetch of Nyaa page 2, got %+v", nyaaHits)
+	}
+
+	// Page 3: final 1 series (Y) served entirely from cached Nyaa pages.
+	res3, err := svc.Browse(context.Background(), BrowseRequest{Category: nyaa.CategoryEnglish, Sort: nyaa.SortSeeders, Page: 3})
+	if err != nil {
+		t.Fatalf("Browse page 3 failed: %v", err)
+	}
+	if len(res3.Items) != 1 || res3.HasNextPage || res3.Source != "cache" || res3.Items[0].ID != "al:1024" {
+		t.Fatalf("unexpected page 3 result: %+v", res3)
+	}
+	if enricher.matchCalls != 25 || nyaaHits["1"] != 1 || nyaaHits["2"] != 1 {
+		t.Fatalf("unexpected counts after page 3: matchCalls=%d nyaaHits=%+v", enricher.matchCalls, nyaaHits)
+	}
+
+	// Page 4: out of range returns empty slice with HasNextPage=false.
+	res4, err := svc.Browse(context.Background(), BrowseRequest{Category: nyaa.CategoryEnglish, Sort: nyaa.SortSeeders, Page: 4})
+	if err != nil {
+		t.Fatalf("Browse page 4 failed: %v", err)
+	}
+	if len(res4.Items) != 0 || res4.HasNextPage {
+		t.Fatalf("expected empty page 4, got %+v", res4)
 	}
 }

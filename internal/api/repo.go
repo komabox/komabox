@@ -61,10 +61,6 @@ func (s *Server) handleRepoFile(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) resolveBaseURL(r *http.Request) string {
-	cfg := s.getConfig()
-	if cfg.PublicURL != "" {
-		return strings.TrimRight(cfg.PublicURL, "/")
-	}
 	scheme := "http"
 	if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
 		scheme = "https"

@@ -4,11 +4,11 @@ Guidance for coding agents working in the **Komabox** repository (`github.com/er
 
 ## Architecture Overview
 
-Komabox is a self-hosted **Nyaa-first manga torrent aggregation and streaming server** written in pure **Go (`go 1.27.0`, `CGO_ENABLED=0`)** with Debrid (`TorBox` v1) and embedded P2P BitTorrent (`anacrolix/torrent`) streaming, exposed via thin client extensions for **Mihon**, **Aidoku**, and **Paperback 0.9** plus an embedded 4-view Web Admin Dashboard.
+Komabox is a self-hosted **Nyaa-first manga torrent aggregation and streaming server** written in pure **Go (`go 1.27.0`, `CGO_ENABLED=0`)** with Debrid (`TorBox` v1) and embedded P2P BitTorrent (`anacrolix/torrent`) streaming, exposed via thin client extensions for **Mihon**, **Aidoku**, and **Paperback 0.9** plus an embedded Web Admin Dashboard.
 
 - **Go Backend (`cmd/server`, `internal/`, `web/`):**
   - `cmd/server` — Main HTTP server (`net/http` mux), SQLite store initialization, startup permanent-storage scan, P2P maintenance loop, and graceful shutdown.
-  - `internal/config` — `KOMABOX_*` environment config loader + SQLite `settings` runtime overrides (`ApplySettings`).
+  - `internal/config` — Bootstrap `KOMABOX_*` environment config (`KOMABOX_ADDR`, `KOMABOX_API_TOKEN`, `KOMABOX_PERMANENT_DIR`, container paths; `KOMABOX_PORT` in `compose.yml` controls host port exposure only) + hardcoded provider/default values + SQLite `settings` runtime overrides (`ApplySettings`).
   - `internal/store` — Pure-Go SQLite (`modernc.org/sqlite`, WAL mode, `busy_timeout(5000)`, `foreign_keys(ON)`, `SetMaxOpenConns(1)`) managing `torrents`, `torrent_files`, `nyaa_query_cache`, `metadata_cache`, `title_mappings`, `debrid_cache`, `p2p_torrents`, and `settings`.
   - `internal/nyaa` — HTML search/browse scraper (`golang.org/x/net/html`, categories `3_0`–`3_3`, sorts `id`/`seeders`/`leechers`/`downloads`) with automatic RSS fallback, pure-Go `.torrent` bencode metainfo decoder (`DecodeMetainfo`), and release title parser (`ParseTitle`, `NormalizeTitle`).
   - `internal/metadata` — `MetadataEnricher` interface, AniList GraphQL client (`SearchManga`, `GetMangaByID`, `MatchTitle`), and Dice + token-overlap title matcher.
@@ -18,8 +18,8 @@ Komabox is a self-hosted **Nyaa-first manga torrent aggregation and streaming se
   - `internal/archive` — Unified `PageArchive` over local/P2P/HTTP-Range `.cbz`/`.zip` (`1 MiB` block LRU + in-flight dedup), pure-Go `.cbr`/`.rar` (`nwaples/rardecode/v2`), naturally sorted loose image directories, and an in-memory archive LRU cache.
   - `internal/placeholder` — Pure-Go `720x1080` PNG status page renderer for active transfers.
   - `internal/stream` — Coordinates local/permanent fast path, Debrid, P2P, `6s` async grace window, and live PNG placeholder fallback.
-  - `internal/api` — `net/http` router, optional `KOMABOX_API_TOKEN` auth middleware, `/api/v1/*`, `/admin/api/*` (with live runtime config hot-reload), and `/repo/{client}/{path...}` host with `__BASE_URL__` substitution.
-  - `web` — Embedded (`//go:embed`) zero-dependency 4-view Web Admin Dashboard (`Downloads & Queue`, `Catalog & Mappings`, `Storage & Cache`, `Settings & Extensions`).
+  - `internal/api` — `net/http` router, optional `KOMABOX_API_TOKEN` auth middleware, `/api/v1/*`, `/admin/api/*` (with live runtime config hot-reload), and `/repo/{client}/{path...}` host with request-derived `__BASE_URL__` substitution (`Host` + `X-Forwarded-Proto`).
+  - `web` — Embedded (`//go:embed`) React SPA Web Admin Dashboard (`Downloads`, `Browse`, `Series`, `Reader`, `Explorer`, `Mappings`, `Storage`, `Settings & Extensions`).
 
 - **Client Extensions (`extensions/`) & Docker Builders (`deploy/`):**
   - `extensions/mihon` — Kotlin `HttpSource` + `ConfigurableSource` targeting `extensions-lib` `1.6` (`deploy/compose.mihon.yml`).
@@ -65,8 +65,9 @@ Komabox is a self-hosted **Nyaa-first manga torrent aggregation and streaming se
 - **Mihon (`extensions/mihon`)**:
   - Keep `kotlin.stdlib.default.dependency=false` in `gradle.properties` and keep `kotlin-stdlib-jdk8`, `extensions-lib`, `injekt`, `okhttp`, `kotlinx-coroutines-core`, and `preference-ktx` as `compileOnly` in `build.gradle.kts` to prevent `LinkageError` in Mihon's classloader.
   - Keep `android:usesCleartextTraffic="true"` and `extensions-lib` `1.6` metadata in `AndroidManifest.xml`, and `platform: linux/amd64` in `deploy/compose.mihon.yml` for Android SDK `x86_64` binaries.
-  - Keep `http://10.0.2.2:8080` as `DEFAULT_BASE_URL` in `Komabox.kt` (`build-repo.sh` substitutes `EXTENSION_DEFAULT_URL`).
-  - `internal/api/repo.go` replaces `__BASE_URL__` dynamically in `.json` files, while `index.pb` bakes `EXTENSION_DEFAULT_URL` at build time.
+  - Keep `http://10.0.2.2:8080` as `DEFAULT_BASE_URL` in `Komabox.kt` (`build-repo.sh` substitutes optional `EXTENSION_DEFAULT_URL`).
+  - `internal/api/repo.go` replaces `__BASE_URL__` dynamically in `.json` files, while `index.pb` bakes optional `EXTENSION_DEFAULT_URL` at build time.
+  - `build-repo.sh` auto-generates `secrets/mihon.jks` with default `komabox` / `komabox-dev-pass` when missing (no keystore env vars needed in `.env.example`).
 - **Aidoku (`extensions/aidoku`)**:
   - Must remain `#![no_std]` for `wasm32-unknown-unknown`. Keep `http://localhost:8080` in `src/lib.rs`, `res/source.json`, and `res/settings.json` for `build-repo.sh` `sed` substitution.
 - **Paperback (`extensions/paperback`)**:

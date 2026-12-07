@@ -237,13 +237,22 @@ func TestAdminAPIRepoHostAndWebUI(t *testing.T) {
 		t.Fatalf("expected Web Admin UI HTML, got code=%d", rec.Code)
 	}
 
-	// Repo host __BASE_URL__ replacement.
+	// Repo host __BASE_URL__ replacement (HTTP and reverse-proxy HTTPS).
 	req := httptest.NewRequest(http.MethodGet, "/repo/mihon/index.min.json", nil)
 	req.Host = "komabox.local:8080"
 	rec = httptest.NewRecorder()
 	router.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK || !bytes.Contains(rec.Body.Bytes(), []byte("http://komabox.local:8080/repo/mihon")) {
 		t.Fatalf("unexpected repo index response: code=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	reqHTTPS := httptest.NewRequest(http.MethodGet, "/repo/mihon/index.min.json", nil)
+	reqHTTPS.Host = "komabox.example.test"
+	reqHTTPS.Header.Set("X-Forwarded-Proto", "https")
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, reqHTTPS)
+	if rec.Code != http.StatusOK || !bytes.Contains(rec.Body.Bytes(), []byte("https://komabox.example.test/repo/mihon")) {
+		t.Fatalf("unexpected forwarded https repo index response: code=%d body=%s", rec.Code, rec.Body.String())
 	}
 
 	// Admin settings hot-update.

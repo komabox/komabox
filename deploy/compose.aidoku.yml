@@ -7,7 +7,7 @@ services:
     profiles: ["aidoku", "all"]
     restart: "no"
     environment:
-      EXTENSION_DEFAULT_URL: ${KOMABOX_PUBLIC_URL:-}
+      EXTENSION_DEFAULT_URL: ${EXTENSION_DEFAULT_URL:-}
     volumes:
       - ../extensions/aidoku:/workspace:ro
       - ../repo/aidoku:/out

@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/eridil3/komabox/internal/config"
 	"github.com/eridil3/komabox/internal/store"
 )
 
@@ -131,7 +132,7 @@ func (m *Manager) CheckCached(ctx context.Context, hashes []string) (map[string]
 
 	now := m.nowFn()
 	var missing []string
-	if m.store != nil {
+	if m.store != nil && !config.CacheBypassFromContext(ctx) {
 		cachedMap, err := m.store.GetDebridCacheBatch(ctx, normalized, now)
 		if err == nil {
 			for _, h := range normalized {

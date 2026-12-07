@@ -153,6 +153,17 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 	s.serveBrowseOrSearch(w, r, q)
 }
 
+func (s *Server) requestCacheBypass(r *http.Request) bool {
+	if s.getConfig().CacheBypass {
+		return true
+	}
+	raw := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("nocache")))
+	if raw == "" {
+		raw = strings.ToLower(strings.TrimSpace(r.URL.Query().Get("bypassCache")))
+	}
+	return raw == "1" || raw == "true" || raw == "yes"
+}
+
 func (s *Server) serveBrowseOrSearch(w http.ResponseWriter, r *http.Request, query string) {
 	q := r.URL.Query()
 	page := parsePositiveInt(q.Get("page"), 1)
@@ -164,10 +175,11 @@ func (s *Server) serveBrowseOrSearch(w http.ResponseWriter, r *http.Request, que
 	sortKey := nyaa.NormalizeSort(rawSort)
 
 	res, err := s.catalog.Browse(r.Context(), catalog.BrowseRequest{
-		Query:    query,
-		Category: cat,
-		Sort:     sortKey,
-		Page:     page,
+		Query:       query,
+		Category:    cat,
+		Sort:        sortKey,
+		Page:        page,
+		BypassCache: s.requestCacheBypass(r),
 	})
 	if err != nil {
 		writeError(w, http.StatusBadGateway, err.Error())
@@ -178,7 +190,11 @@ func (s *Server) serveBrowseOrSearch(w http.ResponseWriter, r *http.Request, que
 
 func (s *Server) handleGetManga(w http.ResponseWriter, r *http.Request) {
 	seriesID := r.PathValue("seriesId")
-	detail, err := s.catalog.GetSeries(r.Context(), seriesID)
+	ctx := r.Context()
+	if s.requestCacheBypass(r) {
+		ctx = config.WithCacheBypass(ctx)
+	}
+	detail, err := s.catalog.GetSeries(ctx, seriesID)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -197,6 +213,7 @@ func (s *Server) handleGetReleases(w http.ResponseWriter, r *http.Request) {
 	releases, err := s.catalog.GetReleases(r.Context(), seriesID, catalog.ReleasesOptions{
 		UncachedPolicy: policy,
 		Category:       q.Get("category"),
+		BypassCache:    s.requestCacheBypass(r),
 	})
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())

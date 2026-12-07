@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { ChevronLeft, ChevronRight, Search, Terminal } from "lucide-react";
 import { useApp } from "../context/AppContext";
@@ -15,6 +15,7 @@ export function BrowsePage() {
   const category = searchParams.get("category") || "3_1";
   const sort = searchParams.get("sort") || "seeders";
   const page = Math.max(1, Number(searchParams.get("page") || "1") || 1);
+  const nocache = searchParams.get("nocache") === "1";
 
   const [queryInput, setQueryInput] = useState(q);
   const [directId, setDirectId] = useState("");
@@ -26,9 +27,14 @@ export function BrowsePage() {
     setQueryInput(q);
   }, [q]);
 
-  const apiEndpoint = q.trim()
-    ? `/api/v1/search?${new URLSearchParams({ q: q.trim(), category, sort, page: String(page) }).toString()}`
-    : `/api/v1/browse?${new URLSearchParams({ category, sort, page: String(page) }).toString()}`;
+  const apiEndpoint = useMemo(() => {
+    const params = new URLSearchParams({ category, sort, page: String(page) });
+    if (q.trim()) params.set("q", q.trim());
+    if (nocache) params.set("nocache", "1");
+    return q.trim()
+      ? `/api/v1/search?${params.toString()}`
+      : `/api/v1/browse?${params.toString()}`;
+  }, [q, category, sort, page, nocache]);
 
   useEffect(() => {
     let cancelled = false;
@@ -73,6 +79,7 @@ export function BrowsePage() {
     category,
     sort,
     page: String(page),
+    ...(nocache ? { nocache: "1" } : {}),
   }).toString()}`;
 
   return (
@@ -138,6 +145,15 @@ export function BrowsePage() {
           >
             Search
           </button>
+          <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-300">
+            <input
+              type="checkbox"
+              checked={nocache}
+              onChange={(e) => updateParams({ nocache: e.target.checked ? "1" : "", page: "1" })}
+              className="rounded border-slate-600 bg-slate-900 text-indigo-500"
+            />
+            Bypass cache
+          </label>
         </form>
 
         <form

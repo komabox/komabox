@@ -65,6 +65,9 @@ func (s *Service) SetCloudSearcher(cs CloudSearcher) {
 // Browse fetches a Nyaa browse/search page (cached in SQLite) and groups torrents into series summaries,
 // internally paginating at 12 distinct series titles per page to keep AniList enrichment rate-limit friendly.
 func (s *Service) Browse(ctx context.Context, req BrowseRequest) (BrowseResult, error) {
+	if req.BypassCache {
+		ctx = config.WithCacheBypass(ctx)
+	}
 	page := req.Page
 	if page < 1 {
 		page = 1
@@ -205,6 +208,9 @@ func (s *Service) GetSeries(ctx context.Context, seriesID string) (SeriesDetail,
 
 // GetReleases returns expanded, availability-ranked releases for a series, lazily inspecting .torrent files.
 func (s *Service) GetReleases(ctx context.Context, seriesID string, opts ReleasesOptions) ([]ReleaseItem, error) {
+	if opts.BypassCache {
+		ctx = config.WithCacheBypass(ctx)
+	}
 	anilistID, nyaaKey, err := ParseSeriesID(seriesID)
 	if err != nil {
 		return nil, err
@@ -376,10 +382,12 @@ func (s *Service) fetchOrLoadQuery(ctx context.Context, q, cat, sortKey string, 
 	cacheKey := fmt.Sprintf("%s|%s|%s|%d", strings.ToLower(q), cat, sortKey, page)
 	now := s.nowFn()
 
-	if cached, err := s.store.GetNyaaQueryCache(ctx, cacheKey, now); err == nil && cached != nil {
-		recs, err := s.store.GetTorrentsByNyaaIDs(ctx, cached.NyaaIDs)
-		if err == nil && len(recs) == len(cached.NyaaIDs) {
-			return recs, cached.HasNext, "cache", nil
+	if !config.CacheBypassFromContext(ctx) {
+		if cached, err := s.store.GetNyaaQueryCache(ctx, cacheKey, now); err == nil && cached != nil {
+			recs, err := s.store.GetTorrentsByNyaaIDs(ctx, cached.NyaaIDs)
+			if err == nil && len(recs) == len(cached.NyaaIDs) {
+				return recs, cached.HasNext, "cache", nil
+			}
 		}
 	}
 
@@ -431,9 +439,10 @@ func (s *Service) resolveSeriesForTitle(ctx context.Context, rawSeriesTitle, nor
 	}
 
 	now := s.nowFn()
+	bypass := config.CacheBypassFromContext(ctx)
 	mapping, _ := s.store.GetTitleMapping(ctx, norm)
 	if mapping != nil {
-		if mapping.AniListID > 0 {
+		if mapping.AniListID > 0 && (!bypass || mapping.ManualOverride) {
 			if meta, err := s.loadOrFetchAniList(ctx, mapping.AniListID); err == nil {
 				cover := meta.CoverURL
 				if mapping.CustomCoverURL != "" {
@@ -454,7 +463,7 @@ func (s *Service) resolveSeriesForTitle(ctx context.Context, rawSeriesTitle, nor
 				}
 			}
 		}
-		if mapping.ManualOverride || (mapping.AniListID == 0 && now.Unix()-mapping.UpdatedAt < int64(negativeMatchTTL.Seconds())) {
+		if mapping.ManualOverride || (!bypass && mapping.AniListID == 0 && now.Unix()-mapping.UpdatedAt < int64(negativeMatchTTL.Seconds())) {
 			if mapping.CustomCoverURL != "" {
 				fallback.Summary.CoverURL = mapping.CustomCoverURL
 			}
@@ -517,7 +526,7 @@ func (s *Service) resolveSeriesForTitle(ctx context.Context, rawSeriesTitle, nor
 func (s *Service) loadOrFetchAniList(ctx context.Context, anilistID int) (metadata.SeriesMetadata, error) {
 	now := s.nowFn()
 	cached, expired, err := s.store.GetMetadata(ctx, anilistID, now)
-	if err == nil && cached != nil && !expired {
+	if !config.CacheBypassFromContext(ctx) && err == nil && cached != nil && !expired {
 		return metadata.SeriesMetadata{
 			AniListID:   cached.AniListID,
 			Title:       cached.Title,

@@ -70,6 +70,7 @@ func TestLoadFromEnvAndApplySettings(t *testing.T) {
 		"permanent_seed_ratio":            json.RawMessage(`2.5`),
 		"permanent_seed_max_duration_sec": json.RawMessage(`86400`),
 		"p2p_max_upload_bps":              json.RawMessage(`1048576`),
+		"cache_bypass":                    json.RawMessage(`true`),
 	}
 	merged := cfg.ApplySettings(settings)
 	if merged.APIToken != "secret-token" {
@@ -92,6 +93,9 @@ func TestLoadFromEnvAndApplySettings(t *testing.T) {
 	}
 	if merged.P2PSeedRatio != 0.5 || merged.P2PSeedMaxDuration != time.Hour || merged.P2PMaxUploadBps != 1048576 {
 		t.Fatalf("unexpected P2P settings: %+v", merged)
+	}
+	if !merged.CacheBypass {
+		t.Fatalf("expected CacheBypass true after ApplySettings")
 	}
 	if merged.PermanentSeedRatio != 2.5 || merged.PermanentSeedMaxDuration != 24*time.Hour {
 		t.Fatalf("unexpected permanent seed settings: ratio=%v dur=%v", merged.PermanentSeedRatio, merged.PermanentSeedMaxDuration)

@@ -16,10 +16,10 @@ type EndpointKey =
 
 const ENDPOINT_PARAMS: Record<EndpointKey, string[]> = {
   healthz: [],
-  browse: ["category", "sort", "page"],
-  search: ["q", "category", "sort", "page"],
-  manga: ["seriesId"],
-  releases: ["seriesId", "uncached", "category"],
+  browse: ["category", "sort", "page", "nocache"],
+  search: ["q", "category", "sort", "page", "nocache"],
+  manga: ["seriesId", "nocache"],
+  releases: ["seriesId", "uncached", "category", "nocache"],
   pages: ["releaseToken", "uncached"],
   page: ["releaseToken", "pageIndex", "uncached"],
 };
@@ -37,6 +37,7 @@ export function ExplorerPage() {
   const uncached = searchParams.get("uncached") || "";
   const releaseToken = searchParams.get("releaseToken") || "";
   const pageIndex = searchParams.get("pageIndex") || "0";
+  const nocache = searchParams.get("nocache") || "";
 
   const [response, setResponse] = useState<RawResponseResult | null>(null);
   const [running, setRunning] = useState(false);
@@ -65,18 +66,22 @@ export function ExplorerPage() {
         if (category) qs.set("category", category);
         if (sort) qs.set("sort", sort);
         if (page) qs.set("page", page);
+        if (nocache) qs.set("nocache", nocache);
         return `/api/v1/browse?${qs.toString()}`;
       case "search":
         if (q) qs.set("q", q);
         if (category) qs.set("category", category);
         if (sort) qs.set("sort", sort);
         if (page) qs.set("page", page);
+        if (nocache) qs.set("nocache", nocache);
         return `/api/v1/search?${qs.toString()}`;
       case "manga":
-        return `/api/v1/manga/${encodeURIComponent(seriesId || "nyaa:sample-series")}`;
+        if (nocache) qs.set("nocache", nocache);
+        return `/api/v1/manga/${encodeURIComponent(seriesId || "nyaa:sample-series")}${qs.toString() ? `?${qs.toString()}` : ""}`;
       case "releases":
         if (uncached) qs.set("uncached", uncached);
         if (category) qs.set("category", category);
+        if (nocache) qs.set("nocache", nocache);
         return `/api/v1/manga/${encodeURIComponent(seriesId || "nyaa:sample-series")}/releases${qs.toString() ? `?${qs.toString()}` : ""}`;
       case "pages":
         if (uncached) qs.set("uncached", uncached);
@@ -85,7 +90,7 @@ export function ExplorerPage() {
         if (uncached) qs.set("uncached", uncached);
         return `/api/v1/stream/${encodeURIComponent(releaseToken || "RELEASE_TOKEN")}/pages/${encodeURIComponent(pageIndex || "0")}${qs.toString() ? `?${qs.toString()}` : ""}`;
     }
-  }, [endpoint, q, category, sort, page, seriesId, uncached, releaseToken, pageIndex]);
+  }, [endpoint, q, category, sort, page, seriesId, uncached, releaseToken, pageIndex, nocache]);
 
   const fullUrl = window.location.origin + requestPath;
   const curlCmd = useMemo(() => {
@@ -270,6 +275,20 @@ export function ExplorerPage() {
                   onChange={(e) => setParam("pageIndex", e.target.value)}
                   className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-indigo-500"
                 />
+              </label>
+            )}
+            {visibleParams.includes("nocache") && (
+              <label className="flex flex-col gap-1 text-xs text-slate-400">
+                Cache Bypass (nocache)
+                <span className="flex items-center justify-between rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100">
+                  <span>{nocache === "1" ? "Bypass caches (nocache=1)" : "Use caches"}</span>
+                  <input
+                    type="checkbox"
+                    checked={nocache === "1"}
+                    onChange={(e) => setParam("nocache", e.target.checked ? "1" : "")}
+                    className="h-4 w-4 rounded border-slate-600 bg-slate-900 text-indigo-500"
+                  />
+                </span>
               </label>
             )}
           </div>

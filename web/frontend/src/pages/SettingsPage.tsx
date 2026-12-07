@@ -17,6 +17,7 @@ interface FormState {
   permanentSeedMaxHours: string;
   p2pMaxUploadKiB: string;
   p2pMaxDownloadKiB: string;
+  cacheBypass: boolean;
 }
 
 function buildFormState(s: AdminSettings): FormState {
@@ -33,6 +34,7 @@ function buildFormState(s: AdminSettings): FormState {
     permanentSeedMaxHours: String(Math.round((s.permanentSeedMaxDurationSec || 0) / 3600)),
     p2pMaxUploadKiB: String(Math.round((s.p2pMaxUploadBps || 0) / 1024)),
     p2pMaxDownloadKiB: String(Math.round((s.p2pMaxDownloadBps || 0) / 1024)),
+    cacheBypass: Boolean(s.cacheBypass),
   };
 }
 
@@ -53,6 +55,7 @@ export function SettingsPage() {
     permanentSeedMaxHours: "0",
     p2pMaxUploadKiB: "0",
     p2pMaxDownloadKiB: "0",
+    cacheBypass: false,
   });
   const [saving, setSaving] = useState(false);
 
@@ -95,6 +98,7 @@ export function SettingsPage() {
         permanentSeedMaxDurationSec: Math.round(Number(form.permanentSeedMaxHours || 0) * 3600),
         p2pMaxUploadBps: Math.round(Number(form.p2pMaxUploadKiB || 0) * 1024),
         p2pMaxDownloadBps: Math.round(Number(form.p2pMaxDownloadKiB || 0) * 1024),
+        cacheBypass: form.cacheBypass,
       };
       if (form.torboxApiKey.trim()) payload.torboxApiKey = form.torboxApiKey.trim();
 
@@ -344,6 +348,19 @@ export function SettingsPage() {
               <span className="text-[11px] text-slate-500">Set in .env</span>
             </div>
           </div>
+
+          <label className="flex flex-col gap-1 text-xs text-slate-400">
+            Cache Bypass Mode (Testing)
+            <span className="flex items-center justify-between rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100">
+              <span>{form.cacheBypass ? "Bypassing query/metadata caches" : "Caches enabled"}</span>
+              <input
+                type="checkbox"
+                checked={form.cacheBypass}
+                onChange={(e) => setForm({ ...form, cacheBypass: e.target.checked })}
+                className="h-4 w-4 rounded border-slate-600 bg-slate-900 text-indigo-500"
+              />
+            </span>
+          </label>
         </div>
       </form>
     </div>

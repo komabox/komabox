@@ -206,6 +206,7 @@ export interface AdminSettings {
   permanentSeedMaxDurationSec: number;
   p2pMaxUploadBps: number;
   p2pMaxDownloadBps: number;
+  cacheBypass: boolean;
   hasTorboxApiKey: boolean;
   torboxApiKeyMasked: string;
   hasAdminKey: boolean;

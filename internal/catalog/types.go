@@ -54,10 +54,11 @@ type LocalAvailabilityChecker interface {
 
 // BrowseRequest configures a browse or search query.
 type BrowseRequest struct {
-	Query    string
-	Category string
-	Sort     string
-	Page     int
+	Query       string
+	Category    string
+	Sort        string
+	Page        int
+	BypassCache bool
 }
 
 // BrowseResult holds grouped series summaries for a browse/search page.
@@ -101,6 +102,7 @@ type SeriesDetail struct {
 type ReleasesOptions struct {
 	UncachedPolicy string
 	Category       string
+	BypassCache    bool
 }
 
 // ReleaseItem represents a single readable volume, chapter, or loose-image directory inside a torrent.

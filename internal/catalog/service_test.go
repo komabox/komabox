@@ -392,3 +392,70 @@ func TestFormatReleaseTitleWithEdition(t *testing.T) {
 		t.Fatalf("unexpected plain volume title: %q", got)
 	}
 }
+
+func TestBrowseBypassCacheIgnoresQueryAndNegativeCaches(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "bypass.db"))
+	if err != nil {
+		t.Fatalf("Open store failed: %v", err)
+	}
+	defer st.Close()
+
+	const htmlPage = `<!doctype html><html><body>
+<table class="table torrent-list"><tbody>
+	<tr>
+		<td><a href="/?c=3_1"></a></td>
+		<td colspan="2"><a href="/view/901">[GroupA] Sample Series v01</a></td>
+		<td><a href="/download/901.torrent">dl</a><a href="magnet:?xt=urn:btih:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa">m</a></td>
+		<td>40.0 MiB</td><td data-timestamp="1700000100">2023-11-14 22:15</td><td>15</td><td>1</td><td>40</td>
+	</tr>
+</tbody></table></body></html>`
+
+	nyaaFetches := 0
+	httpClient := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			nyaaFetches++
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Body:       io.NopCloser(bytes.NewBufferString(htmlPage)),
+			}, nil
+		}),
+	}
+	nyaaClient := nyaa.NewClient("https://mirror.example.test", "komabox-test/0.1", httpClient)
+	enricher := &fakeEnricher{
+		byTitle: map[string]metadata.SeriesMetadata{},
+		byID:    map[int]metadata.SeriesMetadata{},
+	}
+	svc := NewService(st, nyaaClient, enricher)
+
+	// Initial call misses AniList and caches Nyaa query + negative title mapping.
+	res1, err := svc.Browse(context.Background(), BrowseRequest{Query: "Sample", Category: nyaa.CategoryEnglish, Sort: nyaa.SortSeeders, Page: 1})
+	if err != nil || len(res1.Items) != 1 || res1.Items[0].Matched {
+		t.Fatalf("unexpected initial browse result: %+v err=%v", res1, err)
+	}
+	if nyaaFetches != 1 || enricher.matchCalls != 1 {
+		t.Fatalf("expected 1 nyaa fetch and 1 match call, got %d / %d", nyaaFetches, enricher.matchCalls)
+	}
+
+	// Normal call uses cached Nyaa query and cached negative mapping.
+	res2, err := svc.Browse(context.Background(), BrowseRequest{Query: "Sample", Category: nyaa.CategoryEnglish, Sort: nyaa.SortSeeders, Page: 1})
+	if err != nil || res2.Source != "cache" {
+		t.Fatalf("expected cached browse result, got %+v err=%v", res2, err)
+	}
+	if nyaaFetches != 1 || enricher.matchCalls != 1 {
+		t.Fatalf("expected cached counts unchanged, got %d / %d", nyaaFetches, enricher.matchCalls)
+	}
+
+	// Now enricher can match "sample series", and BypassCache forces fresh Nyaa + fresh AniList lookup.
+	enricher.byTitle["sample series"] = metadata.SeriesMetadata{
+		AniListID: 555,
+		Title:     "Sample Series",
+		CoverURL:  "https://img.example.test/sample.jpg",
+	}
+	res3, err := svc.Browse(context.Background(), BrowseRequest{Query: "Sample", Category: nyaa.CategoryEnglish, Sort: nyaa.SortSeeders, Page: 1, BypassCache: true})
+	if err != nil || len(res3.Items) != 1 || !res3.Items[0].Matched || res3.Items[0].ID != "al:555" {
+		t.Fatalf("expected BypassCache to resolve al:555, got %+v err=%v", res3, err)
+	}
+	if nyaaFetches != 2 || enricher.matchCalls != 2 {
+		t.Fatalf("expected fresh nyaa fetch and fresh match call, got %d / %d", nyaaFetches, enricher.matchCalls)
+	}
+}

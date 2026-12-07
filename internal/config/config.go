@@ -2,6 +2,7 @@
 package config
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -48,6 +49,7 @@ type Config struct {
 	PermanentSeedMaxDuration time.Duration
 	P2PMaxUploadBps          int64
 	P2PMaxDownloadBps        int64
+	CacheBypass              bool
 }
 
 // RuntimeOverrides defines mutable configuration values stored in SQLite settings.
@@ -64,6 +66,23 @@ type RuntimeOverrides struct {
 	PermanentSeedMaxDurationSec *int64   `json:"permanentSeedMaxDurationSec,omitempty"`
 	P2PMaxUploadBps             *int64   `json:"p2pMaxUploadBps,omitempty"`
 	P2PMaxDownloadBps           *int64   `json:"p2pMaxDownloadBps,omitempty"`
+	CacheBypass                 *bool    `json:"cacheBypass,omitempty"`
+}
+
+type cacheBypassCtxKey struct{}
+
+// WithCacheBypass returns a context flagged to bypass query, metadata, auto-mapping, and debrid caches.
+func WithCacheBypass(ctx context.Context) context.Context {
+	return context.WithValue(ctx, cacheBypassCtxKey{}, true)
+}
+
+// CacheBypassFromContext reports whether ctx requests bypassing read caches.
+func CacheBypassFromContext(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	v, _ := ctx.Value(cacheBypassCtxKey{}).(bool)
+	return v
 }
 
 // Load reads bootstrap configuration from environment variables and applies hardcoded defaults for admin-managed settings.
@@ -152,6 +171,9 @@ func (c Config) ApplySettings(settings map[string]json.RawMessage) Config {
 	}
 	if v, ok := decodeSetting[int64](settings, "p2p_max_download_bps"); ok && v >= 0 {
 		c.P2PMaxDownloadBps = v
+	}
+	if v, ok := decodeSetting[bool](settings, "cache_bypass"); ok {
+		c.CacheBypass = v
 	}
 	return c
 }

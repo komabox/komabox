@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
   ArrowLeft,
   ChevronLeft,
@@ -21,14 +21,18 @@ type ReaderFit = "width" | "height" | "original";
 export function ReaderPage() {
   const { releaseToken = "" } = useParams();
   const decodedToken = decodeURIComponent(releaseToken);
+  const location = useLocation();
   const navigate = useNavigate();
   const { token, notify } = useApp();
   const [searchParams, setSearchParams] = useSearchParams();
+  const navState = location.state as { backTo?: string; browseFrom?: string } | null;
 
   const uncached = searchParams.get("uncached") || "";
+  const seriesParam = searchParams.get("series") || "";
   const pageIndex = Math.max(0, Number(searchParams.get("page") || "0") || 0);
   const mode = (searchParams.get("mode") as ReaderMode) || "single";
   const fit = (searchParams.get("fit") as ReaderFit) || "width";
+  const [resolvedSeriesId, setResolvedSeriesId] = useState("");
 
   const [result, setResult] = useState<PagesResult | null>(null);
   const [loading, setLoading] = useState(true);
@@ -98,6 +102,23 @@ export function ReaderPage() {
     wasPlaceholderRef.current = false;
     void fetchPages(false);
   }, [fetchPages]);
+
+  useEffect(() => {
+    if (navState?.backTo || seriesParam || !decodedToken) return;
+    let cancelled = false;
+    apiJSON<{ seriesId?: string }>(`/api/v1/release/${encodeURIComponent(decodedToken)}/series`)
+      .then((res) => {
+        if (!cancelled && res.seriesId) {
+          setResolvedSeriesId(res.seriesId);
+        }
+      })
+      .catch(() => {
+        // Fall back to /browse if parent series cannot be resolved.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [navState?.backTo, seriesParam, decodedToken]);
 
   // Automatic polling while download / placeholder is active.
   useEffect(() => {
@@ -220,6 +241,20 @@ export function ReaderPage() {
 
   const pct = Math.min(100, Math.round((result?.progress || 0) * 100));
 
+  const goBack = () => {
+    if (navState?.backTo) {
+      navigate(navState.backTo, navState.browseFrom ? { state: { from: navState.browseFrom } } : undefined);
+      return;
+    }
+    const targetSeries = seriesParam || resolvedSeriesId;
+    if (targetSeries) {
+      const qs = uncached ? `?uncached=${encodeURIComponent(uncached)}` : "";
+      navigate(`/series/${encodeURIComponent(targetSeries)}${qs}`);
+      return;
+    }
+    navigate("/browse");
+  };
+
   return (
     <div ref={stageRef} className="space-y-3 rounded-xl bg-slate-950 p-1">
       {/* Top Bar */}
@@ -227,7 +262,7 @@ export function ReaderPage() {
         <div className="flex items-center gap-2.5">
           <button
             type="button"
-            onClick={() => navigate(-1)}
+            onClick={goBack}
             className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs text-slate-200 hover:border-slate-500"
           >
             <ArrowLeft className="h-3.5 w-3.5" />

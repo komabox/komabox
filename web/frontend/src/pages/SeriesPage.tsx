@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { ArrowLeft, BookOpen, Link2, Terminal } from "lucide-react";
 import { SeriesDetailCard } from "../components/SeriesDetailCard";
 import { SeriesTorrentsCard } from "../components/SeriesTorrentsCard";
@@ -11,9 +11,11 @@ import type { ReleaseItem, ReleasesResponse, SeriesDetail } from "../types/api";
 export function SeriesPage() {
   const { seriesId = "" } = useParams();
   const decodedId = decodeURIComponent(seriesId);
+  const location = useLocation();
   const navigate = useNavigate();
   const { overview, notify } = useApp();
   const [searchParams, setSearchParams] = useSearchParams();
+  const backTo = (location.state as { from?: string } | null)?.from || "/browse";
 
   const uncached = searchParams.get("uncached") || "";
   const category = searchParams.get("category") || "";
@@ -101,14 +103,20 @@ export function SeriesPage() {
     setSearchParams(next);
   };
 
-  const readerQS = uncached ? `?uncached=${encodeURIComponent(uncached)}` : "";
+  const readerQS = useMemo(() => {
+    const qs = new URLSearchParams();
+    if (uncached) qs.set("uncached", uncached);
+    if (decodedId) qs.set("series", decodedId);
+    const s = qs.toString();
+    return s ? `?${s}` : "";
+  }, [uncached, decodedId]);
 
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <button
           type="button"
-          onClick={() => navigate(-1)}
+          onClick={() => navigate(backTo)}
           className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs text-slate-200 hover:border-slate-500"
         >
           <ArrowLeft className="h-3.5 w-3.5" />
@@ -160,6 +168,10 @@ export function SeriesPage() {
           <>
             <Link
               to={`/reader/${encodeURIComponent(r.releaseToken)}${readerQS}`}
+              state={{
+                backTo: `${location.pathname}${location.search}`,
+                browseFrom: backTo,
+              }}
               className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-500"
             >
               <BookOpen className="h-3.5 w-3.5" />

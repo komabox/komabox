@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Copy, Save } from "lucide-react";
 import { useApp } from "../context/AppContext";
 import { apiJSON } from "../lib/api";
@@ -20,9 +20,28 @@ interface FormState {
   apiToken: string;
 }
 
+function buildFormState(s: AdminSettings): FormState {
+  return {
+    nyaaUrl: s.nyaaUrl || "",
+    defaultUncachedPolicy: s.defaultUncachedPolicy || "p2p",
+    defaultBrowseOrder: s.defaultBrowseOrder || "seeders",
+    permanentStorageDir: s.permanentStorageDir || "",
+    torboxApiKey: "",
+    p2pDiskQuotaGiB: ((s.p2pDiskQuotaBytes || 0) / (1024 * 1024 * 1024)).toFixed(1),
+    p2pSeedRatio: String(s.p2pSeedRatio ?? 1),
+    p2pSeedMaxHours: String(Math.round((s.p2pSeedMaxDurationSec || 0) / 3600)),
+    permanentSeedRatio: String(s.permanentSeedRatio ?? 0),
+    permanentSeedMaxHours: String(Math.round((s.permanentSeedMaxDurationSec || 0) / 3600)),
+    p2pMaxUploadKiB: String(Math.round((s.p2pMaxUploadBps || 0) / 1024)),
+    p2pMaxDownloadKiB: String(Math.round((s.p2pMaxDownloadBps || 0) / 1024)),
+    apiToken: "",
+  };
+}
+
 export function SettingsPage() {
   const { overview, refreshOverview, notify } = useApp();
   const [meta, setMeta] = useState<AdminSettings | null>(null);
+  const [initialForm, setInitialForm] = useState<FormState | null>(null);
   const [form, setForm] = useState<FormState>({
     nyaaUrl: "",
     defaultUncachedPolicy: "p2p",
@@ -40,25 +59,20 @@ export function SettingsPage() {
   });
   const [saving, setSaving] = useState(false);
 
+  const hasUnsavedChanges = useMemo(() => {
+    if (!initialForm) return false;
+    return (Object.keys(initialForm) as Array<keyof FormState>).some(
+      (key) => form[key] !== initialForm[key],
+    );
+  }, [form, initialForm]);
+
   const loadSettings = useCallback(async () => {
     try {
       const s = await apiJSON<AdminSettings>("/admin/api/settings");
+      const nextForm = buildFormState(s);
       setMeta(s);
-      setForm({
-        nyaaUrl: s.nyaaUrl || "",
-        defaultUncachedPolicy: s.defaultUncachedPolicy || "p2p",
-        defaultBrowseOrder: s.defaultBrowseOrder || "seeders",
-        permanentStorageDir: s.permanentStorageDir || "",
-        torboxApiKey: "",
-        p2pDiskQuotaGiB: ((s.p2pDiskQuotaBytes || 0) / (1024 * 1024 * 1024)).toFixed(1),
-        p2pSeedRatio: String(s.p2pSeedRatio ?? 1),
-        p2pSeedMaxHours: String(Math.round((s.p2pSeedMaxDurationSec || 0) / 3600)),
-        permanentSeedRatio: String(s.permanentSeedRatio ?? 0),
-        permanentSeedMaxHours: String(Math.round((s.permanentSeedMaxDurationSec || 0) / 3600)),
-        p2pMaxUploadKiB: String(Math.round((s.p2pMaxUploadBps || 0) / 1024)),
-        p2pMaxDownloadKiB: String(Math.round((s.p2pMaxDownloadBps || 0) / 1024)),
-        apiToken: "",
-      });
+      setForm(nextForm);
+      setInitialForm(nextForm);
     } catch (err) {
       notify(err instanceof Error ? err.message : "Failed to load settings", "error");
     }
@@ -145,16 +159,27 @@ export function SettingsPage() {
         onSubmit={handleSave}
         className="rounded-xl border border-slate-800 bg-slate-900/80 p-4 space-y-4"
       >
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-sm font-semibold text-slate-100">Runtime Configuration</h3>
-          <button
-            type="submit"
-            disabled={saving}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-indigo-500 disabled:opacity-60"
-          >
-            <Save className="h-3.5 w-3.5" />
-            {saving ? "Saving..." : "Save Settings"}
-          </button>
+          <div className="flex items-center gap-2.5">
+            {hasUnsavedChanges && (
+              <span
+                role="status"
+                className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/30 bg-amber-500/15 px-2.5 py-0.5 text-xs font-medium text-amber-300"
+              >
+                <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
+                Unsaved
+              </span>
+            )}
+            <button
+              type="submit"
+              disabled={saving}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-indigo-500 disabled:opacity-60"
+            >
+              <Save className="h-3.5 w-3.5" />
+              {saving ? "Saving..." : "Save Settings"}
+            </button>
+          </div>
         </div>
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">

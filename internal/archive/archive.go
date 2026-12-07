@@ -21,6 +21,25 @@ type PageArchive interface {
 	Close() error
 }
 
+// SizedReadCloser wraps an io.ReadCloser with its known byte length for HTTP Content-Length.
+type SizedReadCloser struct {
+	io.ReadCloser
+	size int64
+}
+
+// WrapSized wraps rc with a known byte size when size > 0.
+func WrapSized(rc io.ReadCloser, size int64) io.ReadCloser {
+	if rc == nil || size <= 0 {
+		return rc
+	}
+	return SizedReadCloser{ReadCloser: rc, size: size}
+}
+
+// Size returns the known byte length of the stream.
+func (s SizedReadCloser) Size() int64 {
+	return s.size
+}
+
 // ContentTypeForFilename returns the HTTP Content-Type for an image filename.
 func ContentTypeForFilename(name string) string {
 	switch strings.ToLower(path.Ext(strings.TrimSpace(name))) {

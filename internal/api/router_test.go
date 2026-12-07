@@ -259,6 +259,30 @@ func TestStreamRoutesWithPermanentStorage(t *testing.T) {
 	if rec.Code != http.StatusOK || rec.Body.String() != "sample-jpg-bytes" {
 		t.Fatalf("unexpected page 0 response: code=%d body=%q", rec.Code, rec.Body.String())
 	}
+	if cl := rec.Header().Get("Content-Length"); cl != "16" {
+		t.Fatalf("expected Content-Length 16 on page 0, got %q", cl)
+	}
+
+	tokUncached, _ := catalog.EncodeReleaseToken(catalog.ReleaseTokenPayload{
+		InfoHash:  "3333333333333333333333333333333333333333",
+		FileIndex: 0,
+		Torrent:   "Sample Series Vol. 02",
+	})
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/stream/"+tokUncached+"/pages?uncached=p2p", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on placeholder /pages, got %d body=%s", rec.Code, rec.Body.String())
+	}
+	if cc := rec.Header().Get("Cache-Control"); cc != "no-store" {
+		t.Fatalf("expected Cache-Control: no-store on placeholder /pages, got %q", cc)
+	}
+	var phPagesResp stream.PagesResult
+	if err := json.Unmarshal(rec.Body.Bytes(), &phPagesResp); err != nil {
+		t.Fatal(err)
+	}
+	if phPagesResp.Ready || !phPagesResp.IsPlaceholder || phPagesResp.PageCount != 100 {
+		t.Fatalf("unexpected placeholder pages response: %+v", phPagesResp)
+	}
 }
 
 func TestAdminAPIRepoHostAndWebUI(t *testing.T) {

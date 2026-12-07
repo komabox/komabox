@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path"
 )
@@ -90,7 +91,11 @@ func (z *ZIPArchive) OpenPage(_ context.Context, index int) (io.ReadCloser, stri
 		return nil, "", "", fmt.Errorf("open zip page %q: %w", f.Name, err)
 	}
 	name := path.Base(f.Name)
-	return rc, name, ContentTypeForFilename(name), nil
+	var size int64
+	if f.UncompressedSize64 <= math.MaxInt64 {
+		size = int64(f.UncompressedSize64)
+	}
+	return WrapSized(rc, size), name, ContentTypeForFilename(name), nil
 }
 
 // Close releases the underlying ReaderAt closer if present.

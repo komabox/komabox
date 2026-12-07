@@ -145,7 +145,7 @@ func TestStreamEngineDebridRangeAndP2PPlaceholder(t *testing.T) {
 	}
 
 	// Trailing out-of-range page on a canonical ready token still errors,
-	// whereas a nonce-tagged placeholder token serves blank.png once ready.
+	// whereas a nonce-tagged placeholder token never serves real pages and prompts reopen on page 0.
 	if _, _, _, _, err := eng.OpenPage(context.Background(), tokCached, 2, ""); err == nil {
 		t.Fatalf("expected out-of-range error on canonical ready token")
 	}
@@ -159,19 +159,38 @@ func TestStreamEngineDebridRangeAndP2PPlaceholder(t *testing.T) {
 	if err != nil || !nonceReadyPages.Ready || nonceReadyPages.ReleaseToken != tokCached {
 		t.Fatalf("expected ready GetPages to strip nonce and return canonical token, got %+v err=%v", nonceReadyPages, err)
 	}
+	readyPhRC, readyPhName, readyPhCT, readyPhFlag, err := eng.OpenPage(context.Background(), tokCachedNonce, 0, "")
+	if err != nil || !readyPhFlag || readyPhName != "status.png" || readyPhCT != "image/png" {
+		t.Fatalf("expected ready status PNG on nonce token page 0, name=%q ct=%q ph=%v err=%v", readyPhName, readyPhCT, readyPhFlag, err)
+	}
+	readyPhBytes, _ := io.ReadAll(readyPhRC)
+	_ = readyPhRC.Close()
+	if _, err := png.Decode(bytes.NewReader(readyPhBytes)); err != nil {
+		t.Fatalf("invalid ready status PNG: %v", err)
+	}
+	blankPage1RC, blankPage1Name, blankPage1CT, blankPage1Flag, err := eng.OpenPage(context.Background(), tokCachedNonce, 1, "")
+	if err != nil || !blankPage1Flag || blankPage1Name != "blank.png" || blankPage1CT != "image/png" {
+		t.Fatalf("expected blank PNG on nonce token page 1, name=%q ct=%q ph=%v err=%v", blankPage1Name, blankPage1CT, blankPage1Flag, err)
+	}
+	_ = blankPage1RC.Close()
 	blankRC, blankName, blankCT, blankFlag, err := eng.OpenPage(context.Background(), tokCachedNonce, 2, "")
 	if err != nil || !blankFlag || blankName != "blank.png" || blankCT != "image/png" {
 		t.Fatalf("expected trailing blank PNG on nonce token, name=%q ct=%q ph=%v err=%v", blankName, blankCT, blankFlag, err)
 	}
 	_ = blankRC.Close()
 
-	// 2. Uncached torrent with network disabled -> times out grace window and serves placeholder PNG with nonce token.
+	// 2. Uncached torrent with network disabled -> uses zero-wait probe (not full graceWindow) and serves placeholder PNG with nonce token.
+	eng.graceWindow = 5 * time.Second
 	tokUncached, _ := catalog.EncodeReleaseToken(catalog.ReleaseTokenPayload{
 		InfoHash:  "2222222222222222222222222222222222222222",
 		FileIndex: 0,
 		Torrent:   "Sample Series v02.cbz",
 	})
+	start := time.Now()
 	phRes, err := eng.GetPages(context.Background(), tokUncached, "p2p")
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Fatalf("expected quick P2P probe in GetPages, took %v", elapsed)
+	}
 	if err != nil || phRes.Ready || !phRes.IsPlaceholder || phRes.PageCount != placeholderPageCount || len(phRes.Pages) != placeholderPageCount {
 		t.Fatalf("expected placeholder pages response, got %+v err=%v", phRes, err)
 	}
@@ -183,7 +202,11 @@ func TestStreamEngineDebridRangeAndP2PPlaceholder(t *testing.T) {
 		t.Fatalf("expected distinct nonce token on second placeholder GetPages, got %q vs %q err=%v", phRes2.ReleaseToken, phRes.ReleaseToken, err)
 	}
 
+	startPage := time.Now()
 	phRC, phName, phCT, phFlag, err := eng.OpenPage(context.Background(), phRes.ReleaseToken, 0, "p2p")
+	if elapsed := time.Since(startPage); elapsed > time.Second {
+		t.Fatalf("expected quick P2P probe on nonce OpenPage, took %v", elapsed)
+	}
 	if err != nil || !phFlag || phName != "status.png" || phCT != "image/png" {
 		t.Fatalf("expected status PNG placeholder, name=%q ct=%q ph=%v err=%v", phName, phCT, phFlag, err)
 	}

@@ -68,6 +68,11 @@ type rateSample struct {
 	upBps     int64
 }
 
+type pendingSelection struct {
+	fileIndex int
+	dirPrefix string
+}
+
 // Manager wraps an anacrolix/torrent Client with dual storage tiers, selective priorities, and quota enforcement.
 type Manager struct {
 	cfg          config.Config
@@ -78,8 +83,10 @@ type Manager struct {
 	upLimiter    *rate.Limiter
 	downLimiter  *rate.Limiter
 
-	mu      sync.Mutex
-	samples map[string]rateSample
+	mu          sync.Mutex
+	samples     map[string]rateSample
+	pending     map[string][]pendingSelection
+	infoWaiters map[string]bool
 }
 
 // UpdateConfig updates runtime quota, seeding, bandwidth limits, and permanent storage settings safely.
@@ -296,6 +303,29 @@ func (m *Manager) OpenRelease(
 	fileIndex int,
 	dirPrefix string,
 ) (archive.PageArchive, TransferStatus, error) {
+	return m.openRelease(ctx, infoHash, magnet, rawMetainfo, fileIndex, dirPrefix, true)
+}
+
+// TryOpenRelease starts and prioritizes the transfer without waiting for network metadata or missing pieces.
+// If the archive is not already locally readable/streamable, it returns ErrTransferInProgress immediately.
+func (m *Manager) TryOpenRelease(
+	ctx context.Context,
+	infoHash, magnet string,
+	rawMetainfo []byte,
+	fileIndex int,
+	dirPrefix string,
+) (archive.PageArchive, TransferStatus, error) {
+	return m.openRelease(ctx, infoHash, magnet, rawMetainfo, fileIndex, dirPrefix, false)
+}
+
+func (m *Manager) openRelease(
+	ctx context.Context,
+	infoHash, magnet string,
+	rawMetainfo []byte,
+	fileIndex int,
+	dirPrefix string,
+	waitIfNotReady bool,
+) (archive.PageArchive, TransferStatus, error) {
 	hash := strings.ToLower(strings.TrimSpace(infoHash))
 
 	dbCtx := context.WithoutCancel(ctx)
@@ -324,18 +354,29 @@ func (m *Manager) OpenRelease(
 		return nil, TransferStatus{InfoHash: hash, State: "error"}, err
 	}
 
-	select {
-	case <-t.GotInfo():
-	case <-ctx.Done():
-		st := m.snapshotForTorrent(dbCtx, t)
-		return nil, st, fmt.Errorf("%w: awaiting torrent metadata", ErrTransferInProgress)
+	if waitIfNotReady {
+		select {
+		case <-t.GotInfo():
+		case <-ctx.Done():
+			m.queuePendingSelection(dbCtx, t, hash, fileIndex, dirPrefix)
+			st := m.snapshotForTorrent(dbCtx, t)
+			return nil, st, fmt.Errorf("%w: awaiting torrent metadata", ErrTransferInProgress)
+		}
+	} else {
+		select {
+		case <-t.GotInfo():
+		default:
+			m.queuePendingSelection(dbCtx, t, hash, fileIndex, dirPrefix)
+			st := m.snapshotForTorrent(dbCtx, t)
+			return nil, st, fmt.Errorf("%w: awaiting torrent metadata", ErrTransferInProgress)
+		}
 	}
 
 	tier, baseDir := m.resolveTorrentStorage(dbCtx, hash)
 	torrentRoot := filepath.Join(baseDir, t.Name())
 
 	if dirPrefix != "" {
-		return m.openLooseDirFromTorrent(ctx, dbCtx, t, hash, tier, torrentRoot, dirPrefix)
+		return m.openLooseDirFromTorrent(ctx, dbCtx, t, hash, tier, torrentRoot, dirPrefix, waitIfNotReady)
 	}
 
 	files := t.Files()
@@ -374,6 +415,9 @@ func (m *Manager) OpenRelease(
 
 	if ext == ".cbr" || ext == ".rar" {
 		targetFile.SetPriority(torrent.PiecePriorityHigh)
+		if !waitIfNotReady {
+			return nil, m.snapshotForFiles(dbCtx, t, targetFile), ErrTransferInProgress
+		}
 		if err := waitForFileComplete(ctx, targetFile); err != nil {
 			return nil, m.snapshotForFiles(dbCtx, t, targetFile), ErrTransferInProgress
 		}
@@ -384,17 +428,25 @@ func (m *Manager) OpenRelease(
 		return arc, m.snapshotForFiles(dbCtx, t, targetFile), nil
 	}
 
-	// Default streaming path for .cbz/.zip: prioritize tail pieces (ZIP CD) + first piece, then open ReaderAt.
-	ra := newTorrentFileReaderAt(ctx, t, targetFile)
+	// Default streaming path for .cbz/.zip: prioritize tail pieces (ZIP CD) + head pieces.
+	if !waitIfNotReady && !zipTailPiecesComplete(t, targetFile) {
+		prioritizeZIPTailAndHead(t, targetFile)
+		return nil, m.snapshotForFiles(dbCtx, t, targetFile), ErrTransferInProgress
+	}
+
+	openCtx := ctx
+	var cancelOpen context.CancelFunc
+	if !waitIfNotReady {
+		openCtx, cancelOpen = context.WithTimeout(ctx, 200*time.Millisecond)
+		defer cancelOpen()
+	}
+	ra := newTorrentFileReaderAt(openCtx, t, targetFile)
 	arc, err := archive.OpenZIPReaderAt(ra, targetFile.Length(), ra)
 	if err != nil {
 		_ = ra.Close()
-		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) || ctx.Err() != nil {
-			return nil, m.snapshotForFiles(dbCtx, t, targetFile), ErrTransferInProgress
-		}
 		return nil, m.snapshotForFiles(dbCtx, t, targetFile), ErrTransferInProgress
 	}
-	// Detach from the short grace-window context so subsequent page reads use request contexts/live stream.
+	// Detach from the short grace-window context so subsequent page reads use live stream.
 	ra.SetContext(context.Background())
 	return arc, m.snapshotForFiles(dbCtx, t, targetFile), nil
 }
@@ -403,6 +455,7 @@ func (m *Manager) openLooseDirFromTorrent(
 	ctx, dbCtx context.Context,
 	t *torrent.Torrent,
 	hash, tier, torrentRoot, dirPrefix string,
+	waitIfNotReady bool,
 ) (archive.PageArchive, TransferStatus, error) {
 	selected, indices := matchingLooseDirFiles(t, dirPrefix)
 	if len(selected) == 0 {
@@ -439,6 +492,9 @@ func (m *Manager) openLooseDirFromTorrent(
 		}
 	}
 
+	if !waitIfNotReady && selected[0].BytesCompleted() < selected[0].Length() {
+		return nil, m.snapshotForFiles(dbCtx, t, selected...), ErrTransferInProgress
+	}
 	// Ensure at least the first image is ready within the grace window, otherwise return status placeholder.
 	if err := waitForFileComplete(ctx, selected[0]); err != nil {
 		return nil, m.snapshotForFiles(dbCtx, t, selected...), ErrTransferInProgress
@@ -514,18 +570,145 @@ func (m *Manager) addOrGetTorrent(ctx context.Context, infoHash, magnet string, 
 		case <-t.GotInfo():
 			m.onTorrentGotInfo(ctx, t, hash, baseDir)
 		default:
-			go func() {
-				select {
-				case <-t.GotInfo():
-					bgCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-					defer cancel()
-					m.onTorrentGotInfo(bgCtx, t, hash, baseDir)
-				case <-t.Closed():
-				}
-			}()
+			m.mu.Lock()
+			if m.infoWaiters == nil {
+				m.infoWaiters = make(map[string]bool)
+			}
+			needWaiter := !m.infoWaiters[hash]
+			m.infoWaiters[hash] = true
+			m.mu.Unlock()
+			if needWaiter {
+				go m.waitForTorrentInfo(t, hash, baseDir)
+			}
 		}
 	}
 	return t, nil
+}
+
+func (m *Manager) waitForTorrentInfo(t *torrent.Torrent, hash, baseDir string) {
+	closed := false
+	select {
+	case <-t.GotInfo():
+		bgCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		m.onTorrentGotInfo(bgCtx, t, hash, baseDir)
+		cancel()
+	case <-t.Closed():
+		closed = true
+	}
+
+	m.mu.Lock()
+	if m.infoWaiters != nil {
+		delete(m.infoWaiters, hash)
+	}
+	if closed && m.pending != nil {
+		delete(m.pending, hash)
+	}
+	hasMore := !closed && m.pending != nil && len(m.pending[hash]) > 0
+	m.mu.Unlock()
+
+	if hasMore {
+		bgCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		m.applyPendingSelections(bgCtx, t, hash)
+		cancel()
+	}
+}
+
+func (m *Manager) queuePendingSelection(ctx context.Context, t *torrent.Torrent, hash string, fileIndex int, dirPrefix string) {
+	m.mu.Lock()
+	if m.pending == nil {
+		m.pending = make(map[string][]pendingSelection)
+	}
+	dup := false
+	for _, s := range m.pending[hash] {
+		if s.fileIndex == fileIndex && s.dirPrefix == dirPrefix {
+			dup = true
+			break
+		}
+	}
+	if !dup {
+		m.pending[hash] = append(m.pending[hash], pendingSelection{
+			fileIndex: fileIndex,
+			dirPrefix: dirPrefix,
+		})
+	}
+	waiterActive := m.infoWaiters != nil && m.infoWaiters[hash]
+	m.mu.Unlock()
+
+	select {
+	case <-t.GotInfo():
+		if !waiterActive {
+			m.applyPendingSelections(ctx, t, hash)
+		}
+	default:
+		if !waiterActive {
+			m.mu.Lock()
+			if m.infoWaiters == nil {
+				m.infoWaiters = make(map[string]bool)
+			}
+			needWaiter := !m.infoWaiters[hash]
+			m.infoWaiters[hash] = true
+			m.mu.Unlock()
+			if needWaiter {
+				_, baseDir := m.resolveTorrentStorage(ctx, hash)
+				go m.waitForTorrentInfo(t, hash, baseDir)
+			}
+		}
+	}
+}
+
+func (m *Manager) applyPendingSelections(ctx context.Context, t *torrent.Torrent, hash string) {
+	m.mu.Lock()
+	sels := m.pending[hash]
+	if len(sels) > 0 {
+		delete(m.pending, hash)
+	}
+	m.mu.Unlock()
+	if len(sels) == 0 || t == nil || t.Info() == nil {
+		return
+	}
+
+	tier, baseDir := m.resolveTorrentStorage(ctx, hash)
+	torrentRoot := filepath.Join(baseDir, t.Name())
+	files := t.Files()
+
+	for _, sel := range sels {
+		if sel.dirPrefix != "" {
+			selected, indices := matchingLooseDirFiles(t, sel.dirPrefix)
+			if len(selected) == 0 {
+				continue
+			}
+			rec := m.recordSelectedFiles(ctx, t, hash, tier, torrentRoot, indices...)
+			if rec != nil && rec.State == "paused" {
+				continue
+			}
+			t.AllowDataDownload()
+			t.AllowDataUpload()
+			for i, f := range selected {
+				f.SetPriority(torrent.PiecePriorityNormal)
+				if i < 2 {
+					f.SetPriority(torrent.PiecePriorityHigh)
+				}
+			}
+			continue
+		}
+
+		if sel.fileIndex < 0 || sel.fileIndex >= len(files) {
+			continue
+		}
+		targetFile := files[sel.fileIndex]
+		rec := m.recordSelectedFiles(ctx, t, hash, tier, torrentRoot, sel.fileIndex)
+		if rec != nil && rec.State == "paused" {
+			continue
+		}
+		t.AllowDataDownload()
+		t.AllowDataUpload()
+		ext := strings.ToLower(filepath.Ext(targetFile.Path()))
+		if ext == ".cbr" || ext == ".rar" {
+			targetFile.SetPriority(torrent.PiecePriorityHigh)
+		} else {
+			prioritizeZIPTailAndHead(t, targetFile)
+		}
+	}
 }
 
 // onTorrentGotInfo enforces persisted file selection (zeroing unselected files), updates StoragePath,
@@ -555,6 +738,7 @@ func (m *Manager) onTorrentGotInfo(ctx context.Context, t *torrent.Torrent, hash
 			}
 		}
 	}
+	m.applyPendingSelections(ctx, t, hash)
 }
 
 func (m *Manager) resolveTorrentStorage(ctx context.Context, infoHash string) (tier, baseDir string) {

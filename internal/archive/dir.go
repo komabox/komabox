@@ -75,7 +75,11 @@ func (d *DirArchive) OpenPage(_ context.Context, index int) (io.ReadCloser, stri
 		return nil, "", "", err
 	}
 	name := filepath.Base(p)
-	return f, name, ContentTypeForFilename(name), nil
+	var size int64
+	if st, statErr := f.Stat(); statErr == nil {
+		size = st.Size()
+	}
+	return WrapSized(f, size), name, ContentTypeForFilename(name), nil
 }
 
 // Close satisfies PageArchive.

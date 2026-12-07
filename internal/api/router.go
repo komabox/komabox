@@ -252,6 +252,9 @@ func (s *Server) handleStreamPages(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if res.IsPlaceholder {
+		w.Header().Set("Cache-Control", "no-store")
+	}
 	writeJSON(w, http.StatusOK, res)
 }
 
@@ -279,6 +282,9 @@ func (s *Server) handleStreamPage(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 	} else {
 		w.Header().Set("Cache-Control", "public, max-age=3600")
+	}
+	if sized, ok := rc.(interface{ Size() int64 }); ok && sized.Size() > 0 {
+		w.Header().Set("Content-Length", strconv.FormatInt(sized.Size(), 10))
 	}
 	w.WriteHeader(http.StatusOK)
 	_, _ = io.Copy(w, rc)

@@ -155,10 +155,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             className="w-full max-w-md rounded-xl border border-slate-700 bg-slate-900 p-5 shadow-2xl"
           >
             <h3 className="text-base font-semibold text-slate-100">
-              {authRequired ? "API Authentication Required" : "API Bearer Token"}
+              {authRequired ? "Admin Authentication Required" : "Admin / API Token"}
             </h3>
             <p className="mt-1 text-xs text-slate-400">
-              Enter your <code className="text-indigo-300">KOMABOX_API_TOKEN</code> (leave blank to clear).
+              Enter your <code className="text-indigo-300">KOMABOX_ADMIN_KEY</code> (or{" "}
+              <code className="text-indigo-300">KOMABOX_API_TOKEN</code> if no admin key is set;
+              leave blank to clear).
             </p>
             <input
               type="password"

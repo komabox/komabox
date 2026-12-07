@@ -17,7 +17,7 @@ cp .env.example .env
 docker compose up --build -d
 ```
 
-`.env` only holds bootstrap settings (`KOMABOX_PORT`, optional `KOMABOX_API_TOKEN`, optional `KOMABOX_PERMANENT_DIR`). Runtime settings (TorBox API key, Nyaa mirror, P2P limits, Home browse order, etc.) are configured in the Web Admin Dashboard under **Settings & Extensions**.
+`.env` only holds bootstrap settings (`KOMABOX_PORT`, optional `KOMABOX_ADMIN_KEY`, optional `KOMABOX_API_TOKEN`, optional `KOMABOX_PERMANENT_DIR`). Runtime settings (TorBox API key, Nyaa mirror, P2P limits, Home browse order, etc.) are configured in the Web Admin Dashboard under **Settings & Extensions**.
 
 Build extension repositories on demand (optionally set `EXTENSION_DEFAULT_URL` in `.env` first to pre-fill your Komabox Server URL in the built extensions):
 

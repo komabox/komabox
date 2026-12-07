@@ -80,32 +80,32 @@ func NewRouterWithDeps(deps Dependencies) http.Handler {
 	mux.HandleFunc("GET /healthz", s.handleHealthz)
 
 	// Extension client API v1.
-	mux.HandleFunc("GET /api/v1/browse", s.withAuth(s.handleBrowse))
-	mux.HandleFunc("GET /api/v1/search", s.withAuth(s.handleSearch))
-	mux.HandleFunc("GET /api/v1/manga/{seriesId}", s.withAuth(s.handleGetManga))
-	mux.HandleFunc("GET /api/v1/manga/{seriesId}/releases", s.withAuth(s.handleGetReleases))
-	mux.HandleFunc("GET /api/v1/stream/{releaseToken}/pages", s.withAuth(s.handleStreamPages))
-	mux.HandleFunc("GET /api/v1/stream/{releaseToken}/pages/{pageIndex}", s.withAuth(s.handleStreamPage))
+	mux.HandleFunc("GET /api/v1/browse", s.withAPIAuth(s.handleBrowse))
+	mux.HandleFunc("GET /api/v1/search", s.withAPIAuth(s.handleSearch))
+	mux.HandleFunc("GET /api/v1/manga/{seriesId}", s.withAPIAuth(s.handleGetManga))
+	mux.HandleFunc("GET /api/v1/manga/{seriesId}/releases", s.withAPIAuth(s.handleGetReleases))
+	mux.HandleFunc("GET /api/v1/stream/{releaseToken}/pages", s.withAPIAuth(s.handleStreamPages))
+	mux.HandleFunc("GET /api/v1/stream/{releaseToken}/pages/{pageIndex}", s.withAPIAuth(s.handleStreamPage))
 
 	// Extension repository host.
 	mux.HandleFunc("GET /repo/{client}/{path...}", s.handleRepoFile)
 
 	// Admin dashboard API.
-	mux.HandleFunc("GET /admin/api/overview", s.withAuth(s.handleAdminOverview))
-	mux.HandleFunc("GET /admin/api/downloads", s.withAuth(s.handleAdminDownloads))
-	mux.HandleFunc("POST /admin/api/downloads/{infoHash}/pause", s.withAuth(s.handleAdminPause))
-	mux.HandleFunc("POST /admin/api/downloads/{infoHash}/resume", s.withAuth(s.handleAdminResume))
-	mux.HandleFunc("POST /admin/api/downloads/{infoHash}/pin", s.withAuth(s.handleAdminPin))
-	mux.HandleFunc("PUT /admin/api/downloads/{infoHash}/files", s.withAuth(s.handleAdminSetFiles))
-	mux.HandleFunc("DELETE /admin/api/downloads/{infoHash}", s.withAuth(s.handleAdminRemove))
-	mux.HandleFunc("POST /admin/api/storage/scan", s.withAuth(s.handleAdminStorageScan))
-	mux.HandleFunc("POST /admin/api/cache/purge", s.withAuth(s.handleAdminCachePurge))
-	mux.HandleFunc("GET /admin/api/mappings", s.withAuth(s.handleAdminListMappings))
-	mux.HandleFunc("PUT /admin/api/mappings", s.withAuth(s.handleAdminUpsertMapping))
-	mux.HandleFunc("DELETE /admin/api/mappings/{normalizedTitle}", s.withAuth(s.handleAdminDeleteMapping))
-	mux.HandleFunc("GET /admin/api/anilist/search", s.withAuth(s.handleAdminAniListSearch))
-	mux.HandleFunc("GET /admin/api/settings", s.withAuth(s.handleAdminGetSettings))
-	mux.HandleFunc("PUT /admin/api/settings", s.withAuth(s.handleAdminUpdateSettings))
+	mux.HandleFunc("GET /admin/api/overview", s.withAdminAuth(s.handleAdminOverview))
+	mux.HandleFunc("GET /admin/api/downloads", s.withAdminAuth(s.handleAdminDownloads))
+	mux.HandleFunc("POST /admin/api/downloads/{infoHash}/pause", s.withAdminAuth(s.handleAdminPause))
+	mux.HandleFunc("POST /admin/api/downloads/{infoHash}/resume", s.withAdminAuth(s.handleAdminResume))
+	mux.HandleFunc("POST /admin/api/downloads/{infoHash}/pin", s.withAdminAuth(s.handleAdminPin))
+	mux.HandleFunc("PUT /admin/api/downloads/{infoHash}/files", s.withAdminAuth(s.handleAdminSetFiles))
+	mux.HandleFunc("DELETE /admin/api/downloads/{infoHash}", s.withAdminAuth(s.handleAdminRemove))
+	mux.HandleFunc("POST /admin/api/storage/scan", s.withAdminAuth(s.handleAdminStorageScan))
+	mux.HandleFunc("POST /admin/api/cache/purge", s.withAdminAuth(s.handleAdminCachePurge))
+	mux.HandleFunc("GET /admin/api/mappings", s.withAdminAuth(s.handleAdminListMappings))
+	mux.HandleFunc("PUT /admin/api/mappings", s.withAdminAuth(s.handleAdminUpsertMapping))
+	mux.HandleFunc("DELETE /admin/api/mappings/{normalizedTitle}", s.withAdminAuth(s.handleAdminDeleteMapping))
+	mux.HandleFunc("GET /admin/api/anilist/search", s.withAdminAuth(s.handleAdminAniListSearch))
+	mux.HandleFunc("GET /admin/api/settings", s.withAdminAuth(s.handleAdminGetSettings))
+	mux.HandleFunc("PUT /admin/api/settings", s.withAdminAuth(s.handleAdminUpdateSettings))
 
 	if deps.WebHandler != nil {
 		mux.Handle("GET /", deps.WebHandler)
@@ -252,20 +252,43 @@ func (s *Server) handleStreamPage(w http.ResponseWriter, r *http.Request) {
 	_, _ = io.Copy(w, rc)
 }
 
-func (s *Server) withAuth(next http.HandlerFunc) http.HandlerFunc {
+func (s *Server) withAPIAuth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		apiToken := s.getConfig().APIToken
-		if apiToken == "" {
+		cfg := s.getConfig()
+		if cfg.APIToken == "" {
 			next(w, r)
 			return
 		}
 		token := extractToken(r)
-		if len(token) == 0 || subtle.ConstantTimeCompare([]byte(token), []byte(apiToken)) != 1 {
+		if tokensMatch(token, cfg.APIToken) || (cfg.AdminKey != "" && tokensMatch(token, cfg.AdminKey)) {
+			next(w, r)
+			return
+		}
+		writeError(w, http.StatusUnauthorized, "unauthorized")
+	}
+}
+
+func (s *Server) withAdminAuth(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		cfg := s.getConfig()
+		required := cfg.AdminKey
+		if required == "" {
+			required = cfg.APIToken
+		}
+		if required == "" {
+			next(w, r)
+			return
+		}
+		if !tokensMatch(extractToken(r), required) {
 			writeError(w, http.StatusUnauthorized, "unauthorized")
 			return
 		}
 		next(w, r)
 	}
+}
+
+func tokensMatch(provided, expected string) bool {
+	return len(provided) > 0 && len(expected) > 0 && subtle.ConstantTimeCompare([]byte(provided), []byte(expected)) == 1
 }
 
 func extractToken(r *http.Request) string {

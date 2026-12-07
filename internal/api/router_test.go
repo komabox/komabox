@@ -120,6 +120,51 @@ func TestAPIRoutesAndAuth(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200 on releases, got %d body=%s", rec.Code, rec.Body.String())
 	}
+
+	// AdminKey protects /admin/api/* separately from APIToken.
+	cfg.AdminKey = "admin-only-key"
+	cfg.APIToken = ""
+	adminOnlyRouter := NewRouter(cfg, st, cat, nil)
+
+	// /api/v1/browse stays open when only AdminKey is set.
+	rec = httptest.NewRecorder()
+	adminOnlyRouter.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/browse", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected /api/v1/browse open when only AdminKey is set, got %d", rec.Code)
+	}
+	// /admin/api/overview requires AdminKey.
+	rec = httptest.NewRecorder()
+	adminOnlyRouter.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/admin/api/overview", nil))
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 on /admin/api/overview without AdminKey, got %d", rec.Code)
+	}
+	req = httptest.NewRequest(http.MethodGet, "/admin/api/overview", nil)
+	req.Header.Set("Authorization", "Bearer admin-only-key")
+	rec = httptest.NewRecorder()
+	adminOnlyRouter.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on /admin/api/overview with AdminKey, got %d body=%s", rec.Code, rec.Body.String())
+	}
+
+	// When both AdminKey and APIToken are set: APIToken cannot access admin; AdminKey accesses both.
+	cfg.APIToken = "client-token"
+	dualRouter := NewRouter(cfg, st, cat, nil)
+
+	req = httptest.NewRequest(http.MethodGet, "/admin/api/overview", nil)
+	req.Header.Set("Authorization", "Bearer client-token")
+	rec = httptest.NewRecorder()
+	dualRouter.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected client APIToken to be rejected on /admin/api/overview, got %d", rec.Code)
+	}
+
+	req = httptest.NewRequest(http.MethodGet, "/api/v1/browse", nil)
+	req.Header.Set("Authorization", "Bearer admin-only-key")
+	rec = httptest.NewRecorder()
+	dualRouter.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected AdminKey to access /api/v1/browse for admin dashboard reader/browse, got %d", rec.Code)
+	}
 }
 
 func TestStreamRoutesWithPermanentStorage(t *testing.T) {

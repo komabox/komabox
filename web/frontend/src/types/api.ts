@@ -208,5 +208,6 @@ export interface AdminSettings {
   p2pMaxDownloadBps: number;
   hasTorboxApiKey: boolean;
   torboxApiKeyMasked: string;
+  hasAdminKey: boolean;
   hasApiToken: boolean;
 }

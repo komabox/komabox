@@ -31,6 +31,7 @@ type Config struct {
 	TorrentDir               string
 	PermanentStorageDir      string
 	RepoDir                  string
+	AdminKey                 string
 	APIToken                 string
 	NyaaURL                  string
 	AniListURL               string
@@ -53,7 +54,6 @@ type Config struct {
 type RuntimeOverrides struct {
 	NyaaURL                     *string  `json:"nyaaUrl,omitempty"`
 	TorBoxAPIKey                *string  `json:"torboxApiKey,omitempty"`
-	APIToken                    *string  `json:"apiToken,omitempty"`
 	DefaultUncachedPolicy       *string  `json:"defaultUncachedPolicy,omitempty"`
 	DefaultBrowseOrder          *string  `json:"defaultBrowseOrder,omitempty"`
 	PermanentStorageDir         *string  `json:"permanentStorageDir,omitempty"`
@@ -76,6 +76,7 @@ func Load() Config {
 		TorrentDir:            envOrDefault("KOMABOX_TORRENT_DIR", filepath.Join(dataDir, "torrents")),
 		PermanentStorageDir:   strings.TrimSpace(os.Getenv("KOMABOX_PERMANENT_DIR")),
 		RepoDir:               envOrDefault("KOMABOX_REPO_DIR", "./repo"),
+		AdminKey:              strings.TrimSpace(os.Getenv("KOMABOX_ADMIN_KEY")),
 		APIToken:              strings.TrimSpace(os.Getenv("KOMABOX_API_TOKEN")),
 		NyaaURL:               "https://nyaa.si",
 		AniListURL:            "https://graphql.anilist.co",
@@ -121,9 +122,6 @@ func (c Config) ApplySettings(settings map[string]json.RawMessage) Config {
 	}
 	if v, ok := decodeSetting[string](settings, "torbox_api_key"); ok {
 		c.TorBoxAPIKey = strings.TrimSpace(v)
-	}
-	if v, ok := decodeSetting[string](settings, "api_token"); ok {
-		c.APIToken = strings.TrimSpace(v)
 	}
 	if v, ok := decodeSetting[string](settings, "default_uncached_policy"); ok && v != "" {
 		c.DefaultUncachedPolicy = NormalizeUncachedPolicy(v)

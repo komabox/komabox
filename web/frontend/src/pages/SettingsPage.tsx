@@ -17,7 +17,6 @@ interface FormState {
   permanentSeedMaxHours: string;
   p2pMaxUploadKiB: string;
   p2pMaxDownloadKiB: string;
-  apiToken: string;
 }
 
 function buildFormState(s: AdminSettings): FormState {
@@ -34,7 +33,6 @@ function buildFormState(s: AdminSettings): FormState {
     permanentSeedMaxHours: String(Math.round((s.permanentSeedMaxDurationSec || 0) / 3600)),
     p2pMaxUploadKiB: String(Math.round((s.p2pMaxUploadBps || 0) / 1024)),
     p2pMaxDownloadKiB: String(Math.round((s.p2pMaxDownloadBps || 0) / 1024)),
-    apiToken: "",
   };
 }
 
@@ -55,7 +53,6 @@ export function SettingsPage() {
     permanentSeedMaxHours: "0",
     p2pMaxUploadKiB: "0",
     p2pMaxDownloadKiB: "0",
-    apiToken: "",
   });
   const [saving, setSaving] = useState(false);
 
@@ -100,7 +97,6 @@ export function SettingsPage() {
         p2pMaxDownloadBps: Math.round(Number(form.p2pMaxDownloadKiB || 0) * 1024),
       };
       if (form.torboxApiKey.trim()) payload.torboxApiKey = form.torboxApiKey.trim();
-      if (form.apiToken.trim()) payload.apiToken = form.apiToken.trim();
 
       await apiJSON("/admin/api/settings", {
         method: "PUT",
@@ -329,18 +325,25 @@ export function SettingsPage() {
             />
           </label>
 
-          <label className="flex flex-col gap-1 text-xs text-slate-400">
-            API Token (blank to keep current)
-            <input
-              type="password"
-              value={form.apiToken}
-              onChange={(e) => setForm({ ...form, apiToken: e.target.value })}
-              placeholder={
-                meta?.hasApiToken ? "Configured (leave blank to keep)" : "Optional bearer token"
-              }
-              className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-indigo-500"
-            />
-          </label>
+          <div className="flex flex-col gap-1 text-xs text-slate-400">
+            Admin Key (KOMABOX_ADMIN_KEY)
+            <div className="flex items-center justify-between rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-2 text-sm">
+              <span className={meta?.hasAdminKey ? "text-emerald-300" : "text-slate-400"}>
+                {meta?.hasAdminKey ? "Enabled via environment" : "Not set (falls back to API token)"}
+              </span>
+              <span className="text-[11px] text-slate-500">Set in .env</span>
+            </div>
+          </div>
+
+          <div className="flex flex-col gap-1 text-xs text-slate-400">
+            Client API Token (KOMABOX_API_TOKEN)
+            <div className="flex items-center justify-between rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-2 text-sm">
+              <span className={meta?.hasApiToken ? "text-emerald-300" : "text-slate-400"}>
+                {meta?.hasApiToken ? "Enabled via environment" : "Disabled (open access)"}
+              </span>
+              <span className="text-[11px] text-slate-500">Set in .env</span>
+            </div>
+          </div>
         </div>
       </form>
     </div>

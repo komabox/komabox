@@ -316,6 +316,7 @@ func (s *Server) handleAdminGetSettings(w http.ResponseWriter, _ *http.Request) 
 		"p2pMaxDownloadBps":           cfg.P2PMaxDownloadBps,
 		"hasTorboxApiKey":             cfg.TorBoxAPIKey != "",
 		"torboxApiKeyMasked":          maskSecret(cfg.TorBoxAPIKey),
+		"hasAdminKey":                 cfg.AdminKey != "",
 		"hasApiToken":                 cfg.APIToken != "",
 	})
 }
@@ -358,12 +359,6 @@ func (s *Server) handleAdminUpdateSettings(w http.ResponseWriter, r *http.Reques
 	}
 	if body.TorBoxAPIKey != nil {
 		if err := save("torbox_api_key", strings.TrimSpace(*body.TorBoxAPIKey)); err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-	}
-	if body.APIToken != nil {
-		if err := save("api_token", strings.TrimSpace(*body.APIToken)); err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
@@ -438,6 +433,7 @@ func (s *Server) handleAdminUpdateSettings(w http.ResponseWriter, r *http.Reques
 		"defaultBrowseOrder", updatedCfg.DefaultBrowseOrder,
 		"storageTier", updatedCfg.ActiveStorageTier(),
 		"debridEnabled", updatedCfg.TorBoxAPIKey != "",
+		"adminAuthEnabled", updatedCfg.AdminKey != "",
 		"apiAuthEnabled", updatedCfg.APIToken != "",
 	)
 	s.handleAdminGetSettings(w, r)

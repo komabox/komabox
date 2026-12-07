@@ -11,6 +11,7 @@ func TestLoadDefaults(t *testing.T) {
 	t.Setenv("KOMABOX_ADDR", "")
 	t.Setenv("KOMABOX_DATA_DIR", "")
 	t.Setenv("KOMABOX_PERMANENT_DIR", "")
+	t.Setenv("KOMABOX_ADMIN_KEY", "")
 	t.Setenv("KOMABOX_API_TOKEN", "")
 
 	cfg := Load()
@@ -39,12 +40,16 @@ func TestLoadDefaults(t *testing.T) {
 
 func TestLoadFromEnvAndApplySettings(t *testing.T) {
 	t.Setenv("KOMABOX_DATA_DIR", "/tmp/komabox-test")
+	t.Setenv("KOMABOX_ADMIN_KEY", "admin-secret")
 	t.Setenv("KOMABOX_API_TOKEN", "secret-token")
 	t.Setenv("KOMABOX_PERMANENT_DIR", "")
 
 	cfg := Load()
 	if cfg.DBPath != "/tmp/komabox-test/komabox.db" {
 		t.Fatalf("unexpected DBPath: %q", cfg.DBPath)
+	}
+	if cfg.AdminKey != "admin-secret" {
+		t.Fatalf("expected AdminKey from env, got %q", cfg.AdminKey)
 	}
 	if cfg.APIToken != "secret-token" {
 		t.Fatalf("expected API token from env, got %q", cfg.APIToken)
@@ -55,6 +60,7 @@ func TestLoadFromEnvAndApplySettings(t *testing.T) {
 
 	settings := map[string]json.RawMessage{
 		"nyaa_url":                        json.RawMessage(`"https://mirror.example.net/"`),
+		"api_token":                       json.RawMessage(`"should-not-override"`),
 		"default_uncached_policy":         json.RawMessage(`"hide"`),
 		"default_browse_order":            json.RawMessage(`"latest"`),
 		"permanent_storage_dir":           json.RawMessage(`"/tmp/komabox-library"`),
@@ -66,6 +72,9 @@ func TestLoadFromEnvAndApplySettings(t *testing.T) {
 		"p2p_max_upload_bps":              json.RawMessage(`1048576`),
 	}
 	merged := cfg.ApplySettings(settings)
+	if merged.APIToken != "secret-token" {
+		t.Fatalf("expected APIToken to remain env-only %q, got %q", "secret-token", merged.APIToken)
+	}
 	if merged.NyaaURL != "https://mirror.example.net" {
 		t.Fatalf("unexpected merged NyaaURL: %q", merged.NyaaURL)
 	}

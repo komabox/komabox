@@ -1,0 +1,16 @@
+.git/
+.env
+.DS_Store
+.agents/
+data/
+repo/
+secrets/
+*.db
+*.db-shm
+*.db-wal
+*.apk
+*.aix
+/komabox
+/bin/
+**/node_modules/
+web/dist/

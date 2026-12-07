@@ -32,6 +32,17 @@ export function Layout() {
   const isReaderRoute = location.pathname.startsWith("/reader/");
 
   useEffect(() => {
+    if (!mobileOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setMobileOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [mobileOpen]);
+
+  useEffect(() => {
     if (!overview) return;
     setNowMs(Date.now());
     const id = window.setInterval(() => {

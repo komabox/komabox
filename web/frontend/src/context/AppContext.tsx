@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { ApiError, apiJSON, getStoredToken, setStoredToken, setUnauthorizedHandler } from "../lib/api";
 import type { AdminOverview } from "../types/api";
 
@@ -43,6 +43,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     opts: ConfirmOptions;
     resolve: (v: boolean) => void;
   } | null>(null);
+  const confirmCancelRef = useRef<HTMLButtonElement | null>(null);
+  const confirmOkRef = useRef<HTMLButtonElement | null>(null);
 
   const notify = useCallback((message: string, tone: ToastItem["tone"] = "info") => {
     const id = Date.now() + Math.floor(Math.random() * 1000);
@@ -114,12 +116,53 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return () => window.clearInterval(id);
   }, [refreshOverview]);
 
-  const closeConfirm = (result: boolean) => {
+  const closeConfirm = useCallback(
+    (result: boolean) => {
+      if (confirmState) {
+        confirmState.resolve(result);
+        setConfirmState(null);
+      }
+    },
+    [confirmState],
+  );
+
+  useEffect(() => {
+    if (!confirmState && !tokenModalOpen) return;
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (confirmState) {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          e.stopPropagation();
+          closeConfirm(false);
+        } else if (e.key === "Enter") {
+          e.preventDefault();
+          e.stopPropagation();
+          if (document.activeElement === confirmCancelRef.current) {
+            closeConfirm(false);
+          } else {
+            closeConfirm(true);
+          }
+        }
+        return;
+      }
+
+      if (tokenModalOpen && e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        setTokenModalOpen(false);
+      }
+    };
+
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [confirmState, tokenModalOpen, closeConfirm]);
+
+  useEffect(() => {
     if (confirmState) {
-      confirmState.resolve(result);
-      setConfirmState(null);
+      confirmOkRef.current?.focus();
     }
-  };
+  }, [confirmState]);
 
   return (
     <AppContext.Provider
@@ -158,7 +201,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
       {/* API Token Modal */}
       {tokenModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setTokenModalOpen(false);
+          }}
+        >
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -204,12 +252,22 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
       {/* Confirm Modal */}
       {confirmState && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
-          <div className="w-full max-w-md rounded-xl border border-slate-700 bg-slate-900 p-5 shadow-2xl">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) closeConfirm(false);
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            className="w-full max-w-md rounded-xl border border-slate-700 bg-slate-900 p-5 shadow-2xl"
+          >
             <h3 className="text-base font-semibold text-slate-100">{confirmState.opts.title}</h3>
             <p className="mt-2 text-sm text-slate-300">{confirmState.opts.message}</p>
             <div className="mt-4 flex justify-end gap-2">
               <button
+                ref={confirmCancelRef}
                 type="button"
                 onClick={() => closeConfirm(false)}
                 className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-sm text-slate-200 hover:bg-slate-700"
@@ -217,6 +275,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                 Cancel
               </button>
               <button
+                ref={confirmOkRef}
                 type="button"
                 onClick={() => closeConfirm(true)}
                 className={`rounded-lg px-3.5 py-1.5 text-sm font-medium text-white ${

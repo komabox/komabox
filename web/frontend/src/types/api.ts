@@ -43,6 +43,7 @@ export interface TorrentFileRecord {
   parsedVolume: string;
   parsedChapter: string;
   groupName: string;
+  normalizedSeries?: string;
   isArchive: boolean;
 }
 
@@ -135,6 +136,7 @@ export interface ReleaseItem {
   infoHash: string;
   fileIndex: number;
   filePath?: string;
+  seriesTitle?: string;
   title: string;
   torrentTitle: string;
   group?: string;

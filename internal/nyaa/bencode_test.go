@@ -77,3 +77,33 @@ func TestDecodeMetainfoSingleFile(t *testing.T) {
 		t.Fatalf("unexpected single file meta: %+v", f)
 	}
 }
+
+func TestDecodeMetainfoMultiSeriesNestedDirectories(t *testing.T) {
+	filesList := "l" +
+		"d6:lengthi1024e4:pathl" + bencodeStr("Alpha Story") + bencodeStr("Alpha Story c010.cbz") + "ee" +
+		"d6:lengthi2048e4:pathl" + bencodeStr("Beta Tale") + bencodeStr("Vol. 01") + bencodeStr("Ch. 042.cbz") + "ee" +
+		"e"
+
+	pieces := "01234567890123456789"
+	infoDict := "d" +
+		"5:files" + filesList +
+		"4:name" + bencodeStr("Weekly Sample Chapter Updates Week 49 2026") +
+		"12:piece lengthi262144e" +
+		"6:pieces" + bencodeStr(pieces) +
+		"e"
+	torrentBytes := []byte("d4:info" + infoDict + "e")
+
+	meta, err := DecodeMetainfo(torrentBytes)
+	if err != nil {
+		t.Fatalf("DecodeMetainfo failed: %v", err)
+	}
+	if len(meta.Files) != 2 {
+		t.Fatalf("expected 2 files, got %d", len(meta.Files))
+	}
+	if meta.Files[0].Meta.SeriesTitle != "Alpha Story" || meta.Files[0].Meta.NormalizedTitle != "alpha story" || meta.Files[0].Meta.Chapter != "10" {
+		t.Fatalf("unexpected file[0] meta: %+v", meta.Files[0].Meta)
+	}
+	if meta.Files[1].Meta.SeriesTitle != "Beta Tale" || meta.Files[1].Meta.NormalizedTitle != "beta tale" || meta.Files[1].Meta.Chapter != "42" {
+		t.Fatalf("unexpected file[1] meta: %+v", meta.Files[1].Meta)
+	}
+}

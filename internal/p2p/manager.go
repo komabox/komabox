@@ -1358,20 +1358,22 @@ func torrentFilesFromLive(hash string, t *torrent.Torrent) []store.TorrentFileRe
 	if t == nil || t.Info() == nil {
 		return nil
 	}
+	torrentName := t.Name()
 	files := t.Files()
 	recs := make([]store.TorrentFileRecord, 0, len(files))
 	for idx, f := range files {
 		rel := filepath.ToSlash(f.DisplayPath())
-		pm := nyaa.ParseTitle(filepath.Base(rel))
+		tf := nyaa.BuildTorrentFile(idx, rel, torrentName, f.Length())
 		recs = append(recs, store.TorrentFileRecord{
-			InfoHash:      hash,
-			FileIndex:     idx,
-			Path:          rel,
-			Size:          f.Length(),
-			ParsedVolume:  pm.Volume,
-			ParsedChapter: pm.Chapter,
-			GroupName:     pm.Group,
-			IsArchive:     pm.IsArchive,
+			InfoHash:         hash,
+			FileIndex:        idx,
+			Path:             rel,
+			Size:             f.Length(),
+			ParsedVolume:     tf.Meta.Volume,
+			ParsedChapter:    tf.Meta.Chapter,
+			GroupName:        tf.Meta.Group,
+			NormalizedSeries: tf.Meta.NormalizedTitle,
+			IsArchive:        tf.IsArchive,
 		})
 	}
 	return recs

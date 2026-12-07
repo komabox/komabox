@@ -179,12 +179,15 @@ func (s *Service) GetSeries(ctx context.Context, seriesID string) (SeriesDetail,
 	}
 
 	displayTitle := strings.Title(nyaaKey) //nolint:staticcheck // Simple fallback display casing when no torrent title exists.
+	fallbackTorrentTitle := ""
 	var genres []string
 	seenTag := make(map[string]struct{})
 	for _, t := range torrents {
 		pm := nyaa.ParseTitleWithCategory(t.Title, t.Category)
 		if pm.SeriesTitle != "" {
 			displayTitle = pm.SeriesTitle
+		} else if fallbackTorrentTitle == "" && strings.TrimSpace(t.Title) != "" {
+			fallbackTorrentTitle = strings.TrimSpace(t.Title)
 		}
 		if pm.Format != "" {
 			tag := strings.ToUpper(pm.Format)
@@ -199,6 +202,9 @@ func (s *Service) GetSeries(ctx context.Context, seriesID string) (SeriesDetail,
 				genres = append(genres, "Digital")
 			}
 		}
+	}
+	if displayTitle == strings.Title(nyaaKey) && fallbackTorrentTitle != "" { //nolint:staticcheck
+		displayTitle = fallbackTorrentTitle
 	}
 
 	cover := ""
@@ -243,6 +249,7 @@ func (s *Service) GetReleases(ctx context.Context, seriesID string, opts Release
 	}
 	discoverSort := normalizeDiscoverSort(opts.DiscoverSort)
 
+	targetNorms := s.buildTargetNorms(ctx, anilistID, nyaaKey, canonicalMeta)
 	torrents, err := s.findTorrentsForSeries(ctx, anilistID, nyaaKey, canonicalMeta, catFilter, discoverSort)
 	if err != nil {
 		return nil, err
@@ -297,7 +304,11 @@ func (s *Service) GetReleases(ctx context.Context, seriesID string, opts Release
 				expanded = append(expanded, item)
 			}
 		} else {
-			expanded = s.expandFilesToReleases(ctx, t, files, fileFallbackAvail, "")
+			var filterNorms map[string]struct{}
+			if _, matchesTitle := targetNorms[parseNormalizedTorrent(t).norm]; !matchesTitle {
+				filterNorms = targetNorms
+			}
+			expanded = s.expandFilesToReleases(ctx, t, files, fileFallbackAvail, "", filterNorms)
 		}
 
 		for _, item := range expanded {
@@ -646,14 +657,10 @@ func normalizeDiscoverSort(raw string) string {
 	return nyaa.NormalizeSort(s)
 }
 
-func (s *Service) findTorrentsForSeries(ctx context.Context, anilistID int, nyaaKey string, meta *metadata.SeriesMetadata, catFilter, discoverSort string) ([]store.TorrentRecord, error) {
+func (s *Service) buildTargetNorms(ctx context.Context, anilistID int, nyaaKey string, meta *metadata.SeriesMetadata) map[string]struct{} {
 	targetNorms := make(map[string]struct{})
-	var searchQuery string
-
 	if anilistID > 0 {
-		var mapped []string
-		if m, err := s.store.ListNormalizedTitlesForAniList(ctx, anilistID); err == nil {
-			mapped = m
+		if mapped, err := s.store.ListNormalizedTitlesForAniList(ctx, anilistID); err == nil {
 			for _, n := range mapped {
 				targetNorms[n] = struct{}{}
 			}
@@ -667,13 +674,29 @@ func (s *Service) findTorrentsForSeries(ctx context.Context, anilistID int, nyaa
 					targetNorms[n] = struct{}{}
 				}
 			}
+		}
+	} else if nyaaKey != "" {
+		targetNorms[nyaaKey] = struct{}{}
+	}
+	return targetNorms
+}
+
+func (s *Service) findTorrentsForSeries(ctx context.Context, anilistID int, nyaaKey string, meta *metadata.SeriesMetadata, catFilter, discoverSort string) ([]store.TorrentRecord, error) {
+	targetNorms := s.buildTargetNorms(ctx, anilistID, nyaaKey, meta)
+	var searchQuery string
+
+	if anilistID > 0 {
+		var mapped []string
+		if m, err := s.store.ListNormalizedTitlesForAniList(ctx, anilistID); err == nil {
+			mapped = m
+		}
+		if meta != nil {
 			searchQuery = meta.Title
 		}
 		if searchQuery == "" && len(mapped) > 0 {
 			searchQuery = mapped[0]
 		}
 	} else if nyaaKey != "" {
-		targetNorms[nyaaKey] = struct{}{}
 		searchQuery = nyaaKey
 	}
 
@@ -682,18 +705,20 @@ func (s *Service) findTorrentsForSeries(ctx context.Context, anilistID int, nyaa
 		return nil, err
 	}
 
+	seen := make(map[string]struct{})
 	match := func(recs []store.TorrentRecord) []store.TorrentRecord {
 		var out []store.TorrentRecord
-		seen := make(map[string]struct{})
+		localSeen := make(map[string]struct{})
 		for _, r := range recs {
-			if _, ok := seen[r.InfoHash]; ok {
+			if _, ok := localSeen[r.InfoHash]; ok {
 				continue
 			}
-			pm := nyaa.ParseTitleWithCategory(r.Title, r.Category)
-			if isDisregardedRelease(pm) {
+			pt := parseNormalizedTorrent(r)
+			if isDisregardedRelease(pt.meta) {
 				continue
 			}
-			if _, ok := targetNorms[pm.NormalizedTitle]; ok {
+			if _, ok := targetNorms[pt.norm]; ok {
+				localSeen[r.InfoHash] = struct{}{}
 				seen[r.InfoHash] = struct{}{}
 				out = append(out, r)
 			}
@@ -736,22 +761,45 @@ func (s *Service) findTorrentsForSeries(ctx context.Context, anilistID int, nyaa
 					combined := make([]store.TorrentRecord, 0, len(recs)+len(recent))
 					combined = append(combined, recs...)
 					combined = append(combined, recent...)
+					seen = make(map[string]struct{})
 					matched = match(combined)
-					if discoverSort == nyaa.SortSeeders {
-						sort.SliceStable(matched, func(i, j int) bool {
-							if matched[i].Seeders != matched[j].Seeders {
-								return matched[i].Seeders > matched[j].Seeders
-							}
-							return matched[i].PublishedAt > matched[j].PublishedAt
-						})
-					} else if discoverSort == nyaa.SortLatest {
-						sort.SliceStable(matched, func(i, j int) bool {
-							return matched[i].PublishedAt > matched[j].PublishedAt
-						})
-					}
 				}
 			}
 		}
+	}
+
+	// Include already-inspected multi-series/pack torrents containing files matching targetNorms.
+	if len(targetNorms) > 0 {
+		normList := make([]string, 0, len(targetNorms))
+		for n := range targetNorms {
+			normList = append(normList, n)
+		}
+		if fileMatched, err := s.store.ListTorrentsByFileNormalizedSeries(ctx, normList, recentTorrentWindow); err == nil {
+			for _, r := range fileMatched {
+				if _, ok := seen[r.InfoHash]; ok {
+					continue
+				}
+				pm := nyaa.ParseTitleWithCategory(r.Title, r.Category)
+				if isDisregardedRelease(pm) {
+					continue
+				}
+				seen[r.InfoHash] = struct{}{}
+				matched = append(matched, r)
+			}
+		}
+	}
+
+	if discoverSort == nyaa.SortSeeders {
+		sort.SliceStable(matched, func(i, j int) bool {
+			if matched[i].Seeders != matched[j].Seeders {
+				return matched[i].Seeders > matched[j].Seeders
+			}
+			return matched[i].PublishedAt > matched[j].PublishedAt
+		})
+	} else if discoverSort == nyaa.SortLatest {
+		sort.SliceStable(matched, func(i, j int) bool {
+			return matched[i].PublishedAt > matched[j].PublishedAt
+		})
 	}
 
 	return matched, nil
@@ -786,14 +834,15 @@ func (s *Service) ensureTorrentFiles(ctx context.Context, t store.TorrentRecord)
 	fileRecs := make([]store.TorrentFileRecord, 0, len(mi.Files))
 	for _, f := range mi.Files {
 		fileRecs = append(fileRecs, store.TorrentFileRecord{
-			InfoHash:      t.InfoHash,
-			FileIndex:     f.Index,
-			Path:          f.Path,
-			Size:          f.Size,
-			ParsedVolume:  f.Meta.Volume,
-			ParsedChapter: f.Meta.Chapter,
-			GroupName:     f.Meta.Group,
-			IsArchive:     f.IsArchive,
+			InfoHash:         t.InfoHash,
+			FileIndex:        f.Index,
+			Path:             f.Path,
+			Size:             f.Size,
+			ParsedVolume:     f.Meta.Volume,
+			ParsedChapter:    f.Meta.Chapter,
+			GroupName:        f.Meta.Group,
+			NormalizedSeries: f.Meta.NormalizedTitle,
+			IsArchive:        f.IsArchive,
 		})
 	}
 	if len(fileRecs) > 0 {
@@ -802,71 +851,68 @@ func (s *Service) ensureTorrentFiles(ctx context.Context, t store.TorrentRecord)
 	return fileRecs, nil
 }
 
-func (s *Service) expandFilesToReleases(ctx context.Context, t store.TorrentRecord, files []store.TorrentFileRecord, avail, tier string) []ReleaseItem {
-	torrentMeta := nyaa.ParseTitleWithCategory(t.Title, t.Category)
-	var items []ReleaseItem
+var nonSeriesFolderNorms = map[string]bool{
+	"extra": true, "extras": true, "bonus": true, "omake": true,
+	"special": true, "specials": true, "cover": true, "covers": true,
+	"art": true, "artbook": true, "artbooks": true,
+}
 
-	// Track loose image directories so multiple images in one folder become a single readable release.
-	type dirBucket struct {
-		dir      string
-		size     int64
-		count    int
-		firstIdx int
+func (s *Service) expandFilesToReleases(
+	ctx context.Context,
+	t store.TorrentRecord,
+	files []store.TorrentFileRecord,
+	avail, tier string,
+	filterNorms map[string]struct{},
+) []ReleaseItem {
+	torrentMeta := nyaa.ParseTitleWithCategory(t.Title, t.Category)
+	rootHint := ""
+	if torrentMeta.SeriesTitle != "" {
+		rootHint = t.Title
 	}
+
+	type archiveEntry struct {
+		file       store.TorrentFileRecord
+		fileMeta   nyaa.ReleaseMeta
+		seriesName string
+		seriesNorm string
+		dirGroup   string
+	}
+	type dirBucket struct {
+		dir        string
+		size       int64
+		count      int
+		firstIdx   int
+		meta       nyaa.ReleaseMeta
+		seriesName string
+		seriesNorm string
+		dirGroup   string
+	}
+
+	var archives []archiveEntry
 	dirs := make(map[string]*dirBucket)
 	var dirOrder []string
+	distinctNorms := make(map[string]struct{})
+
+	recordNorm := func(norm string) {
+		if norm != "" && !nonSeriesFolderNorms[norm] {
+			distinctNorms[norm] = struct{}{}
+		}
+	}
 
 	for _, f := range files {
 		if f.IsArchive {
 			fileMeta := nyaa.ParseTitle(path.Base(f.Path))
-			var dirGroup string
-			if dir := path.Base(path.Dir(f.Path)); dir != "." && dir != "/" {
-				dirGroup = nyaa.ParseTitle(dir).Group
+			seriesName, seriesNorm, dirGroup := nyaa.ResolvePathSeriesMeta(f.Path, rootHint, fileMeta)
+			if seriesNorm == "" && f.NormalizedSeries != "" {
+				seriesNorm = f.NormalizedSeries
 			}
-			group := firstNonEmpty(fileMeta.Group, dirGroup, torrentMeta.Group, f.GroupName)
-			edition := firstNonEmpty(fileMeta.Edition, torrentMeta.Edition)
-			vol := firstNonEmpty(f.ParsedVolume, fileMeta.Volume)
-			chap := firstNonEmpty(f.ParsedChapter, fileMeta.Chapter)
-			if vol == "" && chap == "" && !torrentMeta.IsBatch {
-				vol = torrentMeta.Volume
-				chap = torrentMeta.Chapter
-			}
-
-			tok, err := EncodeReleaseToken(ReleaseTokenPayload{
-				InfoHash:  t.InfoHash,
-				FileIndex: f.FileIndex,
-				Torrent:   t.Title,
-			})
-			if err != nil {
-				continue
-			}
-
-			itemAvail, itemTier, itemProg := s.resolveReleaseAvailability(ctx, t.InfoHash, f.FileIndex, "", avail, tier)
-			items = append(items, ReleaseItem{
-				ReleaseToken:     tok,
-				NyaaID:           t.NyaaID,
-				InfoHash:         t.InfoHash,
-				FileIndex:        f.FileIndex,
-				FilePath:         f.Path,
-				Title:            formatReleaseTitle(path.Base(f.Path), vol, chap, edition, group),
-				TorrentTitle:     t.Title,
-				Group:            group,
-				Edition:          edition,
-				Volume:           vol,
-				Chapter:          chap,
-				VolumeNumber:     parseNumberOrNegOne(vol),
-				ChapterNumber:    chapterNumberForRelease(vol, chap),
-				Category:         t.Category,
-				Size:             f.Size,
-				TorrentSize:      t.Size,
-				Seeders:          t.Seeders,
-				Leechers:         t.Leechers,
-				Completed:        t.Completed,
-				PublishedAt:      t.PublishedAt,
-				Availability:     itemAvail,
-				DownloadProgress: itemProg,
-				StorageTier:      itemTier,
-				Format:           strings.TrimPrefix(strings.ToLower(path.Ext(f.Path)), "."),
+			recordNorm(seriesNorm)
+			archives = append(archives, archiveEntry{
+				file:       f,
+				fileMeta:   fileMeta,
+				seriesName: seriesName,
+				seriesNorm: seriesNorm,
+				dirGroup:   dirGroup,
 			})
 			continue
 		}
@@ -875,7 +921,25 @@ func (s *Service) expandFilesToReleases(ctx context.Context, t store.TorrentReco
 			dir := path.Dir(f.Path)
 			b, ok := dirs[dir]
 			if !ok {
-				b = &dirBucket{dir: dir, firstIdx: f.FileIndex}
+				label := dir
+				if label == "." || label == "" {
+					label = t.Title
+				}
+				pm := nyaa.ParseTitle(path.Base(label))
+				seriesName, seriesNorm, dirGroup := nyaa.ResolvePathSeriesMeta(dir+"/page.jpg", rootHint, pm)
+				if dir == "." || dir == "" {
+					seriesName = torrentMeta.SeriesTitle
+					seriesNorm = torrentMeta.NormalizedTitle
+				}
+				recordNorm(seriesNorm)
+				b = &dirBucket{
+					dir:        dir,
+					firstIdx:   f.FileIndex,
+					meta:       pm,
+					seriesName: seriesName,
+					seriesNorm: seriesNorm,
+					dirGroup:   dirGroup,
+				}
 				dirs[dir] = b
 				dirOrder = append(dirOrder, dir)
 			}
@@ -884,17 +948,94 @@ func (s *Service) expandFilesToReleases(ctx context.Context, t store.TorrentReco
 		}
 	}
 
+	isMultiSeries := torrentMeta.SeriesTitle == "" || len(distinctNorms) > 1
+	includeSeriesTitle := isMultiSeries && len(filterNorms) == 0
+
+	var items []ReleaseItem
+	for _, ae := range archives {
+		if len(filterNorms) > 0 {
+			if _, ok := filterNorms[ae.seriesNorm]; !ok {
+				continue
+			}
+		}
+
+		f := ae.file
+		fileMeta := ae.fileMeta
+		group := firstNonEmpty(fileMeta.Group, ae.dirGroup, torrentMeta.Group, f.GroupName)
+		edition := firstNonEmpty(fileMeta.Edition, torrentMeta.Edition)
+		vol := firstNonEmpty(f.ParsedVolume, fileMeta.Volume)
+		chap := firstNonEmpty(f.ParsedChapter, fileMeta.Chapter)
+		if vol == "" && chap == "" && !torrentMeta.IsBatch && !isMultiSeries {
+			vol = torrentMeta.Volume
+			chap = torrentMeta.Chapter
+		}
+
+		tok, err := EncodeReleaseToken(ReleaseTokenPayload{
+			InfoHash:  t.InfoHash,
+			FileIndex: f.FileIndex,
+			Torrent:   t.Title,
+		})
+		if err != nil {
+			continue
+		}
+
+		titleSeries := ""
+		if includeSeriesTitle {
+			titleSeries = ae.seriesName
+		}
+		title := formatMultiSeriesReleaseTitle(path.Base(f.Path), titleSeries, ae.seriesNorm, vol, chap, edition, group)
+
+		itemAvail, itemTier, itemProg := s.resolveReleaseAvailability(ctx, t.InfoHash, f.FileIndex, "", avail, tier)
+		items = append(items, ReleaseItem{
+			ReleaseToken:     tok,
+			NyaaID:           t.NyaaID,
+			InfoHash:         t.InfoHash,
+			FileIndex:        f.FileIndex,
+			FilePath:         f.Path,
+			SeriesTitle:      titleSeries,
+			Title:            title,
+			TorrentTitle:     t.Title,
+			Group:            group,
+			Edition:          edition,
+			Volume:           vol,
+			Chapter:          chap,
+			VolumeNumber:     parseNumberOrNegOne(vol),
+			ChapterNumber:    chapterNumberForRelease(vol, chap),
+			Category:         t.Category,
+			Size:             f.Size,
+			TorrentSize:      t.Size,
+			Seeders:          t.Seeders,
+			Leechers:         t.Leechers,
+			Completed:        t.Completed,
+			PublishedAt:      t.PublishedAt,
+			Availability:     itemAvail,
+			DownloadProgress: itemProg,
+			StorageTier:      itemTier,
+			Format:           strings.TrimPrefix(strings.ToLower(path.Ext(f.Path)), "."),
+		})
+	}
+
 	for _, dir := range dirOrder {
 		b := dirs[dir]
+		if len(filterNorms) > 0 {
+			if _, ok := filterNorms[b.seriesNorm]; !ok {
+				continue
+			}
+		}
+
 		label := dir
 		if label == "." || label == "" {
 			label = t.Title
 		}
-		pm := nyaa.ParseTitle(path.Base(label))
-		group := firstNonEmpty(pm.Group, torrentMeta.Group)
+		pm := b.meta
+		group := firstNonEmpty(pm.Group, b.dirGroup, torrentMeta.Group)
 		edition := firstNonEmpty(pm.Edition, torrentMeta.Edition)
-		vol := firstNonEmpty(pm.Volume, torrentMeta.Volume)
-		chap := firstNonEmpty(pm.Chapter, torrentMeta.Chapter)
+		vol := pm.Volume
+		chap := pm.Chapter
+		if !isMultiSeries {
+			vol = firstNonEmpty(vol, torrentMeta.Volume)
+			chap = firstNonEmpty(chap, torrentMeta.Chapter)
+		}
 
 		tok, err := EncodeReleaseToken(ReleaseTokenPayload{
 			InfoHash:  t.InfoHash,
@@ -905,6 +1046,13 @@ func (s *Service) expandFilesToReleases(ctx context.Context, t store.TorrentReco
 		if err != nil {
 			continue
 		}
+
+		titleSeries := ""
+		if includeSeriesTitle {
+			titleSeries = b.seriesName
+		}
+		title := fmt.Sprintf("%s (%d pages)", formatMultiSeriesReleaseTitle(path.Base(label), titleSeries, b.seriesNorm, vol, chap, edition, group), b.count)
+
 		itemAvail, itemTier, itemProg := s.resolveReleaseAvailability(ctx, t.InfoHash, b.firstIdx, b.dir, avail, tier)
 		items = append(items, ReleaseItem{
 			ReleaseToken:     tok,
@@ -912,7 +1060,8 @@ func (s *Service) expandFilesToReleases(ctx context.Context, t store.TorrentReco
 			InfoHash:         t.InfoHash,
 			FileIndex:        b.firstIdx,
 			FilePath:         b.dir,
-			Title:            fmt.Sprintf("%s (%d pages)", formatReleaseTitle(path.Base(label), vol, chap, edition, group), b.count),
+			SeriesTitle:      titleSeries,
+			Title:            title,
 			TorrentTitle:     t.Title,
 			Group:            group,
 			Edition:          edition,
@@ -938,6 +1087,20 @@ func (s *Service) expandFilesToReleases(ctx context.Context, t store.TorrentReco
 	// or image directories (e.g. an EPUB-only light novel torrent), return empty instead of falling
 	// back to releaseFromTorrentOnly.
 	return items
+}
+
+func formatMultiSeriesReleaseTitle(fallback, seriesTitle, seriesNorm, vol, chap, edition, group string) string {
+	base := formatReleaseTitle(fallback, vol, chap, edition, group)
+	if seriesTitle == "" {
+		return base
+	}
+	if vol != "" || chap != "" || edition != "" {
+		return seriesTitle + " — " + base
+	}
+	if seriesNorm != "" && strings.Contains(nyaa.NormalizeTitle(base), seriesNorm) {
+		return base
+	}
+	return seriesTitle + " — " + base
 }
 
 func isDisregardedRelease(pm nyaa.ReleaseMeta) bool {
@@ -1043,6 +1206,15 @@ func availabilityRank(avail string) int {
 func sortReleases(items []ReleaseItem) {
 	sort.SliceStable(items, func(i, j int) bool {
 		a, b := items[i], items[j]
+		if a.SeriesTitle != b.SeriesTitle {
+			if a.SeriesTitle == "" || b.SeriesTitle == "" {
+				return a.SeriesTitle != ""
+			}
+			la, lb := strings.ToLower(a.SeriesTitle), strings.ToLower(b.SeriesTitle)
+			if la != lb {
+				return la < lb
+			}
+		}
 		if a.ChapterNumber != b.ChapterNumber {
 			return a.ChapterNumber > b.ChapterNumber
 		}

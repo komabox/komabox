@@ -33,14 +33,15 @@ type TorrentRecord struct {
 
 // TorrentFileRecord represents a single file inside a multi-file or single-file torrent.
 type TorrentFileRecord struct {
-	InfoHash      string `json:"infoHash"`
-	FileIndex     int    `json:"fileIndex"`
-	Path          string `json:"path"`
-	Size          int64  `json:"size"`
-	ParsedVolume  string `json:"parsedVolume"`
-	ParsedChapter string `json:"parsedChapter"`
-	GroupName     string `json:"groupName"`
-	IsArchive     bool   `json:"isArchive"`
+	InfoHash         string `json:"infoHash"`
+	FileIndex        int    `json:"fileIndex"`
+	Path             string `json:"path"`
+	Size             int64  `json:"size"`
+	ParsedVolume     string `json:"parsedVolume"`
+	ParsedChapter    string `json:"parsedChapter"`
+	GroupName        string `json:"groupName"`
+	NormalizedSeries string `json:"normalizedSeries,omitempty"`
+	IsArchive        bool   `json:"isArchive"`
 }
 
 // NyaaQueryCache stores cached Nyaa search/browse page results.
@@ -197,6 +198,7 @@ CREATE TABLE IF NOT EXISTS torrent_files (
 	parsed_volume TEXT NOT NULL DEFAULT '',
 	parsed_chapter TEXT NOT NULL DEFAULT '',
 	group_name TEXT NOT NULL DEFAULT '',
+	normalized_series TEXT NOT NULL DEFAULT '',
 	is_archive INTEGER NOT NULL DEFAULT 0,
 	PRIMARY KEY (info_hash, file_index),
 	FOREIGN KEY (info_hash) REFERENCES torrents(info_hash) ON DELETE CASCADE
@@ -272,18 +274,35 @@ CREATE TABLE IF NOT EXISTS series_discovery (
 	if err != nil {
 		return fmt.Errorf("run sqlite migrations: %w", err)
 	}
-	if err := s.ensureP2PColumns(); err != nil {
+	if err := s.ensureTableColumns("p2p_torrents", []columnMigration{
+		{"storage_tier", `ALTER TABLE p2p_torrents ADD COLUMN storage_tier TEXT NOT NULL DEFAULT 'cache'`},
+		{"storage_path", `ALTER TABLE p2p_torrents ADD COLUMN storage_path TEXT NOT NULL DEFAULT ''`},
+		{"external", `ALTER TABLE p2p_torrents ADD COLUMN external INTEGER NOT NULL DEFAULT 0`},
+	}); err != nil {
 		return fmt.Errorf("migrate p2p_torrents columns: %w", err)
+	}
+	if err := s.ensureTableColumns("torrent_files", []columnMigration{
+		{"normalized_series", `ALTER TABLE torrent_files ADD COLUMN normalized_series TEXT NOT NULL DEFAULT ''`},
+	}); err != nil {
+		return fmt.Errorf("migrate torrent_files columns: %w", err)
 	}
 	if _, err := s.db.Exec(`CREATE INDEX IF NOT EXISTS idx_p2p_torrents_lru ON p2p_torrents(storage_tier, pinned, last_accessed_at)`); err != nil {
 		return fmt.Errorf("create p2p lru index: %w", err)
 	}
+	if _, err := s.db.Exec(`CREATE INDEX IF NOT EXISTS idx_torrent_files_norm_series ON torrent_files(normalized_series)`); err != nil {
+		return fmt.Errorf("create torrent_files normalized_series index: %w", err)
+	}
 	return nil
 }
 
-func (s *Store) ensureP2PColumns() error {
+type columnMigration struct {
+	col string
+	sql string
+}
+
+func (s *Store) ensureTableColumns(table string, alterStmts []columnMigration) error {
 	existing := make(map[string]bool)
-	rows, err := s.db.Query(`PRAGMA table_info(p2p_torrents)`)
+	rows, err := s.db.Query(`PRAGMA table_info(` + table + `)`)
 	if err != nil {
 		return err
 	}
@@ -303,14 +322,6 @@ func (s *Store) ensureP2PColumns() error {
 		return err
 	}
 
-	alterStmts := []struct {
-		col string
-		sql string
-	}{
-		{"storage_tier", `ALTER TABLE p2p_torrents ADD COLUMN storage_tier TEXT NOT NULL DEFAULT 'cache'`},
-		{"storage_path", `ALTER TABLE p2p_torrents ADD COLUMN storage_path TEXT NOT NULL DEFAULT ''`},
-		{"external", `ALTER TABLE p2p_torrents ADD COLUMN external INTEGER NOT NULL DEFAULT 0`},
-	}
 	for _, a := range alterStmts {
 		if !existing[a.col] {
 			if _, err := s.db.Exec(a.sql); err != nil {
@@ -537,8 +548,8 @@ func (s *Store) ReplaceTorrentFiles(ctx context.Context, infoHash string, files 
 
 	stmt, err := tx.PrepareContext(ctx, `
 INSERT INTO torrent_files (
-	info_hash, file_index, path, size, parsed_volume, parsed_chapter, group_name, is_archive
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+	info_hash, file_index, path, size, parsed_volume, parsed_chapter, group_name, normalized_series, is_archive
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 `)
 	if err != nil {
 		return fmt.Errorf("prepare insert torrent file: %w", err)
@@ -551,7 +562,7 @@ INSERT INTO torrent_files (
 			isArc = 1
 		}
 		if _, err := stmt.ExecContext(ctx,
-			hash, f.FileIndex, f.Path, f.Size, f.ParsedVolume, f.ParsedChapter, f.GroupName, isArc,
+			hash, f.FileIndex, f.Path, f.Size, f.ParsedVolume, f.ParsedChapter, f.GroupName, f.NormalizedSeries, isArc,
 		); err != nil {
 			return fmt.Errorf("insert torrent file %s#%d: %w", hash, f.FileIndex, err)
 		}
@@ -567,7 +578,7 @@ INSERT INTO torrent_files (
 func (s *Store) GetTorrentFiles(ctx context.Context, infoHash string) ([]TorrentFileRecord, error) {
 	hash := strings.ToLower(strings.TrimSpace(infoHash))
 	rows, err := s.db.QueryContext(ctx, `
-SELECT info_hash, file_index, path, size, parsed_volume, parsed_chapter, group_name, is_archive
+SELECT info_hash, file_index, path, size, parsed_volume, parsed_chapter, group_name, normalized_series, is_archive
 FROM torrent_files
 WHERE info_hash = ?
 ORDER BY file_index ASC
@@ -583,11 +594,55 @@ ORDER BY file_index ASC
 		var isArc int
 		if err := rows.Scan(
 			&rec.InfoHash, &rec.FileIndex, &rec.Path, &rec.Size,
-			&rec.ParsedVolume, &rec.ParsedChapter, &rec.GroupName, &isArc,
+			&rec.ParsedVolume, &rec.ParsedChapter, &rec.GroupName, &rec.NormalizedSeries, &isArc,
 		); err != nil {
 			return nil, fmt.Errorf("scan torrent file: %w", err)
 		}
 		rec.IsArchive = isArc != 0
+		out = append(out, rec)
+	}
+	return out, rows.Err()
+}
+
+// ListTorrentsByFileNormalizedSeries returns torrents that contain at least one file matching any normalized series key.
+func (s *Store) ListTorrentsByFileNormalizedSeries(ctx context.Context, norms []string, limit int) ([]TorrentRecord, error) {
+	if len(norms) == 0 {
+		return nil, nil
+	}
+	if limit <= 0 {
+		limit = 200
+	}
+	placeholders := make([]string, len(norms))
+	args := make([]any, 0, len(norms)+1)
+	for i, n := range norms {
+		placeholders[i] = "?"
+		args = append(args, n)
+	}
+	args = append(args, limit)
+	query := fmt.Sprintf(`
+SELECT t.info_hash, t.nyaa_id, t.title, t.raw_metainfo, t.category, t.size, t.size_label,
+       t.seeders, t.leechers, t.completed, t.published_at, t.updated_at
+FROM torrents t
+WHERE EXISTS (
+	SELECT 1 FROM torrent_files tf
+	WHERE tf.info_hash = t.info_hash AND tf.normalized_series IN (%s)
+)
+ORDER BY t.published_at DESC, t.updated_at DESC
+LIMIT ?
+`, strings.Join(placeholders, ","))
+
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []TorrentRecord
+	for rows.Next() {
+		rec, err := scanTorrentRecord(rows)
+		if err != nil {
+			return nil, err
+		}
 		out = append(out, rec)
 	}
 	return out, rows.Err()

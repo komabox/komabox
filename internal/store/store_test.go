@@ -344,3 +344,37 @@ func TestSeriesDiscoveryTracking(t *testing.T) {
 		t.Fatalf("expected series_discovery cleared on nyaa purge, got rec=%+v err=%v", rec, err)
 	}
 }
+
+func TestListTorrentsByFileNormalizedSeries(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "file-series.db"))
+	if err != nil {
+		t.Fatalf("Open failed: %v", err)
+	}
+	defer s.Close()
+
+	ctx := context.Background()
+	packHash := "aaaa1111aaaa1111aaaa1111aaaa1111aaaa1111"
+	otherHash := "bbbb2222bbbb2222bbbb2222bbbb2222bbbb2222"
+	if err := s.UpsertTorrents(ctx, []TorrentRecord{
+		{InfoHash: packHash, NyaaID: 2101, Title: "Weekly Sample Chapter Updates Week 49 2026", PublishedAt: 200},
+		{InfoHash: otherHash, NyaaID: 2102, Title: "Other Story Vol. 01", PublishedAt: 300},
+	}); err != nil {
+		t.Fatalf("UpsertTorrents failed: %v", err)
+	}
+	if err := s.ReplaceTorrentFiles(ctx, packHash, []TorrentFileRecord{
+		{InfoHash: packHash, FileIndex: 0, Path: "Alpha Story/c010.cbz", Size: 1024, ParsedChapter: "10", NormalizedSeries: "alpha story", IsArchive: true},
+		{InfoHash: packHash, FileIndex: 1, Path: "Beta Tale/c042.cbz", Size: 2048, ParsedChapter: "42", NormalizedSeries: "beta tale", IsArchive: true},
+	}); err != nil {
+		t.Fatalf("ReplaceTorrentFiles failed: %v", err)
+	}
+
+	gotFiles, err := s.GetTorrentFiles(ctx, packHash)
+	if err != nil || len(gotFiles) != 2 || gotFiles[1].NormalizedSeries != "beta tale" {
+		t.Fatalf("unexpected GetTorrentFiles: %+v err=%v", gotFiles, err)
+	}
+
+	matched, err := s.ListTorrentsByFileNormalizedSeries(ctx, []string{"beta tale"}, 10)
+	if err != nil || len(matched) != 1 || matched[0].InfoHash != packHash {
+		t.Fatalf("unexpected ListTorrentsByFileNormalizedSeries: %+v err=%v", matched, err)
+	}
+}

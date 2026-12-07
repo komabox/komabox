@@ -114,6 +114,7 @@ type ReleaseItem struct {
 	InfoHash      string  `json:"infoHash"`
 	FileIndex     int     `json:"fileIndex"`
 	FilePath      string  `json:"filePath,omitempty"`
+	SeriesTitle   string  `json:"seriesTitle,omitempty"`
 	Title         string  `json:"title"`
 	TorrentTitle  string  `json:"torrentTitle"`
 	Group         string  `json:"group,omitempty"`

@@ -56,6 +56,8 @@ struct ApiBrowseResponse {
 struct ApiRelease {
 	release_token: String,
 	#[serde(default)]
+	series_title: String,
+	#[serde(default)]
 	title: String,
 	#[serde(default)]
 	torrent_title: String,
@@ -301,11 +303,19 @@ impl Source for Komabox {
 					let chapter_number = (rel.chapter_number >= 0.0).then_some(rel.chapter_number);
 					let volume_number = (rel.volume_number >= 0.0).then_some(rel.volume_number);
 					let title = if chapter_number.is_some() || volume_number.is_some() {
-						// Aidoku already formats Vol./Ch. numbers and displays group in scanlators.
-						rel.title
+						// Aidoku already formats Vol./Ch. numbers and displays group in scanlators,
+						// so keep only series context (for multi-series packs) and/or loose-dir page count.
+						let page_hint = rel
+							.title
 							.rfind(" (")
 							.filter(|_| rel.title.ends_with(" pages)"))
-							.map(|idx| String::from(rel.title[idx + 2..rel.title.len() - 1].trim()))
+							.map(|idx| rel.title[idx + 2..rel.title.len() - 1].trim());
+						match (rel.series_title.is_empty(), page_hint) {
+							(false, Some(pages)) => Some(format!("{} ({pages})", rel.series_title)),
+							(false, None) => Some(rel.series_title),
+							(true, Some(pages)) => Some(String::from(pages)),
+							(true, None) => None,
+						}
 					} else if !rel.title.is_empty() {
 						Some(rel.title)
 					} else if !rel.torrent_title.is_empty() {

@@ -67,14 +67,15 @@ func (m *Manager) ScanPermanentStorage(ctx context.Context) (ScanResult, error) 
 		var fileRecs []store.TorrentFileRecord
 		for _, f := range mi.Files {
 			fileRecs = append(fileRecs, store.TorrentFileRecord{
-				InfoHash:      mi.InfoHash,
-				FileIndex:     f.Index,
-				Path:          f.Path,
-				Size:          f.Size,
-				ParsedVolume:  f.Meta.Volume,
-				ParsedChapter: f.Meta.Chapter,
-				GroupName:     f.Meta.Group,
-				IsArchive:     f.IsArchive,
+				InfoHash:         mi.InfoHash,
+				FileIndex:        f.Index,
+				Path:             f.Path,
+				Size:             f.Size,
+				ParsedVolume:     f.Meta.Volume,
+				ParsedChapter:    f.Meta.Chapter,
+				GroupName:        f.Meta.Group,
+				NormalizedSeries: f.Meta.NormalizedTitle,
+				IsArchive:        f.IsArchive,
 			})
 		}
 		if len(fileRecs) > 0 {
@@ -203,19 +204,21 @@ func scanLocalEntryFiles(infoHash, fullPath string, isDir bool) ([]store.Torrent
 		if err != nil {
 			return nil, 0
 		}
-		pm := nyaa.ParseTitle(filepath.Base(fullPath))
+		f := nyaa.BuildTorrentFile(0, filepath.Base(fullPath), filepath.Base(fullPath), st.Size())
 		return []store.TorrentFileRecord{{
-			InfoHash:      infoHash,
-			FileIndex:     0,
-			Path:          filepath.Base(fullPath),
-			Size:          st.Size(),
-			ParsedVolume:  pm.Volume,
-			ParsedChapter: pm.Chapter,
-			GroupName:     pm.Group,
-			IsArchive:     pm.IsArchive,
+			InfoHash:         infoHash,
+			FileIndex:        0,
+			Path:             f.Path,
+			Size:             f.Size,
+			ParsedVolume:     f.Meta.Volume,
+			ParsedChapter:    f.Meta.Chapter,
+			GroupName:        f.Meta.Group,
+			NormalizedSeries: f.Meta.NormalizedTitle,
+			IsArchive:        f.IsArchive,
 		}}, st.Size()
 	}
 
+	rootName := filepath.Base(fullPath)
 	var recs []store.TorrentFileRecord
 	var total int64
 	idx := 0
@@ -228,24 +231,25 @@ func scanLocalEntryFiles(infoHash, fullPath string, isDir bool) ([]store.Torrent
 			return nil
 		}
 		slashRel := filepath.ToSlash(rel)
-		pm := nyaa.ParseTitle(d.Name())
-		if !pm.IsArchive && !nyaa.IsImagePath(slashRel) {
-			return nil
-		}
 		info, statErr := d.Info()
 		if statErr != nil {
 			return nil
 		}
-		total += info.Size()
+		f := nyaa.BuildTorrentFile(idx, slashRel, rootName, info.Size())
+		if !f.IsArchive && !f.IsImage {
+			return nil
+		}
+		total += f.Size
 		recs = append(recs, store.TorrentFileRecord{
-			InfoHash:      infoHash,
-			FileIndex:     idx,
-			Path:          slashRel,
-			Size:          info.Size(),
-			ParsedVolume:  pm.Volume,
-			ParsedChapter: pm.Chapter,
-			GroupName:     pm.Group,
-			IsArchive:     pm.IsArchive,
+			InfoHash:         infoHash,
+			FileIndex:        idx,
+			Path:             slashRel,
+			Size:             f.Size,
+			ParsedVolume:     f.Meta.Volume,
+			ParsedChapter:    f.Meta.Chapter,
+			GroupName:        f.Meta.Group,
+			NormalizedSeries: f.Meta.NormalizedTitle,
+			IsArchive:        f.IsArchive,
 		})
 		idx++
 		return nil

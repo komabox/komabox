@@ -798,3 +798,108 @@ func TestSeriesNeedsDiscoveryLifecycle(t *testing.T) {
 		t.Fatalf("expected NeedsDiscovery=true after search TTL expiry + browse, got %+v err=%v", detail, err)
 	}
 }
+
+func buildNestedBatchTorrentBytes(rootName string, paths ...[]string) []byte {
+	list := "l"
+	for _, parts := range paths {
+		pathList := "l"
+		for _, p := range parts {
+			pathList += bstr(p)
+		}
+		pathList += "e"
+		list += "d6:lengthi1024e4:path" + pathList + "e"
+	}
+	list += "e"
+	pieces := "01234567890123456789"
+	return []byte("d4:infod5:files" + list + "4:name" + bstr(rootName) + "12:piece lengthi262144e6:pieces" + bstr(pieces) + "ee")
+}
+
+func TestMultiSeriesWeeklyPackExpansionAndCrossSeriesMatching(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "weekly-pack.db"))
+	if err != nil {
+		t.Fatalf("Open store failed: %v", err)
+	}
+	defer st.Close()
+
+	const packTitle = "Weekly Sample Chapter Updates Week 49 2026"
+	const packHash = "abcdef0123456789abcdef0123456789abcdef01"
+	const htmlPage = `<!doctype html><html><body>
+<table class="table torrent-list"><tbody>
+	<tr>
+		<td><a href="/?c=3_1"></a></td>
+		<td colspan="2"><a href="/view/2194">` + packTitle + `</a></td>
+		<td><a href="/download/2194.torrent">dl</a><a href="magnet:?xt=urn:btih:` + packHash + `">m</a></td>
+		<td>40.0 MiB</td><td data-timestamp="1700001000">2026-12-07 12:00</td><td>25</td><td>3</td><td>100</td>
+	</tr>
+</tbody></table></body></html>`
+
+	packTorrent := buildNestedBatchTorrentBytes(
+		packTitle,
+		[]string{"Beta Tale", "Ch. 042.cbz"},
+		[]string{"Alpha Story", "Alpha Story c010.cbz"},
+		[]string{"Gamma Saga", "Vol. 01", "c005.cbz"},
+	)
+
+	httpClient := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			switch r.URL.Path {
+			case "/download/2194.torrent":
+				return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewReader(packTorrent))}, nil
+			default:
+				return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewBufferString(htmlPage))}, nil
+			}
+		}),
+	}
+
+	nyaaClient := nyaa.NewClient("https://mirror.example.test", "komabox-test/0.1", httpClient)
+	betaMeta := metadata.SeriesMetadata{AniListID: 777, Title: "Beta Tale"}
+	enricher := &fakeEnricher{
+		byTitle: map[string]metadata.SeriesMetadata{"beta tale": betaMeta},
+		byID:    map[int]metadata.SeriesMetadata{777: betaMeta},
+	}
+
+	svc := NewService(st, nyaaClient, enricher)
+
+	// 1. Browse produces the nyaa:weekly-... series entry.
+	browseRes, err := svc.Browse(context.Background(), BrowseRequest{Category: nyaa.CategoryEnglish, Sort: nyaa.SortLatest, Page: 1})
+	if err != nil {
+		t.Fatalf("Browse failed: %v", err)
+	}
+	const wantPackID = "nyaa:weekly-sample-chapter-updates-week-49-2026"
+	if len(browseRes.Items) != 1 || browseRes.Items[0].ID != wantPackID {
+		t.Fatalf("unexpected browse items: %+v", browseRes.Items)
+	}
+
+	// 2. GetSeries on the weekly pack returns its full title cleanly.
+	packDetail, err := svc.GetSeries(context.Background(), wantPackID)
+	if err != nil || packDetail.Title != packTitle {
+		t.Fatalf("unexpected pack detail: %+v err=%v", packDetail, err)
+	}
+
+	// 3. GetReleases on the weekly pack expands all nested .cbz files with series names and alphabetical grouping.
+	packReleases, err := svc.GetReleases(context.Background(), wantPackID, ReleasesOptions{UncachedPolicy: "p2p"})
+	if err != nil {
+		t.Fatalf("GetReleases on pack failed: %v", err)
+	}
+	if len(packReleases) != 3 {
+		t.Fatalf("expected 3 expanded releases, got %d: %+v", len(packReleases), packReleases)
+	}
+	if packReleases[0].SeriesTitle != "Alpha Story" || packReleases[0].Title != "Alpha Story — Ch. 10" {
+		t.Fatalf("unexpected release[0]: %+v", packReleases[0])
+	}
+	if packReleases[1].SeriesTitle != "Beta Tale" || packReleases[1].Title != "Beta Tale — Ch. 42" {
+		t.Fatalf("unexpected release[1]: %+v", packReleases[1])
+	}
+	if packReleases[2].SeriesTitle != "Gamma Saga" || packReleases[2].Title != "Gamma Saga — Ch. 5" {
+		t.Fatalf("unexpected release[2]: %+v", packReleases[2])
+	}
+
+	// 4. Individual manga page surfaces only its own chapter from the inspected pack without repeating its own series name.
+	betaReleases, err := svc.GetReleases(context.Background(), "al:777", ReleasesOptions{UncachedPolicy: "p2p"})
+	if err != nil {
+		t.Fatalf("GetReleases for al:777 failed: %v", err)
+	}
+	if len(betaReleases) != 1 || betaReleases[0].Chapter != "42" || betaReleases[0].Title != "Ch. 42" || betaReleases[0].SeriesTitle != "" {
+		t.Fatalf("unexpected al:777 releases from pack: %+v", betaReleases)
+	}
+}

@@ -69,41 +69,68 @@ func DecodeMetainfo(data []byte) (*Metainfo, error) {
 			}
 			size := getBencodeInt(entry.dict, "length")
 			meta.TotalSize += size
-			meta.Files = append(meta.Files, buildTorrentFile(idx, relPath, name, size))
+			meta.Files = append(meta.Files, BuildTorrentFile(idx, relPath, name, size))
 			idx++
 		}
 	} else {
 		size := getBencodeInt(info, "length")
 		meta.TotalSize = size
 		if name != "" {
-			meta.Files = []TorrentFile{buildTorrentFile(0, name, name, size)}
+			meta.Files = []TorrentFile{BuildTorrentFile(0, name, name, size)}
 		}
 	}
 
 	return meta, nil
 }
 
-func buildTorrentFile(idx int, relPath, torrentName string, size int64) TorrentFile {
+// ResolvePathSeriesMeta resolves series title, normalized key, and release group from a file path,
+// walking ancestor directories and falling back to the torrent root name when needed.
+func ResolvePathSeriesMeta(relPath, torrentName string, fileMeta ReleaseMeta) (seriesTitle, normalizedTitle, group string) {
+	seriesTitle = fileMeta.SeriesTitle
+	normalizedTitle = fileMeta.NormalizedTitle
+	group = fileMeta.Group
+
+	base := path.Base(relPath)
+	for d := path.Dir(relPath); d != "." && d != "/" && d != ""; d = path.Dir(d) {
+		dir := path.Base(d)
+		if dir == "." || dir == "/" || dir == "" {
+			continue
+		}
+		parentMeta := ParseTitle(dir)
+		if group == "" && parentMeta.Group != "" {
+			group = parentMeta.Group
+		}
+		if seriesTitle == "" && parentMeta.SeriesTitle != "" {
+			seriesTitle = parentMeta.SeriesTitle
+			normalizedTitle = parentMeta.NormalizedTitle
+		}
+		if seriesTitle != "" && group != "" {
+			break
+		}
+	}
+
+	if seriesTitle == "" && torrentName != "" && torrentName != base {
+		rootMeta := ParseTitle(torrentName)
+		seriesTitle = rootMeta.SeriesTitle
+		normalizedTitle = rootMeta.NormalizedTitle
+		if group == "" {
+			group = rootMeta.Group
+		}
+	}
+	return seriesTitle, normalizedTitle, group
+}
+
+// BuildTorrentFile parses a torrent entry path into a TorrentFile enriched with parent directory context.
+func BuildTorrentFile(idx int, relPath, torrentName string, size int64) TorrentFile {
 	base := path.Base(relPath)
 	parsed := ParseTitle(base)
-	// If filename lacks series context (e.g. "v01.cbz"), enrich series title from parent folder or torrent name.
+	series, norm, grp := ResolvePathSeriesMeta(relPath, torrentName, parsed)
 	if parsed.SeriesTitle == "" {
-		dir := path.Base(path.Dir(relPath))
-		if dir != "." && dir != "/" && dir != "" {
-			parentMeta := ParseTitle(dir)
-			parsed.SeriesTitle = parentMeta.SeriesTitle
-			parsed.NormalizedTitle = parentMeta.NormalizedTitle
-			if parsed.Group == "" {
-				parsed.Group = parentMeta.Group
-			}
-		} else if torrentName != "" && torrentName != base {
-			rootMeta := ParseTitle(torrentName)
-			parsed.SeriesTitle = rootMeta.SeriesTitle
-			parsed.NormalizedTitle = rootMeta.NormalizedTitle
-			if parsed.Group == "" {
-				parsed.Group = rootMeta.Group
-			}
-		}
+		parsed.SeriesTitle = series
+		parsed.NormalizedTitle = norm
+	}
+	if parsed.Group == "" {
+		parsed.Group = grp
 	}
 	return TorrentFile{
 		Index:     idx,

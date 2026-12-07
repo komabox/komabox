@@ -543,32 +543,28 @@ func (s *Service) resolveSeriesForTitle(ctx context.Context, rawSeriesTitle, nor
 	}
 }
 
+func metadataFromCache(cached *store.MetadataRecord) metadata.SeriesMetadata {
+	return metadata.SeriesMetadata{
+		AniListID:   cached.AniListID,
+		Title:       cached.Title,
+		AltTitles:   cached.AltTitles,
+		CoverURL:    cached.CoverURL,
+		Description: metadata.NormalizeDescription(cached.Description),
+		Genres:      cached.Genres,
+		Status:      cached.Status,
+	}
+}
+
 func (s *Service) loadOrFetchAniList(ctx context.Context, anilistID int) (metadata.SeriesMetadata, error) {
 	now := s.nowFn()
 	cached, expired, err := s.store.GetMetadata(ctx, anilistID, now)
 	if !config.CacheBypassFromContext(ctx) && err == nil && cached != nil && !expired {
-		return metadata.SeriesMetadata{
-			AniListID:   cached.AniListID,
-			Title:       cached.Title,
-			AltTitles:   cached.AltTitles,
-			CoverURL:    cached.CoverURL,
-			Description: cached.Description,
-			Genres:      cached.Genres,
-			Status:      cached.Status,
-		}, nil
+		return metadataFromCache(cached), nil
 	}
 
 	if s.enricher == nil {
 		if cached != nil {
-			return metadata.SeriesMetadata{
-				AniListID:   cached.AniListID,
-				Title:       cached.Title,
-				AltTitles:   cached.AltTitles,
-				CoverURL:    cached.CoverURL,
-				Description: cached.Description,
-				Genres:      cached.Genres,
-				Status:      cached.Status,
-			}, nil
+			return metadataFromCache(cached), nil
 		}
 		return metadata.SeriesMetadata{}, fmt.Errorf("metadata %d unavailable", anilistID)
 	}
@@ -577,15 +573,7 @@ func (s *Service) loadOrFetchAniList(ctx context.Context, anilistID int) (metada
 	if fetchErr != nil {
 		slog.Warn("anilist metadata fetch failed", "anilistId", anilistID, "usingStaleCache", cached != nil, "err", fetchErr)
 		if cached != nil {
-			return metadata.SeriesMetadata{
-				AniListID:   cached.AniListID,
-				Title:       cached.Title,
-				AltTitles:   cached.AltTitles,
-				CoverURL:    cached.CoverURL,
-				Description: cached.Description,
-				Genres:      cached.Genres,
-				Status:      cached.Status,
-			}, nil
+			return metadataFromCache(cached), nil
 		}
 		return metadata.SeriesMetadata{}, fetchErr
 	}

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Check, ChevronDown, ChevronUp, Copy, ExternalLink, Magnet } from "lucide-react";
+import { ChevronDown, ChevronUp, ExternalLink } from "lucide-react";
 import { availabilityBadgeTone, fmtBytes, fmtCategory, fmtDate } from "../lib/format";
 import type { ReleaseItem } from "../types/api";
 
@@ -98,11 +98,6 @@ export function groupReleasesByTorrent(
   return groups;
 }
 
-function buildMagnetURI(infoHash: string, title: string): string {
-  const dn = title ? `&dn=${encodeURIComponent(title)}` : "";
-  return `magnet:?xt=urn:btih:${infoHash}${dn}`;
-}
-
 interface TorrentGroupsListProps {
   groups: TorrentGroup[];
   highlightedRelease?: string;
@@ -123,7 +118,6 @@ export function TorrentGroupsList({
   renderFileActions,
 }: TorrentGroupsListProps) {
   const [expandedKeys, setExpandedKeys] = useState<Record<string, boolean>>({});
-  const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const highlightedRef = useRef<HTMLDivElement | null>(null);
   const didAutoScroll = useRef(false);
 
@@ -144,18 +138,6 @@ export function TorrentGroupsList({
     highlightedRef.current.scrollIntoView({ behavior: "smooth", block: "center" });
   }, [groups, expandedKeys, highlightedRelease]);
 
-  const copyValue = async (key: string, value: string) => {
-    try {
-      await navigator.clipboard.writeText(value);
-      setCopiedKey(key);
-      window.setTimeout(() => {
-        setCopiedKey((prev) => (prev === key ? null : prev));
-      }, 1800);
-    } catch {
-      // Ignore clipboard failure in restricted contexts.
-    }
-  };
-
   if (groups.length === 0) {
     return (
       <div className="rounded-lg border border-dashed border-slate-800 p-6 text-center text-sm text-slate-400">
@@ -172,9 +154,6 @@ export function TorrentGroupsList({
           g.downloadProgress && g.downloadProgress > 0
             ? Math.round(g.downloadProgress * 100)
             : null;
-        const magnet = g.infoHash ? buildMagnetURI(g.infoHash, g.torrentTitle) : "";
-        const hashCopied = copiedKey === `hash:${g.key}`;
-        const magnetCopied = copiedKey === `magnet:${g.key}`;
 
         return (
           <div
@@ -252,34 +231,6 @@ export function TorrentGroupsList({
                     Nyaa
                   </a>
                 )}
-                {showTorrentActions && magnet && (
-                  <button
-                    type="button"
-                    onClick={() => void copyValue(`magnet:${g.key}`, magnet)}
-                    className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs text-slate-200 hover:border-slate-500"
-                  >
-                    {magnetCopied ? (
-                      <Check className="h-3.5 w-3.5 text-emerald-400" />
-                    ) : (
-                      <Magnet className="h-3.5 w-3.5" />
-                    )}
-                    {magnetCopied ? "Copied Magnet" : "Magnet"}
-                  </button>
-                )}
-                {showTorrentActions && g.infoHash && (
-                  <button
-                    type="button"
-                    onClick={() => void copyValue(`hash:${g.key}`, g.infoHash)}
-                    className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs text-slate-200 hover:border-slate-500"
-                  >
-                    {hashCopied ? (
-                      <Check className="h-3.5 w-3.5 text-emerald-400" />
-                    ) : (
-                      <Copy className="h-3.5 w-3.5" />
-                    )}
-                    {hashCopied ? "Copied Hash" : "InfoHash"}
-                  </button>
-                )}
                 <button
                   type="button"
                   onClick={() =>
@@ -309,7 +260,7 @@ export function TorrentGroupsList({
             )}
 
             {isExpanded && (
-              <div className="mt-3 space-y-2 border-t border-slate-800/80 pt-3">
+              <div className="mt-2.5 space-y-1.5 border-t border-slate-800/80 pt-2.5">
                 {g.items.map((item) => {
                   const isHighlighted =
                     Boolean(highlightedRelease) && item.releaseToken === highlightedRelease;
@@ -324,16 +275,16 @@ export function TorrentGroupsList({
                     <div
                       key={item.releaseToken}
                       ref={isHighlighted ? highlightedRef : undefined}
-                      className={`rounded-lg border p-3 ${
+                      className={`rounded-lg border px-2.5 py-2 ${
                         isHighlighted
                           ? "border-indigo-400/80 bg-indigo-950/50 ring-1 ring-indigo-400/50"
                           : "border-slate-800/90 bg-slate-900/70"
                       }`}
                     >
                       <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
-                        <div className="min-w-0 flex-1 space-y-1">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="break-words text-xs font-semibold text-slate-100">
+                        <div className="min-w-0 flex-1 space-y-0.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="mr-0.5 break-words text-xs font-semibold text-slate-100">
                               {item.title}
                             </span>
                             {isHighlighted && (
@@ -341,9 +292,6 @@ export function TorrentGroupsList({
                                 Highlighted Release
                               </span>
                             )}
-                          </div>
-
-                          <div className="flex flex-wrap items-center gap-1.5">
                             <span
                               className={`rounded-full border px-2 py-0.5 text-[10px] font-medium ${availabilityBadgeTone(item.availability)}`}
                             >
@@ -395,7 +343,7 @@ export function TorrentGroupsList({
                       </div>
 
                       {item.availability === "downloading" && itemPct !== null && (
-                        <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+                        <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
                           <div
                             className="h-full bg-sky-500 transition-all"
                             style={{ width: `${itemPct}%` }}

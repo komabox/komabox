@@ -456,7 +456,7 @@ func toSeriesMetadata(m anilistMedia) SeriesMetadata {
 		Title:       title,
 		AltTitles:   alts,
 		CoverURL:    cover,
-		Description: strings.TrimSpace(m.Description),
+		Description: NormalizeDescription(m.Description),
 		Genres:      m.Genres,
 		Status:      strings.TrimSpace(m.Status),
 	}

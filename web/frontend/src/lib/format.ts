@@ -44,16 +44,93 @@ export function fmtCategory(cat?: string): string {
   }
 }
 
+function decodeBasicEntities(s: string): string {
+  return s
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&quot;/gi, "\"")
+    .replace(/&#0*39;|&apos;/gi, "'")
+    .replace(/&amp;/gi, "&");
+}
+
+function sanitizeDescriptionUrl(rawUrl: string): string {
+  const url = decodeBasicEntities(rawUrl).trim();
+  if (!url) return "";
+  if (url.startsWith("/") && !url.startsWith("//")) {
+    return `https://anilist.co${url}`;
+  }
+  if (/^https?:\/\//i.test(url)) {
+    return url;
+  }
+  return "";
+}
+
+function wrapInlineTag(rawInner: string, marker: string): string {
+  const inner = rawInner.replace(/\0/g, "\n");
+  if (!inner.trim()) return inner;
+  const lead = inner.match(/^[ \t]*/)?.[0] ?? "";
+  const tail = inner.match(/[ \t]*$/)?.[0] ?? "";
+  const core = inner.slice(lead.length, inner.length - tail.length);
+  const wrapped = core
+    .split("\n")
+    .map((line) => {
+      const lws = line.match(/^[ \t]*/)?.[0] ?? "";
+      const rws = line.match(/[ \t]*$/)?.[0] ?? "";
+      const lcore = line.slice(lws.length, line.length - rws.length);
+      return lcore ? `${lws}${marker}${lcore}${marker}${rws}` : line;
+    })
+    .join("\n");
+  return `${lead}${wrapped}${tail}`;
+}
+
+function convertInlineTags(s: string): string {
+  return s
+    .replace(/<(?:i|em)\b[^>]*>([\s\S]*?)<\/(?:i|em)>/gi, (_, inner: string) => wrapInlineTag(inner, "*"))
+    .replace(/<(?:b|strong)\b[^>]*>([\s\S]*?)<\/(?:b|strong)>/gi, (_, inner: string) => wrapInlineTag(inner, "**"))
+    .replace(/<(?:del|s|strike)\b[^>]*>([\s\S]*?)<\/(?:del|s|strike)>/gi, (_, inner: string) => wrapInlineTag(inner, "~~"))
+    .replace(/<code\b[^>]*>([\s\S]*?)<\/code>/gi, (_, inner: string) => wrapInlineTag(inner, "`"));
+}
+
 export function cleanDescription(raw?: string): string {
   if (!raw) return "";
-  return raw
-    .replace(/<br\s*\/?>/gi, "\n")
-    .replace(/<[^>]*>/g, "")
-    .replace(/&amp;/g, "&")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, "\"")
-    .replace(/&#039;/g, "'")
+  let s = raw
+    .replace(/\0/g, "")
+    .replace(/\r\n?/g, "\n")
+    .replace(/<br\s*\/?>/gi, "\0")
+    .replace(/<hr\s*\/?>/gi, "\n\n---\n\n");
+
+  s = convertInlineTags(s);
+  s = s.replace(
+    /<a\b[^>]*href\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))[^>]*>([\s\S]*?)<\/a>/gi,
+    (_, dq?: string, sq?: string, uq?: string, rawInner?: string) => {
+      const inner = (rawInner ?? "").replace(/\0/g, " ");
+      const safeUrl = sanitizeDescriptionUrl(dq ?? sq ?? uq ?? "");
+      if (!safeUrl) return inner;
+      const lead = inner.match(/^[ \t]*/)?.[0] ?? "";
+      const tail = inner.match(/[ \t]*$/)?.[0] ?? "";
+      const labelCore = inner.slice(lead.length, inner.length - tail.length).replace(/\n+/g, " ").trim();
+      const escapedLabel = (labelCore || safeUrl).replace(/\[/g, "\\[").replace(/\]/g, "\\]");
+      const escapedUrl = safeUrl.replace(/ /g, "%20").replace(/\(/g, "%28").replace(/\)/g, "%29");
+      return `${lead}[${escapedLabel}](${escapedUrl})${tail}`;
+    },
+  );
+  s = convertInlineTags(s);
+
+  s = s
+    .replace(/<\/?(?:p|div|blockquote|ul|ol|h[1-6])\b[^>]*>/gi, "\n\n")
+    .replace(/<li\b[^>]*>/gi, "\n- ")
+    .replace(/<\/li>/gi, "")
+    .replace(/<\/?[a-zA-Z][^>]*>/g, "");
+
+  s = decodeBasicEntities(s);
+
+  return s
+    .replace(/[ \t]*\0[ \t]*\n/g, "\n")
+    .replace(/\n[ \t]*\0[ \t]*/g, "\n")
+    .replace(/[ \t]*\0[ \t]*/g, "\n")
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
     .trim();
 }
 

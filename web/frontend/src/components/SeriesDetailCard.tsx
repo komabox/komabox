@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { cleanDescription } from "../lib/format";
 import type { SeriesDetail } from "../types/api";
+import { FormattedDescription } from "./FormattedDescription";
 
 interface SeriesDetailCardProps {
   detail: SeriesDetail | null;
@@ -93,7 +94,7 @@ export function SeriesDetailCard({
             )}
 
             {desc ? (
-              <p className="whitespace-pre-line text-sm leading-relaxed text-slate-300">{desc}</p>
+              <FormattedDescription text={desc} />
             ) : (
               <p className="text-xs text-slate-500">No description available.</p>
             )}

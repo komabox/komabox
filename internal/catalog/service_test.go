@@ -181,15 +181,16 @@ func TestBrowseGroupingAndLazyMultiVolumeExpansion(t *testing.T) {
 	if len(releases) != 3 {
 		t.Fatalf("expected 3 expanded releases (2 volumes + 1 chapter), got %d: %+v", len(releases), releases)
 	}
-	// Debrid cached release ranks ahead of p2p_seeded; volume-only releases keep ChapterNumber = -1.
+	// Newest chapter ranks first regardless of availability/seeders; volume-only releases keep
+	// ChapterNumber = -1 and follow numbered chapters, newest volume first.
 	if releases[0].Availability != AvailDebridCached || releases[0].ChapterNumber != 10 {
 		t.Fatalf("unexpected top release: %+v", releases[0])
 	}
-	if releases[1].Volume != "1" || releases[1].ChapterNumber != -1 || releases[2].Volume != "2" || releases[2].ChapterNumber != -1 {
+	if releases[1].Volume != "2" || releases[1].ChapterNumber != -1 || releases[2].Volume != "1" || releases[2].ChapterNumber != -1 {
 		t.Fatalf("unexpected volume releases: %+v %+v", releases[1], releases[2])
 	}
 
-	tok, err := DecodeReleaseToken(releases[1].ReleaseToken)
+	tok, err := DecodeReleaseToken(releases[2].ReleaseToken)
 	if err != nil || tok.InfoHash != "1111111111111111111111111111111111111111" || tok.FileIndex != 0 {
 		t.Fatalf("unexpected decoded token: %+v err=%v", tok, err)
 	}
@@ -225,14 +226,14 @@ func TestBrowseGroupingAndLazyMultiVolumeExpansion(t *testing.T) {
 	if err != nil || len(perFileReleases) != 3 {
 		t.Fatalf("unexpected per-file releases: %+v err=%v", perFileReleases, err)
 	}
-	if perFileReleases[0].Availability != AvailLocal || perFileReleases[0].FileIndex != 0 {
-		t.Fatalf("expected file 0 to rank first as local, got %+v", perFileReleases[0])
+	if perFileReleases[0].Availability != AvailDebridCached || perFileReleases[0].ChapterNumber != 10 {
+		t.Fatalf("expected chapter release first, got %+v", perFileReleases[0])
 	}
-	if perFileReleases[1].Availability != AvailDebridCached {
-		t.Fatalf("expected debrid release second, got %+v", perFileReleases[1])
+	if perFileReleases[1].Availability != AvailDownloading || perFileReleases[1].Volume != "2" || perFileReleases[1].DownloadProgress != 0.45 {
+		t.Fatalf("expected volume 2 second as downloading at 0.45, got %+v", perFileReleases[1])
 	}
-	if perFileReleases[2].Availability != AvailDownloading || perFileReleases[2].DownloadProgress != 0.45 {
-		t.Fatalf("expected file 1 third as downloading at 0.45, got %+v", perFileReleases[2])
+	if perFileReleases[2].Availability != AvailLocal || perFileReleases[2].Volume != "1" || perFileReleases[2].FileIndex != 0 {
+		t.Fatalf("expected volume 1 last as local, got %+v", perFileReleases[2])
 	}
 
 	// Hide policy keeps the completed local file from the downloading batch torrent, but hides incomplete file 1.
@@ -261,14 +262,52 @@ func TestBrowseGroupingAndLazyMultiVolumeExpansion(t *testing.T) {
 	if err != nil || len(partialSeedingReleases) != 3 {
 		t.Fatalf("unexpected partial seeding releases: %+v err=%v", partialSeedingReleases, err)
 	}
-	if partialSeedingReleases[0].Availability != AvailLocal || partialSeedingReleases[0].FileIndex != 0 {
-		t.Fatalf("expected file 0 local, got %+v", partialSeedingReleases[0])
+	if partialSeedingReleases[0].Availability != AvailDebridCached {
+		t.Fatalf("expected chapter release first, got %+v", partialSeedingReleases[0])
 	}
-	if partialSeedingReleases[2].Availability != AvailP2PSeeded || partialSeedingReleases[2].FileIndex != 1 {
-		t.Fatalf("expected unselected file 1 to remain p2p_seeded, got %+v", partialSeedingReleases[2])
+	if partialSeedingReleases[1].Availability != AvailP2PSeeded || partialSeedingReleases[1].FileIndex != 1 || partialSeedingReleases[1].StorageTier != "" {
+		t.Fatalf("expected unselected file 1 to remain p2p_seeded with empty tier, got %+v", partialSeedingReleases[1])
 	}
-	if partialSeedingReleases[2].StorageTier != "" {
-		t.Fatalf("expected unselected file 1 storageTier empty, got %q", partialSeedingReleases[2].StorageTier)
+	if partialSeedingReleases[2].Availability != AvailLocal || partialSeedingReleases[2].FileIndex != 0 {
+		t.Fatalf("expected file 0 local, got %+v", partialSeedingReleases[2])
+	}
+}
+
+func TestSortReleasesChapterFirst(t *testing.T) {
+	items := []ReleaseItem{
+		{ReleaseToken: "v1", InfoHash: "hash-a", Volume: "1", VolumeNumber: 1, ChapterNumber: -1, Availability: AvailLocal, Seeders: 50, PublishedAt: 100},
+		{ReleaseToken: "ch2", InfoHash: "hash-b", Chapter: "2", VolumeNumber: -1, ChapterNumber: 2, Availability: AvailUncached, Seeders: 1, PublishedAt: 300},
+		{ReleaseToken: "ch3-weak", InfoHash: "hash-c", Chapter: "3", VolumeNumber: -1, ChapterNumber: 3, Availability: AvailUncached, Seeders: 2, PublishedAt: 400},
+		{ReleaseToken: "ch3-newer", InfoHash: "hash-d", Chapter: "3", VolumeNumber: -1, ChapterNumber: 3, Availability: AvailUncached, Seeders: 99, PublishedAt: 250},
+		{ReleaseToken: "ch3-older", InfoHash: "hash-e", Chapter: "3", VolumeNumber: -1, ChapterNumber: 3, Availability: AvailUncached, Seeders: 99, PublishedAt: 200},
+		{ReleaseToken: "ch3-local", InfoHash: "hash-f", Chapter: "3", VolumeNumber: -1, ChapterNumber: 3, Availability: AvailLocal, Seeders: 0, PublishedAt: 100},
+		{ReleaseToken: "v2", InfoHash: "hash-g", Volume: "2", VolumeNumber: 2, ChapterNumber: -1, Availability: AvailDebridCached, Seeders: 90, PublishedAt: 500},
+		{ReleaseToken: "batch-0", InfoHash: "hash-h", FileIndex: 0, Chapter: "4", VolumeNumber: -1, ChapterNumber: 4, Availability: AvailP2PSeeded, Seeders: 5, PublishedAt: 600},
+		{ReleaseToken: "batch-1", InfoHash: "hash-h", FileIndex: 1, Chapter: "4", VolumeNumber: -1, ChapterNumber: 4, Availability: AvailP2PSeeded, Seeders: 5, PublishedAt: 600},
+	}
+
+	sortReleases(items)
+
+	want := []string{
+		"batch-0", "batch-1", // newest chapter first; files inside one batch keep on-disk order
+		"ch3-local", // same chapter: availability beats seeders
+		"ch3-newer", // then seeders desc
+		"ch3-older", // then published date desc
+		"ch3-weak",
+		"ch2",
+		"v2", "v1", // volume-only (-1) after chapters, newest volume first
+	}
+	if len(items) != len(want) {
+		t.Fatalf("unexpected release count: %d", len(items))
+	}
+	for i, token := range want {
+		if items[i].ReleaseToken != token {
+			got := make([]string, len(items))
+			for j := range items {
+				got[j] = items[j].ReleaseToken
+			}
+			t.Fatalf("unexpected release order at %d: want %v, got %v", i, want, got)
+		}
 	}
 }
 

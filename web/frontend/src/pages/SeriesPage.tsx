@@ -181,7 +181,6 @@ export function SeriesPage() {
             >
               <option value="">Category: All</option>
               <option value="3_1">English</option>
-              <option value="3_0">All Literature</option>
               <option value="3_2">Non-English</option>
               <option value="3_3">Raw</option>
             </select>

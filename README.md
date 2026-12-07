@@ -4,7 +4,7 @@ Self-hosted Nyaa-first manga torrent aggregation and streaming server written in
 
 ## Features
 
-- **Nyaa-first Discovery**: HTML scraper (`3_0`–`3_3`, `id` / `seeders` / `leechers` / `downloads`) with RSS fallback, lazy `.torrent` bencode inspection (splits multi-volume batches immediately without downloading payloads), and AniList GraphQL enrichment + manual mapping overrides.
+- **Nyaa-first Discovery**: HTML scraper (`3_0`–`3_3`, `id` / `seeders` / `leechers` / `downloads`) with RSS fallback, lazy `.torrent` bencode inspection (splits multi-volume batches immediately without downloading payloads), and AniList GraphQL enrichment + manual mapping overrides. Searches query Nyaa torrent titles directly (use romaji, Japanese, or foreign keywords for Raw/Non-English releases, or browse without a query), while AniList matching and cached release grouping cover English, Romaji, Native, and Synonym titles.
 - **Debrid & Selective P2P Streaming**: Provider-agnostic `DebridClient` (`TorBox` v1) + `anacrolix/torrent` with tail-piece prioritization for `.cbz`/`.zip`, pure-Go `.cbr`/`.rar` (`rardecode/v2`), loose image directories, and a 6s grace window with live PNG status placeholders.
 - **Permanent Storage & Cache Tiers**: Optional `KOMABOX_PERMANENT_DIR` downloads directly to a standard torrent-client layout without auto-eviction and scans/adopts existing folders; otherwise falls back to a disk-quota LRU cache with Pin support.
 - **Embedded Web Admin UI**: React SPA at `/` with Downloads & Queue, Catalog Browse & Reader, API Explorer, Mappings, Storage & Cache, and Settings & Extensions (runtime-configurable Nyaa mirror, TorBox API key, P2P limits, uncached policy, and Home browse order).

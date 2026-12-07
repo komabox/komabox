@@ -156,6 +156,10 @@ export function BrowsePage() {
           </label>
         </form>
 
+        <p className="mt-2 text-[11px] text-slate-400">
+          Search queries Nyaa torrent titles directly — use romaji, Japanese, or foreign keywords for Raw / Non-English releases, or leave empty to browse by category.
+        </p>
+
         <form
           onSubmit={(e) => {
             e.preventDefault();

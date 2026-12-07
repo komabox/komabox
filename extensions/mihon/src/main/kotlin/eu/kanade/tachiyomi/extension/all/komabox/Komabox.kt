@@ -57,12 +57,6 @@ class Komabox : HttpSource(), ConfigurableSource {
             ?.ifEmpty { DEFAULT_UNCACHED }
             ?: DEFAULT_UNCACHED
 
-    private val defaultBrowseOrder: String
-        get() = preferences.getString(PREF_BROWSE_ORDER, DEFAULT_BROWSE_ORDER)
-            ?.trim()
-            ?.ifEmpty { DEFAULT_BROWSE_ORDER }
-            ?: DEFAULT_BROWSE_ORDER
-
     override fun headersBuilder(): Headers.Builder {
         val builder = super.headersBuilder()
         val token = apiToken
@@ -78,12 +72,10 @@ class Komabox : HttpSource(), ConfigurableSource {
     override fun getChapterUrl(chapter: SChapter): String =
         "$baseUrl${chapter.url}"
 
-    override suspend fun getPopularManga(page: Int): MangasPage {
-        val sort = if (defaultBrowseOrder == "latest") "latest" else "seeders"
-        return client.newCall(GET("$baseUrl/api/v1/browse?sort=$sort&category=$nyaaCategory&page=$page", headers))
+    override suspend fun getPopularManga(page: Int): MangasPage =
+        client.newCall(GET("$baseUrl/api/v1/browse?category=$nyaaCategory&page=$page", headers))
             .awaitSuccess()
             .use(::parseBrowsePage)
-    }
 
     override suspend fun getLatestUpdates(page: Int): MangasPage =
         client.newCall(GET("$baseUrl/api/v1/browse?sort=latest&category=$nyaaCategory&page=$page", headers))
@@ -91,7 +83,7 @@ class Komabox : HttpSource(), ConfigurableSource {
             .use(::parseBrowsePage)
 
     override suspend fun getSearchManga(page: Int, query: String, filters: FilterList): MangasPage {
-        var sort = if (defaultBrowseOrder == "latest") "latest" else "seeders"
+        var sort = ""
         var cat = nyaaCategory
 
         filters.forEach { filter ->
@@ -105,12 +97,13 @@ class Komabox : HttpSource(), ConfigurableSource {
             }
         }
 
+        val sortParam = if (sort.isNotEmpty()) "&sort=$sort" else ""
         val trimmed = query.trim()
         val url = if (trimmed.isEmpty()) {
-            "$baseUrl/api/v1/browse?sort=$sort&category=$cat&page=$page"
+            "$baseUrl/api/v1/browse?category=$cat&page=$page$sortParam"
         } else {
             val encoded = URLEncoder.encode(trimmed, "UTF-8")
-            "$baseUrl/api/v1/search?q=$encoded&sort=$sort&category=$cat&page=$page"
+            "$baseUrl/api/v1/search?q=$encoded&category=$cat&page=$page$sortParam"
         }
         return client.newCall(GET(url, headers))
             .awaitSuccess()
@@ -288,23 +281,14 @@ class Komabox : HttpSource(), ConfigurableSource {
             setDefaultValue(DEFAULT_UNCACHED)
             summary = "%s"
         }.let(screen::addPreference)
-
-        ListPreference(screen.context).apply {
-            key = PREF_BROWSE_ORDER
-            title = "Default Browse Order"
-            entries = arrayOf("Popular First (Seeders)", "Latest First")
-            entryValues = arrayOf("seeders", "latest")
-            setDefaultValue(DEFAULT_BROWSE_ORDER)
-            summary = "%s"
-        }.let(screen::addPreference)
     }
 
     private class SortFilter : Filter.Select<String>(
         "Sort By",
-        arrayOf("Popular (Seeders)", "Latest", "Active (Leechers)", "Most Completed"),
+        arrayOf("Settings Default", "Popular (Seeders)", "Latest", "Active (Leechers)", "Most Completed"),
     ) {
-        private val optionValues = arrayOf("seeders", "latest", "leechers", "downloads")
-        fun selectedValue(): String = optionValues.getOrElse(state) { "seeders" }
+        private val optionValues = arrayOf("", "seeders", "latest", "leechers", "downloads")
+        fun selectedValue(): String = optionValues.getOrElse(state) { "" }
     }
 
     private class CategoryFilter : Filter.Select<String>(
@@ -323,11 +307,9 @@ class Komabox : HttpSource(), ConfigurableSource {
         private const val PREF_API_TOKEN = "komabox_api_token"
         private const val PREF_CATEGORY = "komabox_category"
         private const val PREF_UNCACHED = "komabox_uncached"
-        private const val PREF_BROWSE_ORDER = "komabox_browse_order"
 
         private const val DEFAULT_BASE_URL = "http://10.0.2.2:8080"
         private const val DEFAULT_CATEGORY = "3_1"
         private const val DEFAULT_UNCACHED = "p2p"
-        private const val DEFAULT_BROWSE_ORDER = "seeders"
     }
 }

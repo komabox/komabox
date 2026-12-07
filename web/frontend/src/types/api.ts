@@ -5,6 +5,7 @@ export interface HealthzResponse {
   nyaaUrl: string;
   storageTier: string;
   permanentStorage: boolean;
+  defaultBrowseOrder?: string;
 }
 
 export interface CacheStats {
@@ -193,6 +194,7 @@ export interface AniListResult {
 export interface AdminSettings {
   nyaaUrl: string;
   defaultUncachedPolicy: string;
+  defaultBrowseOrder: string;
   permanentStorageDir: string;
   p2pDiskQuotaBytes: number;
   p2pSeedRatio: number;

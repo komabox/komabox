@@ -9,14 +9,12 @@ import {
 export const DEFAULT_SERVER_URL = "http://localhost:8080";
 export const DEFAULT_CATEGORY = "3_1";
 export const DEFAULT_UNCACHED_POLICY = "p2p";
-export const DEFAULT_BROWSE_ORDER = "seeders";
 
 export interface KomaboxPrefs {
   serverUrl: string;
   apiToken: string;
   category: string;
   uncachedPolicy: string;
-  browseOrder: string;
 }
 
 export function loadPrefs(): KomaboxPrefs {
@@ -25,8 +23,7 @@ export function loadPrefs(): KomaboxPrefs {
   const apiToken = ((Application.getState("apiToken") as string | undefined) ?? "").trim();
   const category = ((Application.getState("category") as string | undefined) ?? DEFAULT_CATEGORY).trim() || DEFAULT_CATEGORY;
   const uncachedPolicy = ((Application.getState("uncachedPolicy") as string | undefined) ?? DEFAULT_UNCACHED_POLICY).trim() || DEFAULT_UNCACHED_POLICY;
-  const browseOrder = ((Application.getState("browseOrder") as string | undefined) ?? DEFAULT_BROWSE_ORDER).trim() || DEFAULT_BROWSE_ORDER;
-  return { serverUrl, apiToken, category, uncachedPolicy, browseOrder };
+  return { serverUrl, apiToken, category, uncachedPolicy };
 }
 
 export class KomaboxSettingsForm extends Form {
@@ -70,17 +67,6 @@ export class KomaboxSettingsForm extends Form {
           ],
           onValueChange: Application.Selector(this as KomaboxSettingsForm, "onUncachedChange"),
         }),
-        SelectRow("browseOrder", {
-          title: "Default Browse Order",
-          value: [prefs.browseOrder],
-          minItemCount: 1,
-          maxItemCount: 1,
-          options: [
-            { id: "seeders", title: "Popular First (Seeders)" },
-            { id: "latest", title: "Latest First" },
-          ],
-          onValueChange: Application.Selector(this as KomaboxSettingsForm, "onBrowseOrderChange"),
-        }),
       ]),
     ];
   }
@@ -96,8 +82,5 @@ export class KomaboxSettingsForm extends Form {
   }
   async onUncachedChange(values: string[]): Promise<void> {
     Application.setState(values[0] ?? DEFAULT_UNCACHED_POLICY, "uncachedPolicy");
-  }
-  async onBrowseOrderChange(values: string[]): Promise<void> {
-    Application.setState(values[0] ?? DEFAULT_BROWSE_ORDER, "browseOrder");
   }
 }

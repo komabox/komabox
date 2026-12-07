@@ -134,12 +134,13 @@ func (s *Server) handleHealthz(w http.ResponseWriter, r *http.Request) {
 		dbState = "error"
 	}
 	writeJSON(w, status, map[string]any{
-		"service":          "komabox",
-		"status":           dbState,
-		"uptimeSec":        int64(time.Since(s.startedAt).Seconds()),
-		"nyaaUrl":          cfg.NyaaURL,
-		"storageTier":      cfg.ActiveStorageTier(),
-		"permanentStorage": cfg.HasPermanentStorage(),
+		"service":            "komabox",
+		"status":             dbState,
+		"uptimeSec":          int64(time.Since(s.startedAt).Seconds()),
+		"nyaaUrl":            cfg.NyaaURL,
+		"storageTier":        cfg.ActiveStorageTier(),
+		"permanentStorage":   cfg.HasPermanentStorage(),
+		"defaultBrowseOrder": cfg.DefaultBrowseOrder,
 	})
 }
 
@@ -156,7 +157,11 @@ func (s *Server) serveBrowseOrSearch(w http.ResponseWriter, r *http.Request, que
 	q := r.URL.Query()
 	page := parsePositiveInt(q.Get("page"), 1)
 	cat := nyaa.NormalizeCategory(q.Get("category"))
-	sortKey := nyaa.NormalizeSort(q.Get("sort"))
+	rawSort := strings.TrimSpace(q.Get("sort"))
+	if rawSort == "" || strings.EqualFold(rawSort, "default") {
+		rawSort = s.getConfig().DefaultBrowseOrder
+	}
+	sortKey := nyaa.NormalizeSort(rawSort)
 
 	res, err := s.catalog.Browse(r.Context(), catalog.BrowseRequest{
 		Query:    query,

@@ -7,6 +7,7 @@ import type { AdminSettings } from "../types/api";
 interface FormState {
   nyaaUrl: string;
   defaultUncachedPolicy: string;
+  defaultBrowseOrder: string;
   permanentStorageDir: string;
   torboxApiKey: string;
   p2pDiskQuotaGiB: string;
@@ -25,6 +26,7 @@ export function SettingsPage() {
   const [form, setForm] = useState<FormState>({
     nyaaUrl: "",
     defaultUncachedPolicy: "p2p",
+    defaultBrowseOrder: "seeders",
     permanentStorageDir: "",
     torboxApiKey: "",
     p2pDiskQuotaGiB: "20.0",
@@ -45,6 +47,7 @@ export function SettingsPage() {
       setForm({
         nyaaUrl: s.nyaaUrl || "",
         defaultUncachedPolicy: s.defaultUncachedPolicy || "p2p",
+        defaultBrowseOrder: s.defaultBrowseOrder || "seeders",
         permanentStorageDir: s.permanentStorageDir || "",
         torboxApiKey: "",
         p2pDiskQuotaGiB: ((s.p2pDiskQuotaBytes || 0) / (1024 * 1024 * 1024)).toFixed(1),
@@ -72,6 +75,7 @@ export function SettingsPage() {
       const payload: Record<string, unknown> = {
         nyaaUrl: form.nyaaUrl.trim(),
         defaultUncachedPolicy: form.defaultUncachedPolicy,
+        defaultBrowseOrder: form.defaultBrowseOrder,
         permanentStorageDir: form.permanentStorageDir.trim(),
         p2pDiskQuotaBytes: Math.round(Number(form.p2pDiskQuotaGiB || 20) * 1024 * 1024 * 1024),
         p2pSeedRatio: Number(form.p2pSeedRatio || 0),
@@ -175,6 +179,18 @@ export function SettingsPage() {
               <option value="p2p">P2P Fallback</option>
               <option value="debrid">Debrid-Only</option>
               <option value="hide">Hide Uncached</option>
+            </select>
+          </label>
+
+          <label className="flex flex-col gap-1 text-xs text-slate-400">
+            Home
+            <select
+              value={form.defaultBrowseOrder}
+              onChange={(e) => setForm({ ...form, defaultBrowseOrder: e.target.value })}
+              className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-indigo-500"
+            >
+              <option value="seeders">Popular First (Seeders)</option>
+              <option value="latest">Latest First</option>
             </select>
           </label>
 

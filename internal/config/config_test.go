@@ -12,6 +12,7 @@ func TestLoadDefaults(t *testing.T) {
 	t.Setenv("KOMABOX_DATA_DIR", "")
 	t.Setenv("KOMABOX_NYAA_URL", "")
 	t.Setenv("KOMABOX_UNCACHED_POLICY", "")
+	t.Setenv("KOMABOX_BROWSE_ORDER", "")
 
 	cfg := Load()
 	if cfg.Addr != ":8080" {
@@ -26,6 +27,9 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.DefaultUncachedPolicy != UncachedPolicyP2P {
 		t.Fatalf("expected default uncached policy %q, got %q", UncachedPolicyP2P, cfg.DefaultUncachedPolicy)
 	}
+	if cfg.DefaultBrowseOrder != BrowseOrderSeeders {
+		t.Fatalf("expected default browse order %q, got %q", BrowseOrderSeeders, cfg.DefaultBrowseOrder)
+	}
 	if cfg.P2PDiskQuotaBytes != 20*1024*1024*1024 {
 		t.Fatalf("unexpected default quota: %d", cfg.P2PDiskQuotaBytes)
 	}
@@ -38,6 +42,7 @@ func TestLoadFromEnvAndApplySettings(t *testing.T) {
 	t.Setenv("KOMABOX_DATA_DIR", "/tmp/komabox-test")
 	t.Setenv("KOMABOX_NYAA_URL", "https://nyaa.example.org/")
 	t.Setenv("KOMABOX_UNCACHED_POLICY", "debrid")
+	t.Setenv("KOMABOX_BROWSE_ORDER", "latest")
 	t.Setenv("KOMABOX_P2P_SEED_MAX_DURATION", "12h")
 	t.Setenv("KOMABOX_PERMANENT_DIR", "")
 
@@ -51,6 +56,9 @@ func TestLoadFromEnvAndApplySettings(t *testing.T) {
 	if cfg.DefaultUncachedPolicy != UncachedPolicyDebrid {
 		t.Fatalf("expected debrid policy, got %q", cfg.DefaultUncachedPolicy)
 	}
+	if cfg.DefaultBrowseOrder != BrowseOrderLatest {
+		t.Fatalf("expected latest browse order, got %q", cfg.DefaultBrowseOrder)
+	}
 	if cfg.P2PSeedMaxDuration != 12*time.Hour {
 		t.Fatalf("expected 12h seed duration, got %v", cfg.P2PSeedMaxDuration)
 	}
@@ -58,6 +66,7 @@ func TestLoadFromEnvAndApplySettings(t *testing.T) {
 	settings := map[string]json.RawMessage{
 		"nyaa_url":                        json.RawMessage(`"https://mirror.example.net/"`),
 		"default_uncached_policy":         json.RawMessage(`"hide"`),
+		"default_browse_order":            json.RawMessage(`"seeders"`),
 		"permanent_storage_dir":           json.RawMessage(`"/tmp/komabox-library"`),
 		"p2p_disk_quota_bytes":            json.RawMessage(`1073741824`),
 		"p2p_seed_ratio":                  json.RawMessage(`0.5`),
@@ -72,6 +81,9 @@ func TestLoadFromEnvAndApplySettings(t *testing.T) {
 	}
 	if merged.DefaultUncachedPolicy != UncachedPolicyHide {
 		t.Fatalf("expected hide policy, got %q", merged.DefaultUncachedPolicy)
+	}
+	if merged.DefaultBrowseOrder != BrowseOrderSeeders {
+		t.Fatalf("expected seeders browse order, got %q", merged.DefaultBrowseOrder)
 	}
 	if !merged.HasPermanentStorage() || merged.ActiveStorageTier() != StorageTierPermanent || merged.ActiveTorrentDir() != "/tmp/komabox-library" {
 		t.Fatalf("expected permanent storage active, got tier=%q dir=%q", merged.ActiveStorageTier(), merged.ActiveTorrentDir())

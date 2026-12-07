@@ -90,16 +90,20 @@ export class KomaboxExtension
   }
 
   async getDiscoverSections(): Promise<DiscoverSection[]> {
-    const prefs = loadPrefs();
     const ordered: DiscoverSection[] = [
       { id: "seeders", title: "Popular — Seeders", type: DiscoverSectionType.simpleCarousel },
       { id: "latest", title: "Latest Releases", type: DiscoverSectionType.simpleCarousel },
       { id: "leechers", title: "Active — Leechers", type: DiscoverSectionType.simpleCarousel },
       { id: "downloads", title: "Most Completed", type: DiscoverSectionType.simpleCarousel },
     ];
-    if (prefs.browseOrder === "latest") {
-      const latest = ordered.splice(1, 1)[0];
-      ordered.unshift(latest);
+    try {
+      const health = await this.fetchJSON<{ defaultBrowseOrder?: string }>("/healthz");
+      if (health.defaultBrowseOrder === "latest") {
+        const latest = ordered.splice(1, 1)[0];
+        ordered.unshift(latest);
+      }
+    } catch {
+      // Fall back to default Popular-first ordering if /healthz is unavailable.
     }
     return ordered;
   }
@@ -133,12 +137,13 @@ export class KomaboxExtension
         type: "dropdown",
         title: "Sort By",
         options: [
+          { id: "", value: "Settings Default" },
           { id: "seeders", value: "Popular (Seeders)" },
           { id: "latest", value: "Latest" },
           { id: "leechers", value: "Active (Leechers)" },
           { id: "downloads", value: "Most Completed" },
         ],
-        value: loadPrefs().browseOrder,
+        value: "",
       },
       {
         id: "category",
@@ -164,13 +169,14 @@ export class KomaboxExtension
     const page = metadata?.page ?? 1;
     const sortFilter = query.filters?.find((f) => f.id === "sort")?.value as string | undefined;
     const catFilter = query.filters?.find((f) => f.id === "category")?.value as string | undefined;
-    const sort = sortFilter || prefs.browseOrder;
+    const sort = sortFilter || "";
     const cat = catFilter || prefs.category;
     const q = (query.title ?? "").trim();
 
+    const sortParam = sort ? `&sort=${encodeURIComponent(sort)}` : "";
     const endpoint = q
-      ? `/api/v1/search?q=${encodeURIComponent(q)}&sort=${encodeURIComponent(sort)}&category=${encodeURIComponent(cat)}&page=${page}`
-      : `/api/v1/browse?sort=${encodeURIComponent(sort)}&category=${encodeURIComponent(cat)}&page=${page}`;
+      ? `/api/v1/search?q=${encodeURIComponent(q)}&category=${encodeURIComponent(cat)}&page=${page}${sortParam}`
+      : `/api/v1/browse?category=${encodeURIComponent(cat)}&page=${page}${sortParam}`;
 
     const data = await this.fetchJSON<ApiBrowseResponse>(endpoint);
     const items: SearchResultItem[] = (data.items ?? []).map((m) => ({

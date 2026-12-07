@@ -15,6 +15,9 @@ const (
 	UncachedPolicyDebrid = "debrid"
 	UncachedPolicyHide   = "hide"
 
+	BrowseOrderSeeders = "seeders"
+	BrowseOrderLatest  = "latest"
+
 	StorageTierCache     = "cache"
 	StorageTierPermanent = "permanent"
 
@@ -38,6 +41,7 @@ type Config struct {
 	UserAgent                string
 	RequestTimeout           time.Duration
 	DefaultUncachedPolicy    string
+	DefaultBrowseOrder       string
 	P2PDiskQuotaBytes        int64
 	P2PSeedRatio             float64
 	P2PSeedMaxDuration       time.Duration
@@ -53,6 +57,7 @@ type RuntimeOverrides struct {
 	TorBoxAPIKey                *string  `json:"torboxApiKey,omitempty"`
 	APIToken                    *string  `json:"apiToken,omitempty"`
 	DefaultUncachedPolicy       *string  `json:"defaultUncachedPolicy,omitempty"`
+	DefaultBrowseOrder          *string  `json:"defaultBrowseOrder,omitempty"`
 	PermanentStorageDir         *string  `json:"permanentStorageDir,omitempty"`
 	P2PDiskQuotaBytes           *int64   `json:"p2pDiskQuotaBytes,omitempty"`
 	P2PSeedRatio                *float64 `json:"p2pSeedRatio,omitempty"`
@@ -82,6 +87,7 @@ func Load() Config {
 		UserAgent:                envOrDefault("KOMABOX_USER_AGENT", "komabox/0.1"),
 		RequestTimeout:           envDurationOrDefault("KOMABOX_REQUEST_TIMEOUT", 30*time.Second),
 		DefaultUncachedPolicy:    NormalizeUncachedPolicy(envOrDefault("KOMABOX_UNCACHED_POLICY", UncachedPolicyP2P)),
+		DefaultBrowseOrder:       NormalizeBrowseOrder(envOrDefault("KOMABOX_BROWSE_ORDER", BrowseOrderSeeders)),
 		P2PDiskQuotaBytes:        envInt64OrDefault("KOMABOX_P2P_QUOTA_BYTES", defaultP2PQuotaBytes),
 		P2PSeedRatio:             envFloat64OrDefault("KOMABOX_P2P_SEED_RATIO", 1.0),
 		P2PSeedMaxDuration:       envDurationOrDefault("KOMABOX_P2P_SEED_MAX_DURATION", 24*time.Hour),
@@ -130,6 +136,9 @@ func (c Config) ApplySettings(settings map[string]json.RawMessage) Config {
 	if v, ok := decodeSetting[string](settings, "default_uncached_policy"); ok && v != "" {
 		c.DefaultUncachedPolicy = NormalizeUncachedPolicy(v)
 	}
+	if v, ok := decodeSetting[string](settings, "default_browse_order"); ok && v != "" {
+		c.DefaultBrowseOrder = NormalizeBrowseOrder(v)
+	}
 	if v, ok := decodeSetting[string](settings, "permanent_storage_dir"); ok {
 		c.PermanentStorageDir = strings.TrimSpace(v)
 	}
@@ -166,6 +175,16 @@ func NormalizeUncachedPolicy(raw string) string {
 		return UncachedPolicyHide
 	default:
 		return UncachedPolicyP2P
+	}
+}
+
+// NormalizeBrowseOrder canonicalizes the default Home browse sort order, defaulting invalid values to "seeders".
+func NormalizeBrowseOrder(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case BrowseOrderLatest, "id", "date":
+		return BrowseOrderLatest
+	default:
+		return BrowseOrderSeeders
 	}
 }
 

@@ -247,11 +247,18 @@ func TestAdminAPIRepoHostAndWebUI(t *testing.T) {
 	}
 
 	// Admin settings hot-update.
-	putReq := httptest.NewRequest(http.MethodPut, "/admin/api/settings", bytes.NewBufferString(`{"nyaaUrl":"https://mirror2.example.test","defaultUncachedPolicy":"hide","permanentStorageDir":"`+filepath.Join(tmp, "perm")+`"}`))
+	putReq := httptest.NewRequest(http.MethodPut, "/admin/api/settings", bytes.NewBufferString(`{"nyaaUrl":"https://mirror2.example.test","defaultUncachedPolicy":"hide","defaultBrowseOrder":"latest","permanentStorageDir":"`+filepath.Join(tmp, "perm")+`"}`))
 	rec = httptest.NewRecorder()
 	router.ServeHTTP(rec, putReq)
-	if rec.Code != http.StatusOK || !bytes.Contains(rec.Body.Bytes(), []byte("mirror2.example.test")) {
+	if rec.Code != http.StatusOK || !bytes.Contains(rec.Body.Bytes(), []byte("mirror2.example.test")) || !bytes.Contains(rec.Body.Bytes(), []byte(`"defaultBrowseOrder":"latest"`)) {
 		t.Fatalf("unexpected settings update response: code=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	// /healthz reflects updated defaultBrowseOrder.
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	if rec.Code != http.StatusOK || !bytes.Contains(rec.Body.Bytes(), []byte(`"defaultBrowseOrder":"latest"`)) {
+		t.Fatalf("unexpected healthz response: code=%d body=%s", rec.Code, rec.Body.String())
 	}
 
 	// Admin mapping override.
@@ -267,5 +274,56 @@ func TestAdminAPIRepoHostAndWebUI(t *testing.T) {
 	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/admin/api/overview", nil))
 	if rec.Code != http.StatusOK || !bytes.Contains(rec.Body.Bytes(), []byte(`"permanentStorage":true`)) {
 		t.Fatalf("unexpected overview response: code=%d body=%s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestDefaultBrowseOrderFallback(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "browse-order.db"))
+	if err != nil {
+		t.Fatalf("Open store failed: %v", err)
+	}
+	defer st.Close()
+
+	const htmlPage = `<!doctype html><html><body>
+<table class="table torrent-list"><tbody>
+	<tr>
+		<td><a href="/?c=3_1"></a></td>
+		<td colspan="2"><a href="/view/501">[GroupA] Sample Series Vol. 01 (CBZ)</a></td>
+		<td><a href="/download/501.torrent">dl</a><a href="magnet:?xt=urn:btih:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa">m</a></td>
+		<td>40.0 MiB</td><td data-timestamp="1700000100">2023-11-14 22:15</td><td>15</td><td>1</td><td>40</td>
+	</tr>
+</tbody></table></body></html>`
+
+	var seenSorts []string
+	httpClient := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			seenSorts = append(seenSorts, r.URL.Query().Get("s"))
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewBufferString(htmlPage))}, nil
+		}),
+	}
+	nyaaClient := nyaa.NewClient("https://mirror.example.test", "komabox-test/0.1", httpClient)
+	cat := catalog.NewService(st, nyaaClient, stubEnricher{})
+
+	cfg := config.Load()
+	cfg.NyaaURL = "https://mirror.example.test"
+	cfg.DefaultBrowseOrder = config.BrowseOrderLatest
+	router := NewRouter(cfg, st, cat, nil)
+
+	// Omitting sort uses server DefaultBrowseOrder ("latest" -> Nyaa s=id).
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/browse?category=3_1&page=1", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on default browse, got %d body=%s", rec.Code, rec.Body.String())
+	}
+
+	// Explicit sort overrides DefaultBrowseOrder.
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/browse?sort=seeders&category=3_1&page=1", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on explicit browse, got %d body=%s", rec.Code, rec.Body.String())
+	}
+
+	if len(seenSorts) != 2 || seenSorts[0] != nyaa.SortLatest || seenSorts[1] != nyaa.SortSeeders {
+		t.Fatalf("unexpected upstream sort queries: %+v", seenSorts)
 	}
 }

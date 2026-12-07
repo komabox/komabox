@@ -44,18 +44,6 @@
         ],
         "default": "p2p",
         "refreshes": ["content"]
-      },
-      {
-        "type": "select",
-        "key": "default_browse_order",
-        "title": "Default Browse Order",
-        "values": ["seeders", "latest"],
-        "titles": [
-          "Popular First (Seeders)",
-          "Latest First"
-        ],
-        "default": "seeders",
-        "refreshes": ["listings"]
       }
     ]
   }

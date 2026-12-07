@@ -128,8 +128,20 @@ fn uncached_policy() -> String {
 	pref_string("uncached_policy", "p2p")
 }
 
-fn default_browse_order() -> String {
-	pref_string("default_browse_order", "seeders")
+fn build_browse_url(base: &str, query: &str, cat: &str, sort: &str, page: i32) -> String {
+	let sort_param = if sort.is_empty() {
+		String::new()
+	} else {
+		format!("&sort={sort}")
+	};
+	if query.is_empty() {
+		format!("{base}/api/v1/browse?category={cat}&page={page}{sort_param}")
+	} else {
+		format!(
+			"{base}/api/v1/search?q={}&category={cat}&page={page}{sort_param}",
+			encode_uri_component(query)
+		)
+	}
 }
 
 fn authorized_get(url: &str) -> Result<Request> {
@@ -194,7 +206,7 @@ impl Source for Komabox {
 		filters: Vec<FilterValue>,
 	) -> Result<MangaPageResult> {
 		let base = base_url();
-		let mut sort = default_browse_order();
+		let mut sort = String::new();
 		let mut cat = nyaa_category();
 
 		for f in filters {
@@ -208,14 +220,7 @@ impl Source for Komabox {
 		}
 
 		let trimmed = query.as_deref().unwrap_or("").trim();
-		let url = if trimmed.is_empty() {
-			format!("{base}/api/v1/browse?sort={sort}&category={cat}&page={page}")
-		} else {
-			format!(
-				"{base}/api/v1/search?q={}&sort={sort}&category={cat}&page={page}",
-				encode_uri_component(trimmed)
-			)
-		};
+		let url = build_browse_url(&base, trimmed, &cat, &sort, page);
 
 		let resp: ApiBrowseResponse = authorized_get(&url)?.json_owned()?;
 		let entries = resp
@@ -348,10 +353,10 @@ impl ListingProvider for Komabox {
 		let base = base_url();
 		let cat = nyaa_category();
 		let sort = match listing.id.as_str() {
-			"latest" | "seeders" | "leechers" | "downloads" => listing.id,
-			_ => default_browse_order(),
+			"latest" | "seeders" | "leechers" | "downloads" => listing.id.as_str(),
+			_ => "",
 		};
-		let url = format!("{base}/api/v1/browse?sort={sort}&category={cat}&page={page}");
+		let url = build_browse_url(&base, "", &cat, sort, page);
 		let resp: ApiBrowseResponse = authorized_get(&url)?.json_owned()?;
 		let entries = resp
 			.items

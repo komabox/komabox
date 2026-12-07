@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { ExternalLink } from "lucide-react";
 import { cleanDescription } from "../lib/format";
 import type { SeriesDetail } from "../types/api";
 import { FormattedDescription } from "./FormattedDescription";
@@ -7,16 +7,12 @@ interface SeriesDetailCardProps {
   detail: SeriesDetail | null;
   loading: boolean;
   showAdminBadges?: boolean;
-  extraBadges?: ReactNode;
-  headerAction?: ReactNode;
 }
 
 export function SeriesDetailCard({
   detail,
   loading,
   showAdminBadges = false,
-  extraBadges,
-  headerAction,
 }: SeriesDetailCardProps) {
   const desc = cleanDescription(detail?.description);
 
@@ -39,20 +35,30 @@ export function SeriesDetailCard({
           </div>
 
           <div className="min-w-0 flex-1 space-y-3">
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div className="min-w-0">
-                <h2 className="text-xl font-bold text-slate-100 sm:text-2xl">{detail.title}</h2>
-                {detail.altTitles && detail.altTitles.length > 0 && (
-                  <p className="mt-1 text-xs text-slate-400">{detail.altTitles.join(" / ")}</p>
-                )}
-              </div>
-              {headerAction}
+            <div className="min-w-0">
+              <h2 className="text-xl font-bold text-slate-100 sm:text-2xl">{detail.title}</h2>
+              {detail.altTitles && detail.altTitles.length > 0 && (
+                <p className="mt-1 text-xs text-slate-400">{detail.altTitles.join(" / ")}</p>
+              )}
             </div>
 
             <div className="flex flex-wrap gap-1.5">
-              <span className="rounded-full bg-indigo-500/20 px-2.5 py-0.5 font-mono text-xs text-indigo-300">
-                {detail.id}
-              </span>
+              {detail.anilistId && detail.anilistId > 0 ? (
+                <a
+                  href={`https://anilist.co/manga/${detail.anilistId}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  title="Open on AniList"
+                  className="inline-flex items-center gap-1 rounded-full bg-indigo-500/20 px-2.5 py-0.5 font-mono text-xs text-indigo-300 hover:bg-indigo-500/30"
+                >
+                  {detail.id}
+                  <ExternalLink className="h-3 w-3" />
+                </a>
+              ) : (
+                <span className="rounded-full bg-indigo-500/20 px-2.5 py-0.5 font-mono text-xs text-indigo-300">
+                  {detail.id}
+                </span>
+              )}
               <span
                 className={`rounded-full px-2.5 py-0.5 text-xs ${
                   detail.matched
@@ -77,7 +83,6 @@ export function SeriesDetailCard({
                   key: {detail.normalizedKey}
                 </span>
               )}
-              {extraBadges}
             </div>
 
             {detail.genres && detail.genres.length > 0 && (

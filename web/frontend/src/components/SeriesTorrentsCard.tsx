@@ -1,0 +1,131 @@
+import { useEffect, useState, type ReactNode } from "react";
+import { RefreshCw } from "lucide-react";
+import type { HealthzResponse, ReleaseItem } from "../types/api";
+import {
+  TorrentGroupsList,
+  TorrentSortSelect,
+  type TorrentGroup,
+  type TorrentSortBy,
+} from "./TorrentGroupsList";
+
+export interface SeriesTorrentsCardProps {
+  groups: TorrentGroup[];
+  releaseCount: number;
+  loading?: boolean;
+  hasDownloading?: boolean;
+  sortBy: TorrentSortBy;
+  onSortChange: (value: TorrentSortBy) => void;
+  uncached: string;
+  onUncachedChange: (value: string) => void;
+  category: string;
+  onCategoryChange: (value: string) => void;
+  onReload: () => void;
+  highlightedRelease?: string;
+  emptyMessage?: string;
+  renderFileActions?: (item: ReleaseItem) => ReactNode;
+  extraControls?: ReactNode;
+}
+
+export function SeriesTorrentsCard({
+  groups,
+  releaseCount,
+  loading = false,
+  hasDownloading = false,
+  sortBy,
+  onSortChange,
+  uncached,
+  onUncachedChange,
+  category,
+  onCategoryChange,
+  onReload,
+  highlightedRelease,
+  emptyMessage = "No releases match the current filter/policy.",
+  renderFileActions,
+  extraControls,
+}: SeriesTorrentsCardProps) {
+  const [nyaaBaseUrl, setNyaaBaseUrl] = useState("https://nyaa.si");
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/healthz")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((h: HealthzResponse | null) => {
+        if (!cancelled && h?.nyaaUrl) {
+          setNyaaBaseUrl(h.nyaaUrl.replace(/\/+$/, ""));
+        }
+      })
+      .catch(() => {
+        // Keep the default when /healthz is unreachable.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  return (
+    <div className="rounded-xl border border-slate-800 bg-slate-900/80 p-4">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2">
+          <h3 className="text-sm font-semibold text-slate-100">
+            Related Torrents ({groups.length}) · Releases ({releaseCount})
+          </h3>
+          {hasDownloading && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-sky-500/15 px-2 py-0.5 text-[11px] text-sky-300">
+              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-sky-400" />
+              Live progress
+            </span>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <TorrentSortSelect value={sortBy} onChange={onSortChange} />
+          <select
+            value={uncached}
+            onChange={(e) => onUncachedChange(e.target.value)}
+            aria-label="Filter by uncached policy"
+            className="rounded-md border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs text-slate-200 outline-none"
+          >
+            <option value="">Policy: Server Default</option>
+            <option value="p2p">Policy: P2P Fallback</option>
+            <option value="debrid">Policy: Debrid-Only</option>
+            <option value="hide">Policy: Hide Uncached</option>
+          </select>
+          <select
+            value={category}
+            onChange={(e) => onCategoryChange(e.target.value)}
+            aria-label="Filter by category"
+            className="rounded-md border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs text-slate-200 outline-none"
+          >
+            <option value="">Category: All</option>
+            <option value="3_1">English</option>
+            <option value="3_2">Non-English</option>
+            <option value="3_3">Raw</option>
+          </select>
+          <button
+            type="button"
+            onClick={onReload}
+            className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs text-slate-200 hover:border-slate-500"
+          >
+            <RefreshCw className={`h-3 w-3 ${loading ? "animate-spin" : ""}`} />
+            Reload
+          </button>
+          {extraControls}
+        </div>
+      </div>
+
+      {loading && releaseCount === 0 ? (
+        <div className="text-sm text-slate-400">Expanding releases...</div>
+      ) : (
+        <TorrentGroupsList
+          groups={groups}
+          dimmed={loading}
+          highlightedRelease={highlightedRelease}
+          nyaaBaseUrl={nyaaBaseUrl}
+          showTorrentActions
+          emptyMessage={emptyMessage}
+          renderFileActions={renderFileActions}
+        />
+      )}
+    </div>
+  );
+}

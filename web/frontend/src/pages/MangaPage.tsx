@@ -1,16 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { ExternalLink, HardDrive, KeyRound, RefreshCw } from "lucide-react";
+import { KeyRound, RefreshCw } from "lucide-react";
 import { SeriesDetailCard } from "../components/SeriesDetailCard";
-import {
-  groupReleasesByTorrent,
-  TorrentGroupsList,
-  TorrentSortSelect,
-  type TorrentGroup,
-  type TorrentSortBy,
-} from "../components/TorrentGroupsList";
+import { SeriesTorrentsCard } from "../components/SeriesTorrentsCard";
+import { groupReleasesByTorrent, type TorrentSortBy } from "../components/TorrentGroupsList";
 import { ApiError, getStoredToken } from "../lib/api";
-import type { HealthzResponse, ReleaseItem, ReleasesResponse, SeriesDetail } from "../types/api";
+import type { ReleaseItem, ReleasesResponse, SeriesDetail } from "../types/api";
 
 async function fetchPublicAPI<T>(path: string, token: string): Promise<T> {
   const headers = new Headers();
@@ -29,76 +24,86 @@ async function fetchPublicAPI<T>(path: string, token: string): Promise<T> {
 export function MangaPage() {
   const { seriesId = "" } = useParams();
   const decodedId = decodeURIComponent(seriesId);
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
 
   const urlToken = searchParams.get("token")?.trim() || "";
   const highlightedRelease = searchParams.get("release")?.trim() || "";
+  const uncached = searchParams.get("uncached") || "";
+  const category = searchParams.get("category") || "";
 
   const [manualToken, setManualToken] = useState("");
   const [tokenDraft, setTokenDraft] = useState("");
   const activeToken = manualToken || urlToken || getStoredToken();
 
-  const [nyaaBaseUrl, setNyaaBaseUrl] = useState("https://nyaa.si");
   const [detail, setDetail] = useState<SeriesDetail | null>(null);
   const [releases, setReleases] = useState<ReleaseItem[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
+  const [loadingDetail, setLoadingDetail] = useState(true);
+  const [loadingReleases, setLoadingReleases] = useState(true);
   const [authNeeded, setAuthNeeded] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [reloadNonce, setReloadNonce] = useState(0);
 
-  const [categoryFilter, setCategoryFilter] = useState("");
-  const [availabilityFilter, setAvailabilityFilter] = useState("");
   const [sortBy, setSortBy] = useState<TorrentSortBy>("published");
 
+  const releasesEndpoint = useMemo(() => {
+    const qs = new URLSearchParams();
+    if (uncached) qs.set("uncached", uncached);
+    if (category) qs.set("category", category);
+    const s = qs.toString();
+    return `/api/v1/manga/${encodeURIComponent(decodedId)}/releases${s ? `?${s}` : ""}`;
+  }, [decodedId, uncached, category]);
+
   useEffect(() => {
-    fetch("/healthz")
-      .then((r) => (r.ok ? r.json() : null))
-      .then((h: HealthzResponse | null) => {
-        if (h?.nyaaUrl) {
-          setNyaaBaseUrl(h.nyaaUrl.replace(/\/+$/, ""));
+    let cancelled = false;
+    setLoadingDetail(true);
+    setError(null);
+
+    fetchPublicAPI<SeriesDetail>(`/api/v1/manga/${encodeURIComponent(decodedId)}`, activeToken)
+      .then((res) => {
+        if (cancelled) return;
+        setDetail(res);
+        setAuthNeeded(false);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        if (err instanceof ApiError && err.status === 401) {
+          setAuthNeeded(true);
+        } else {
+          setError(err instanceof Error ? err.message : "Failed to load manga details.");
         }
       })
-      .catch(() => {
-        // Default to https://nyaa.si when /healthz is unreachable.
+      .finally(() => {
+        if (!cancelled) setLoadingDetail(false);
       });
-  }, []);
 
-  const loadSeries = useCallback(
+    return () => {
+      cancelled = true;
+    };
+  }, [decodedId, activeToken, reloadNonce]);
+
+  const fetchReleases = useCallback(
     async (silent: boolean) => {
-      if (!silent) {
-        setLoading(true);
-      } else {
-        setRefreshing(true);
-      }
-      setError(null);
-
+      if (!silent) setLoadingReleases(true);
       try {
-        const encId = encodeURIComponent(decodedId);
-        const [seriesRes, relRes] = await Promise.all([
-          fetchPublicAPI<SeriesDetail>(`/api/v1/manga/${encId}`, activeToken),
-          fetchPublicAPI<ReleasesResponse>(`/api/v1/manga/${encId}/releases?uncached=p2p`, activeToken),
-        ]);
-        setDetail(seriesRes);
-        setReleases(relRes.releases || []);
+        const res = await fetchPublicAPI<ReleasesResponse>(releasesEndpoint, activeToken);
+        setReleases(res.releases || []);
         setAuthNeeded(false);
       } catch (err) {
         if (err instanceof ApiError && err.status === 401) {
           setAuthNeeded(true);
-          setError("API token required to view this series.");
-        } else {
-          setError(err instanceof Error ? err.message : "Failed to load manga details.");
+        } else if (!silent) {
+          setError(err instanceof Error ? err.message : "Failed to load releases.");
         }
       } finally {
-        setLoading(false);
-        setRefreshing(false);
+        if (!silent) setLoadingReleases(false);
       }
     },
-    [decodedId, activeToken],
+    [releasesEndpoint, activeToken],
   );
 
   useEffect(() => {
-    void loadSeries(false);
-  }, [loadSeries]);
+    void fetchReleases(false);
+  }, [fetchReleases, reloadNonce]);
 
   useEffect(() => {
     document.title = detail?.title ? `${detail.title} · Komabox` : "Komabox";
@@ -116,33 +121,23 @@ export function MangaPage() {
     if (!hasDownloading) return;
     const id = window.setInterval(() => {
       if (document.visibilityState === "visible") {
-        void loadSeries(true);
+        void fetchReleases(true);
       }
     }, 3000);
     return () => window.clearInterval(id);
-  }, [hasDownloading, loadSeries]);
+  }, [hasDownloading, fetchReleases]);
 
   const torrentGroups = useMemo(
     () => groupReleasesByTorrent(releases, { highlightedRelease, sortBy }),
     [releases, highlightedRelease, sortBy],
   );
 
-  const filteredGroups = useMemo(() => {
-    return torrentGroups
-      .filter((g) => !categoryFilter || g.category === categoryFilter)
-      .map((g) => {
-        if (!availabilityFilter) return g;
-        const matchingItems = g.items.filter((item) => item.availability === availabilityFilter);
-        if (matchingItems.length === 0 && g.availability !== availabilityFilter) {
-          return null;
-        }
-        return {
-          ...g,
-          items: matchingItems.length > 0 ? matchingItems : g.items,
-        };
-      })
-      .filter((g): g is TorrentGroup => g !== null);
-  }, [torrentGroups, categoryFilter, availabilityFilter]);
+  const updateFilter = (key: string, value: string) => {
+    const next = new URLSearchParams(searchParams);
+    if (value) next.set(key, value);
+    else next.delete(key);
+    setSearchParams(next);
+  };
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100">
@@ -157,21 +152,10 @@ export function MangaPage() {
               <div className="text-[11px] text-slate-400">Series &amp; Torrent Details</div>
             </div>
           </div>
-          {detail && (
-            <button
-              type="button"
-              onClick={() => void loadSeries(true)}
-              disabled={refreshing}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs text-slate-200 hover:border-slate-500 disabled:opacity-60"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} />
-              Refresh
-            </button>
-          )}
         </div>
       </header>
 
-      <main className="mx-auto max-w-5xl space-y-6 px-4 py-6">
+      <main className="mx-auto max-w-5xl space-y-5 px-4 py-6">
         {authNeeded && (
           <form
             onSubmit={(e) => {
@@ -207,89 +191,35 @@ export function MangaPage() {
 
         {error && !authNeeded ? (
           <div className="rounded-xl border border-red-500/30 bg-red-950/30 p-5 text-sm text-red-200">
-            {error}
+            <p>{error}</p>
+            <button
+              type="button"
+              onClick={() => setReloadNonce((n) => n + 1)}
+              className="mt-3 inline-flex items-center gap-1.5 rounded-lg border border-red-500/40 bg-red-900/30 px-3 py-1.5 text-xs font-medium text-red-100 hover:bg-red-900/50"
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              Retry
+            </button>
           </div>
         ) : !authNeeded ? (
           <>
-            <SeriesDetailCard
-              detail={detail}
-              loading={loading}
-              extraBadges={
-                <span className="rounded-full bg-slate-800 px-2.5 py-0.5 text-xs text-slate-300">
-                  {torrentGroups.length} {torrentGroups.length === 1 ? "torrent" : "torrents"}
-                </span>
-              }
-              headerAction={
-                detail?.anilistId && detail.anilistId > 0 ? (
-                  <a
-                    href={`https://anilist.co/manga/${detail.anilistId}`}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-500/40 bg-indigo-500/15 px-3 py-1.5 text-xs font-medium text-indigo-200 hover:bg-indigo-500/25"
-                  >
-                    <ExternalLink className="h-3.5 w-3.5" />
-                    AniList
-                  </a>
-                ) : null
-              }
+            <SeriesDetailCard detail={detail} loading={loadingDetail} />
+
+            <SeriesTorrentsCard
+              groups={torrentGroups}
+              releaseCount={releases.length}
+              loading={loadingReleases}
+              hasDownloading={hasDownloading}
+              sortBy={sortBy}
+              onSortChange={setSortBy}
+              uncached={uncached}
+              onUncachedChange={(value) => updateFilter("uncached", value)}
+              category={category}
+              onCategoryChange={(value) => updateFilter("category", value)}
+              onReload={() => void fetchReleases(false)}
+              highlightedRelease={highlightedRelease}
+              emptyMessage="No releases match the current filter/policy."
             />
-
-            {detail && (
-              <section className="rounded-xl border border-slate-800 bg-slate-900/80 p-4 sm:p-5 space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex items-center gap-2">
-                    <HardDrive className="h-4 w-4 text-indigo-400" />
-                    <h2 className="text-sm font-semibold text-slate-100">
-                      Related Torrents ({filteredGroups.length})
-                    </h2>
-                    {hasDownloading && (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-sky-500/15 px-2 py-0.5 text-[11px] text-sky-300">
-                        <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-sky-400" />
-                        Live progress
-                      </span>
-                    )}
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2">
-                    <TorrentSortSelect value={sortBy} onChange={setSortBy} />
-
-                    <select
-                      value={categoryFilter}
-                      onChange={(e) => setCategoryFilter(e.target.value)}
-                      aria-label="Filter by category"
-                      className="rounded-md border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs text-slate-200 outline-none"
-                    >
-                      <option value="">Category: All</option>
-                      <option value="3_1">English</option>
-                      <option value="3_2">Non-English</option>
-                      <option value="3_3">Raw</option>
-                    </select>
-
-                    <select
-                      value={availabilityFilter}
-                      onChange={(e) => setAvailabilityFilter(e.target.value)}
-                      aria-label="Filter by availability"
-                      className="rounded-md border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs text-slate-200 outline-none"
-                    >
-                      <option value="">Availability: All</option>
-                      <option value="local">Local</option>
-                      <option value="debrid_cached">Debrid Cached</option>
-                      <option value="downloading">Downloading</option>
-                      <option value="p2p_seeded">P2P Seeded</option>
-                      <option value="uncached">Uncached</option>
-                    </select>
-                  </div>
-                </div>
-
-                <TorrentGroupsList
-                  groups={filteredGroups}
-                  highlightedRelease={highlightedRelease}
-                  nyaaBaseUrl={nyaaBaseUrl}
-                  showTorrentActions
-                  emptyMessage="No torrents match the selected filters."
-                />
-              </section>
-            )}
           </>
         ) : null}
       </main>

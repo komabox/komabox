@@ -1,13 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { ArrowLeft, BookOpen, Link2, RefreshCw, Terminal } from "lucide-react";
+import { ArrowLeft, BookOpen, Link2, Terminal } from "lucide-react";
 import { SeriesDetailCard } from "../components/SeriesDetailCard";
-import {
-  groupReleasesByTorrent,
-  TorrentGroupsList,
-  TorrentSortSelect,
-  type TorrentSortBy,
-} from "../components/TorrentGroupsList";
+import { SeriesTorrentsCard } from "../components/SeriesTorrentsCard";
+import { groupReleasesByTorrent, type TorrentSortBy } from "../components/TorrentGroupsList";
 import { useApp } from "../context/AppContext";
 import { apiJSON } from "../lib/api";
 import type { ReleaseItem, ReleasesResponse, SeriesDetail } from "../types/api";
@@ -147,100 +143,58 @@ export function SeriesPage() {
 
       <SeriesDetailCard detail={detail} loading={loadingDetail} showAdminBadges />
 
-      {/* Related Torrents & Releases Card */}
-      <div className="rounded-xl border border-slate-800 bg-slate-900/80 p-4">
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <h3 className="text-sm font-semibold text-slate-100">
-              Related Torrents ({torrentGroups.length}) · Releases ({releases.length})
-            </h3>
-            {hasDownloading && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-sky-500/15 px-2 py-0.5 text-[11px] text-sky-300">
-                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-sky-400" />
-                Live progress
-              </span>
-            )}
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <TorrentSortSelect value={sortBy} onChange={setSortBy} />
-            <select
-              value={uncached}
-              onChange={(e) => updateFilter("uncached", e.target.value)}
-              className="rounded-md border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs text-slate-200 outline-none"
+      <SeriesTorrentsCard
+        groups={torrentGroups}
+        releaseCount={releases.length}
+        loading={loadingReleases}
+        hasDownloading={hasDownloading}
+        sortBy={sortBy}
+        onSortChange={setSortBy}
+        uncached={uncached}
+        onUncachedChange={(value) => updateFilter("uncached", value)}
+        category={category}
+        onCategoryChange={(value) => updateFilter("category", value)}
+        onReload={() => void fetchReleases(false)}
+        emptyMessage="No releases match the current filter/policy."
+        renderFileActions={(r) => (
+          <>
+            <Link
+              to={`/reader/${encodeURIComponent(r.releaseToken)}${readerQS}`}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-500"
             >
-              <option value="">Policy: Server Default</option>
-              <option value="p2p">Policy: P2P Fallback</option>
-              <option value="debrid">Policy: Debrid-Only</option>
-              <option value="hide">Policy: Hide Uncached</option>
-            </select>
-            <select
-              value={category}
-              onChange={(e) => updateFilter("category", e.target.value)}
-              className="rounded-md border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs text-slate-200 outline-none"
-            >
-              <option value="">Category: All</option>
-              <option value="3_1">English</option>
-              <option value="3_2">Non-English</option>
-              <option value="3_3">Raw</option>
-            </select>
-            <button
-              type="button"
-              onClick={() => void fetchReleases(false)}
-              className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs text-slate-200 hover:border-slate-500"
-            >
-              <RefreshCw className={`h-3 w-3 ${loadingReleases ? "animate-spin" : ""}`} />
-              Reload
-            </button>
+              <BookOpen className="h-3.5 w-3.5" />
+              Read / Stream
+            </Link>
             {overview && (
               <Link
                 to={`/explorer?${new URLSearchParams({
-                  endpoint: "releases",
-                  seriesId: decodedId,
+                  endpoint: "pages",
+                  releaseToken: r.releaseToken,
                   uncached,
-                  category,
                 }).toString()}`}
-                className="rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs text-slate-200 hover:border-slate-500"
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs text-slate-200 hover:border-slate-500"
               >
-                JSON
+                Pages JSON
               </Link>
             )}
-          </div>
-        </div>
-
-        {loadingReleases && releases.length === 0 ? (
-          <div className="text-sm text-slate-400">Expanding releases...</div>
-        ) : (
-          <TorrentGroupsList
-            groups={torrentGroups}
-            dimmed={loadingReleases}
-            emptyMessage="No releases match the current filter/policy."
-            renderFileActions={(r) => (
-              <>
-                <Link
-                  to={`/reader/${encodeURIComponent(r.releaseToken)}${readerQS}`}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-500"
-                >
-                  <BookOpen className="h-3.5 w-3.5" />
-                  Read / Stream
-                </Link>
-                {overview && (
-                  <Link
-                    to={`/explorer?${new URLSearchParams({
-                      endpoint: "pages",
-                      releaseToken: r.releaseToken,
-                      uncached,
-                    }).toString()}`}
-                    className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs text-slate-200 hover:border-slate-500"
-                  >
-                    Pages JSON
-                  </Link>
-                )}
-              </>
-            )}
-          />
+          </>
         )}
-      </div>
+        extraControls={
+          overview ? (
+            <Link
+              to={`/explorer?${new URLSearchParams({
+                endpoint: "releases",
+                seriesId: decodedId,
+                uncached,
+                category,
+              }).toString()}`}
+              className="rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs text-slate-200 hover:border-slate-500"
+            >
+              JSON
+            </Link>
+          ) : null
+        }
+      />
     </div>
   );
 }

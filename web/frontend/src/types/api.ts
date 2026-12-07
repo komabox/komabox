@@ -137,6 +137,7 @@ export interface ReleaseItem {
   title: string;
   torrentTitle: string;
   group?: string;
+  edition?: string;
   volume?: string;
   chapter?: string;
   volumeNumber: number;

@@ -28,20 +28,25 @@ export class ApiError extends Error {
   }
 }
 
-export async function apiFetch(path: string, init: RequestInit = {}): Promise<Response> {
-  const headers = new Headers(init.headers);
+export interface ApiFetchInit extends RequestInit {
+  skipAuthPrompt?: boolean;
+}
+
+export async function apiFetch(path: string, init: ApiFetchInit = {}): Promise<Response> {
+  const { skipAuthPrompt, ...fetchInit } = init;
+  const headers = new Headers(fetchInit.headers);
   const token = getStoredToken();
   if (token) {
     headers.set("Authorization", `Bearer ${token}`);
   }
-  const resp = await fetch(path, { ...init, headers });
-  if (resp.status === 401 && onUnauthorized) {
+  const resp = await fetch(path, { ...fetchInit, headers });
+  if (resp.status === 401 && !skipAuthPrompt && onUnauthorized) {
     onUnauthorized();
   }
   return resp;
 }
 
-export async function apiJSON<T>(path: string, init: RequestInit = {}): Promise<T> {
+export async function apiJSON<T>(path: string, init: ApiFetchInit = {}): Promise<T> {
   const headers = new Headers(init.headers);
   if (init.body && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");

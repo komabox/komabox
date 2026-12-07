@@ -16,7 +16,7 @@ export function SeriesPage() {
   const { seriesId = "" } = useParams();
   const decodedId = decodeURIComponent(seriesId);
   const navigate = useNavigate();
-  const { notify } = useApp();
+  const { overview, notify } = useApp();
   const [searchParams, setSearchParams] = useSearchParams();
 
   const uncached = searchParams.get("uncached") || "";
@@ -82,6 +82,49 @@ export function SeriesPage() {
     [releases],
   );
 
+  const torrentGroups = useMemo(() => {
+    const groups: Array<{
+      infoHash: string;
+      nyaaId: number;
+      torrentTitle: string;
+      category: string;
+      seeders: number;
+      leechers: number;
+      completed: number;
+      publishedAt: number;
+      totalSize: number;
+      storageTier: string;
+      releases: ReleaseItem[];
+    }> = [];
+    const byHash = new Map<string, number>();
+    for (const r of releases) {
+      const key = r.infoHash || r.releaseToken;
+      let idx = byHash.get(key);
+      if (idx === undefined) {
+        idx = groups.length;
+        byHash.set(key, idx);
+        groups.push({
+          infoHash: r.infoHash,
+          nyaaId: r.nyaaId,
+          torrentTitle: r.torrentTitle || r.title,
+          category: r.category,
+          seeders: r.seeders,
+          leechers: r.leechers,
+          completed: r.completed,
+          publishedAt: r.publishedAt,
+          totalSize: 0,
+          storageTier: r.storageTier || "",
+          releases: [],
+        });
+      }
+      const g = groups[idx];
+      g.totalSize += r.size || 0;
+      if (!g.storageTier && r.storageTier) g.storageTier = r.storageTier;
+      g.releases.push(r);
+    }
+    return groups;
+  }, [releases]);
+
   useEffect(() => {
     if (!hasDownloading) return;
     const id = window.setInterval(() => {
@@ -113,28 +156,30 @@ export function SeriesPage() {
           Back
         </button>
 
-        <div className="flex flex-wrap gap-2">
-          {detail && (
+        {overview && (
+          <div className="flex flex-wrap gap-2">
+            {detail && (
+              <Link
+                to={`/mappings?${new URLSearchParams({
+                  norm: detail.normalizedKey || "",
+                  anilistId: detail.anilistId ? String(detail.anilistId) : "",
+                  cover: detail.coverUrl || "",
+                }).toString()}`}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs text-slate-200 hover:border-slate-500"
+              >
+                <Link2 className="h-3.5 w-3.5" />
+                Override Mapping
+              </Link>
+            )}
             <Link
-              to={`/mappings?${new URLSearchParams({
-                norm: detail.normalizedKey || "",
-                anilistId: detail.anilistId ? String(detail.anilistId) : "",
-                cover: detail.coverUrl || "",
-              }).toString()}`}
+              to={`/explorer?${new URLSearchParams({ endpoint: "manga", seriesId: decodedId }).toString()}`}
               className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs text-slate-200 hover:border-slate-500"
             >
-              <Link2 className="h-3.5 w-3.5" />
-              Override Mapping
+              <Terminal className="h-3.5 w-3.5" />
+              Series JSON
             </Link>
-          )}
-          <Link
-            to={`/explorer?${new URLSearchParams({ endpoint: "manga", seriesId: decodedId }).toString()}`}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs text-slate-200 hover:border-slate-500"
-          >
-            <Terminal className="h-3.5 w-3.5" />
-            Series JSON
-          </Link>
-        </div>
+          </div>
+        )}
       </div>
 
       {/* Series Detail Card */}
@@ -216,11 +261,13 @@ export function SeriesPage() {
         )}
       </div>
 
-      {/* Releases Card */}
+      {/* Related Torrents & Releases Card */}
       <div className="rounded-xl border border-slate-800 bg-slate-900/80 p-4">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">
-            <h3 className="text-sm font-semibold text-slate-100">Releases ({releases.length})</h3>
+            <h3 className="text-sm font-semibold text-slate-100">
+              Related Torrents ({torrentGroups.length}) · Releases ({releases.length})
+            </h3>
             {hasDownloading && (
               <span className="inline-flex items-center gap-1 rounded-full bg-sky-500/15 px-2 py-0.5 text-[11px] text-sky-300">
                 <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-sky-400" />
@@ -259,133 +306,170 @@ export function SeriesPage() {
               <RefreshCw className={`h-3 w-3 ${loadingReleases ? "animate-spin" : ""}`} />
               Reload
             </button>
-            <Link
-              to={`/explorer?${new URLSearchParams({
-                endpoint: "releases",
-                seriesId: decodedId,
-                uncached,
-                category,
-              }).toString()}`}
-              className="rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs text-slate-200 hover:border-slate-500"
-            >
-              JSON
-            </Link>
+            {overview && (
+              <Link
+                to={`/explorer?${new URLSearchParams({
+                  endpoint: "releases",
+                  seriesId: decodedId,
+                  uncached,
+                  category,
+                }).toString()}`}
+                className="rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs text-slate-200 hover:border-slate-500"
+              >
+                JSON
+              </Link>
+            )}
           </div>
         </div>
 
         {loadingReleases && releases.length === 0 ? (
           <div className="text-sm text-slate-400">Expanding releases...</div>
-        ) : releases.length === 0 ? (
+        ) : torrentGroups.length === 0 ? (
           <div className="rounded-lg border border-dashed border-slate-800 p-6 text-center text-sm text-slate-400">
             No releases match the current filter/policy.
           </div>
         ) : (
-          <div className={`space-y-2.5 transition-opacity ${loadingReleases ? "pointer-events-none opacity-60" : ""}`}>
-            {releases.map((r) => {
-              const pct =
-                r.downloadProgress && r.downloadProgress > 0
-                  ? Math.round(r.downloadProgress * 100)
-                  : null;
-              const hasVol = Boolean(r.volume) || r.volumeNumber > 0;
-              const hasCh = Boolean(r.chapter) || r.chapterNumber >= 0;
-              const readerQS = uncached ? `?uncached=${encodeURIComponent(uncached)}` : "";
-
-              return (
-                <div
-                  key={r.releaseToken}
-                  className="rounded-lg border border-slate-800 bg-slate-950/70 p-3.5"
-                >
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div className="min-w-0 flex-1">
-                      <div className="break-words text-sm font-semibold text-slate-100">
-                        {r.title}
-                      </div>
-                      {r.torrentTitle && r.torrentTitle !== r.title && (
-                        <div className="mt-0.5 break-words text-xs text-slate-400">
-                          {r.torrentTitle}
-                        </div>
-                      )}
-                      <div className="mt-1.5 flex flex-wrap gap-1.5">
-                        <span
-                          className={`rounded-full border px-2 py-0.5 text-[11px] font-medium ${availabilityBadgeTone(r.availability)}`}
-                        >
-                          {r.availability}
-                          {pct !== null ? ` (${pct}%)` : ""}
-                        </span>
-                        {r.storageTier && (
-                          <span
-                            className={`rounded-full px-2 py-0.5 text-[11px] ${
-                              r.storageTier === "permanent"
-                                ? "bg-emerald-500/20 text-emerald-300"
-                                : "bg-amber-500/20 text-amber-300"
-                            }`}
-                          >
-                            {r.storageTier}
-                          </span>
-                        )}
-                        {r.group && (
-                          <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[11px] text-slate-300">
-                            {r.group}
-                          </span>
-                        )}
-                        {hasVol && (
-                          <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[11px] text-slate-300">
-                            Vol. {r.volume || r.volumeNumber}
-                          </span>
-                        )}
-                        {hasCh && (
-                          <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[11px] text-slate-300">
-                            Ch. {r.chapter || r.chapterNumber}
-                          </span>
-                        )}
-                        {r.format && (
-                          <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[11px] uppercase text-slate-300">
-                            {r.format}
-                          </span>
-                        )}
-                        {r.category && (
-                          <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[11px] text-slate-300">
-                            {fmtCategory(r.category)}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="flex flex-wrap gap-2">
-                      <Link
-                        to={`/reader/${encodeURIComponent(r.releaseToken)}${readerQS}`}
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-500"
-                      >
-                        <BookOpen className="h-3.5 w-3.5" />
-                        Read / Stream
-                      </Link>
-                      <Link
-                        to={`/explorer?${new URLSearchParams({
-                          endpoint: "pages",
-                          releaseToken: r.releaseToken,
-                          uncached,
-                        }).toString()}`}
-                        className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs text-slate-200 hover:border-slate-500"
-                      >
-                        Pages JSON
-                      </Link>
-                    </div>
+          <div className={`space-y-4 transition-opacity ${loadingReleases ? "pointer-events-none opacity-60" : ""}`}>
+            {torrentGroups.map((tg) => (
+              <div
+                key={tg.infoHash || tg.torrentTitle}
+                className="rounded-lg border border-slate-800 bg-slate-950/70 p-3.5 space-y-3"
+              >
+                <div className="border-b border-slate-800/80 pb-2.5">
+                  <div className="break-words text-sm font-semibold text-slate-100">
+                    {tg.torrentTitle}
                   </div>
-
-                  {r.availability === "downloading" && pct !== null && (
-                    <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
-                      <div className="h-full bg-sky-500 transition-all" style={{ width: `${pct}%` }} />
-                    </div>
-                  )}
-
-                  <div className="mt-2 text-xs text-slate-400">
-                    {fmtBytes(r.size)} • Seeds {r.seeders} / Leech {r.leechers} / Done {r.completed} •{" "}
-                    {fmtDate(r.publishedAt)}
-                    {r.filePath ? ` • ${r.filePath}` : ""}
+                  <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-400">
+                    {tg.infoHash && (
+                      <span className="rounded bg-slate-900 px-1.5 py-0.5 font-mono text-slate-300">
+                        hash: {tg.infoHash}
+                      </span>
+                    )}
+                    {tg.nyaaId > 0 && (
+                      <span className="rounded bg-slate-900 px-1.5 py-0.5 text-slate-300">
+                        Nyaa #{tg.nyaaId}
+                      </span>
+                    )}
+                    {tg.category && (
+                      <span className="rounded-full bg-slate-800 px-2 py-0.5 text-slate-300">
+                        {fmtCategory(tg.category)}
+                      </span>
+                    )}
+                    {tg.storageTier && (
+                      <span
+                        className={`rounded-full px-2 py-0.5 ${
+                          tg.storageTier === "permanent"
+                            ? "bg-emerald-500/20 text-emerald-300"
+                            : "bg-amber-500/20 text-amber-300"
+                        }`}
+                      >
+                        {tg.storageTier}
+                      </span>
+                    )}
+                  </div>
+                  <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 text-xs text-slate-400">
+                    <span>{tg.releases.length} {tg.releases.length === 1 ? "file" : "files"}</span>
+                    <span>{fmtBytes(tg.totalSize)}</span>
+                    <span className="text-emerald-300">Seeds {tg.seeders}</span>
+                    <span className="text-sky-300">Leech {tg.leechers}</span>
+                    <span>Done {tg.completed}</span>
+                    <span>{fmtDate(tg.publishedAt)}</span>
                   </div>
                 </div>
-              );
-            })}
+
+                <div className="space-y-2">
+                  {tg.releases.map((r) => {
+                    const pct =
+                      r.downloadProgress && r.downloadProgress > 0
+                        ? Math.round(r.downloadProgress * 100)
+                        : null;
+                    const hasVol = Boolean(r.volume) || r.volumeNumber > 0;
+                    const hasCh = Boolean(r.chapter) || r.chapterNumber >= 0;
+                    const readerQS = uncached ? `?uncached=${encodeURIComponent(uncached)}` : "";
+
+                    return (
+                      <div
+                        key={r.releaseToken}
+                        className="rounded-md border border-slate-800/80 bg-slate-900/60 p-2.5"
+                      >
+                        <div className="flex flex-wrap items-start justify-between gap-2.5">
+                          <div className="min-w-0 flex-1">
+                            <div className="break-words text-sm font-medium text-slate-100">
+                              {r.title}
+                            </div>
+                            <div className="mt-1 flex flex-wrap gap-1.5">
+                              <span
+                                className={`rounded-full border px-2 py-0.5 text-[11px] font-medium ${availabilityBadgeTone(r.availability)}`}
+                              >
+                                {r.availability}
+                                {pct !== null ? ` (${pct}%)` : ""}
+                              </span>
+                              {r.edition && (
+                                <span className="rounded-full bg-purple-500/20 px-2 py-0.5 text-[11px] text-purple-300">
+                                  {r.edition}
+                                </span>
+                              )}
+                              {r.group && (
+                                <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[11px] text-slate-300">
+                                  {r.group}
+                                </span>
+                              )}
+                              {hasVol && (
+                                <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[11px] text-slate-300">
+                                  Vol. {r.volume || r.volumeNumber}
+                                </span>
+                              )}
+                              {hasCh && (
+                                <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[11px] text-slate-300">
+                                  Ch. {r.chapter || r.chapterNumber}
+                                </span>
+                              )}
+                              {r.format && (
+                                <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[11px] uppercase text-slate-300">
+                                  {r.format}
+                                </span>
+                              )}
+                            </div>
+                            <div className="mt-1 text-xs text-slate-400">
+                              {fmtBytes(r.size)}
+                              {r.filePath ? ` • ${r.filePath}` : ""}
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap gap-2">
+                            <Link
+                              to={`/reader/${encodeURIComponent(r.releaseToken)}${readerQS}`}
+                              className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-500"
+                            >
+                              <BookOpen className="h-3.5 w-3.5" />
+                              Read / Stream
+                            </Link>
+                            {overview && (
+                              <Link
+                                to={`/explorer?${new URLSearchParams({
+                                  endpoint: "pages",
+                                  releaseToken: r.releaseToken,
+                                  uncached,
+                                }).toString()}`}
+                                className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs text-slate-200 hover:border-slate-500"
+                              >
+                                Pages JSON
+                              </Link>
+                            )}
+                          </div>
+                        </div>
+
+                        {r.availability === "downloading" && pct !== null && (
+                          <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+                            <div className="h-full bg-sky-500 transition-all" style={{ width: `${pct}%` }} />
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
           </div>
         )}
       </div>

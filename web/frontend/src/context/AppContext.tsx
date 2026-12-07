@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
-import { apiJSON, getStoredToken, setStoredToken, setUnauthorizedHandler } from "../lib/api";
+import { ApiError, apiJSON, getStoredToken, setStoredToken, setUnauthorizedHandler } from "../lib/api";
 import type { AdminOverview } from "../types/api";
 
 export interface ToastItem {
@@ -21,6 +21,7 @@ interface AppContextValue {
   openTokenModal: () => void;
   authRequired: boolean;
   overview: AdminOverview | null;
+  overviewUpdatedAt: number;
   overviewError: string | null;
   refreshOverview: () => Promise<void>;
   notify: (message: string, tone?: ToastItem["tone"]) => void;
@@ -35,6 +36,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [tokenDraft, setTokenDraft] = useState("");
   const [authRequired, setAuthRequired] = useState(false);
   const [overview, setOverview] = useState<AdminOverview | null>(null);
+  const [overviewUpdatedAt, setOverviewUpdatedAt] = useState<number>(() => Date.now());
   const [overviewError, setOverviewError] = useState<string | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [confirmState, setConfirmState] = useState<{
@@ -51,14 +53,24 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const refreshOverview = useCallback(async () => {
+    const onPublicView =
+      window.location.pathname.startsWith("/series/") ||
+      window.location.pathname.startsWith("/reader/");
     try {
-      const ov = await apiJSON<AdminOverview>("/admin/api/overview");
+      const ov = await apiJSON<AdminOverview>("/admin/api/overview", {
+        skipAuthPrompt: onPublicView,
+      });
       setOverview(ov);
+      setOverviewUpdatedAt(Date.now());
       setOverviewError(null);
       setAuthRequired(false);
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Failed to connect";
+      setOverview(null);
       setOverviewError(msg);
+      if (err instanceof ApiError && err.status === 401) {
+        setAuthRequired(true);
+      }
     }
   }, []);
 
@@ -117,6 +129,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         openTokenModal,
         authRequired,
         overview,
+        overviewUpdatedAt,
         overviewError,
         refreshOverview,
         notify,

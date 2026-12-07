@@ -67,7 +67,7 @@ class Komabox : HttpSource(), ConfigurableSource {
     }
 
     override fun getMangaUrl(manga: SManga): String =
-        "$baseUrl/api/v1/manga/${encodeSegment(manga.url)}"
+        "$baseUrl/series/${encodeSegment(manga.url)}"
 
     override fun getChapterUrl(chapter: SChapter): String =
         "$baseUrl${chapter.url}"

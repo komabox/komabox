@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
 import {
   BookOpen,
@@ -25,10 +25,24 @@ const navItems = [
 ];
 
 export function Layout() {
-  const { overview, overviewError, token, openTokenModal } = useApp();
+  const { overview, overviewUpdatedAt, overviewError, authRequired, openTokenModal } = useApp();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const location = useLocation();
   const isReaderRoute = location.pathname.startsWith("/reader/");
+
+  useEffect(() => {
+    if (!overview) return;
+    setNowMs(Date.now());
+    const id = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [overview, overviewUpdatedAt]);
+
+  const liveUptimeSec = overview
+    ? overview.uptimeSec + Math.max(0, Math.floor((nowMs - overviewUpdatedAt) / 1000))
+    : 0;
 
   const sidebarContent = (
     <div className="flex h-full flex-col gap-5 p-4">
@@ -39,15 +53,6 @@ export function Layout() {
           </span>
           <div>
             <h1 className="text-base font-bold tracking-tight text-slate-100">Komabox</h1>
-            <p className="text-[11px] text-slate-400">
-              {overview
-                ? overview.permanentStorage
-                  ? "Permanent Storage"
-                  : "Connected"
-                : overviewError
-                  ? "Disconnected"
-                  : "Connecting..."}
-            </p>
           </div>
         </div>
         <button
@@ -88,7 +93,7 @@ export function Layout() {
           <div className="space-y-1 px-1 text-[11px] text-slate-400">
             <div className="flex items-center justify-between">
               <span>Uptime</span>
-              <span className="text-slate-300">{fmtDuration(overview.uptimeSec)}</span>
+              <span className="text-slate-300">{fmtDuration(liveUptimeSec)}</span>
             </div>
             <div className="flex items-center justify-between">
               <span>Debrid</span>
@@ -100,10 +105,22 @@ export function Layout() {
           <span className="flex items-center gap-1.5 text-xs text-slate-400">
             <span
               className={`h-2 w-2 rounded-full ${
-                overviewError ? "bg-red-500" : overview ? "bg-emerald-500" : "bg-amber-400"
+                authRequired
+                  ? "bg-amber-400"
+                  : overviewError
+                    ? "bg-red-500"
+                    : overview
+                      ? "bg-emerald-500"
+                      : "bg-amber-400"
               }`}
             />
-            {token ? "Token set" : "Open"}
+            {authRequired
+              ? "Auth required"
+              : overviewError
+                ? "Disconnected"
+                : overview
+                  ? "Connected"
+                  : "Connecting..."}
           </span>
           <button
             type="button"

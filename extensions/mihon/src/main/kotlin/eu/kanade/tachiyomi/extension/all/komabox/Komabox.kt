@@ -66,11 +66,41 @@ class Komabox : HttpSource(), ConfigurableSource {
         return builder
     }
 
-    override fun getMangaUrl(manga: SManga): String =
-        "$baseUrl/series/${encodeSegment(manga.url)}"
+    private fun appendTokenParam(url: String): String {
+        val token = apiToken
+        if (token.isEmpty()) return url
+        val sep = if ('?' in url) '&' else '?'
+        return "$url${sep}token=${encodeSegment(token)}"
+    }
 
-    override fun getChapterUrl(chapter: SChapter): String =
-        "$baseUrl${chapter.url}"
+    override fun getMangaUrl(manga: SManga): String =
+        appendTokenParam("$baseUrl/manga/${encodeSegment(manga.url)}")
+
+    override fun getChapterUrl(chapter: SChapter): String {
+        val raw = chapter.url
+        val streamPrefix = "/api/v1/stream/"
+        val pagesMarker = "/pages"
+        val pathPart = raw.substringBefore('?')
+        val queryPart = raw.substringAfter('?', "")
+        if (pathPart.startsWith(streamPrefix)) {
+            val rest = pathPart.removePrefix(streamPrefix)
+            val tokEnc = rest.substringBefore(pagesMarker, "")
+            if (tokEnc.isNotEmpty()) {
+                val seriesEnc = queryPart
+                    .split('&')
+                    .firstOrNull { it.startsWith("series=") }
+                    ?.removePrefix("series=")
+                    .orEmpty()
+                val target = if (seriesEnc.isNotEmpty()) {
+                    "$baseUrl/manga/$seriesEnc?release=$tokEnc"
+                } else {
+                    "$baseUrl/manga/release/$tokEnc"
+                }
+                return appendTokenParam(target)
+            }
+        }
+        return appendTokenParam("$baseUrl$raw")
+    }
 
     override suspend fun getPopularManga(page: Int): MangasPage =
         client.newCall(GET("$baseUrl/api/v1/browse?category=$nyaaCategory&page=$page", headers))
@@ -132,7 +162,7 @@ class Komabox : HttpSource(), ConfigurableSource {
                 val cat = encodeSegment(nyaaCategory)
                 client.newCall(GET("$baseUrl/api/v1/manga/$idSeg/releases?uncached=$policy&category=$cat", headers))
                     .awaitSuccess()
-                    .use(::parseReleaseList)
+                    .use { resp -> parseReleaseList(resp, idSeg) }
             }
         } else {
             null
@@ -187,7 +217,7 @@ class Komabox : HttpSource(), ConfigurableSource {
         initialized = obj.has("description")
     }
 
-    private fun parseReleaseList(response: Response): List<SChapter> {
+    private fun parseReleaseList(response: Response, seriesSeg: String): List<SChapter> {
         val root = JSONObject(response.body.string())
         val arr = root.optJSONArray("releases") ?: JSONArray()
         val chapters = ArrayList<SChapter>(arr.length())
@@ -216,7 +246,7 @@ class Komabox : HttpSource(), ConfigurableSource {
 
             chapters.add(
                 SChapter.create().apply {
-                    url = "/api/v1/stream/${encodeSegment(tok)}/pages?uncached=$policy"
+                    url = "/api/v1/stream/${encodeSegment(tok)}/pages?uncached=$policy&series=$seriesSeg"
                     name = rel.optString("title").ifEmpty { rel.optString("torrentTitle") }
                     scanlator = metaParts.joinToString(" · ")
                     // Volume-only releases keep chapter_number = -1f so Vol. N never collides with Ch. N.

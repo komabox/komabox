@@ -163,13 +163,33 @@ fn parse_status(status: &str) -> MangaStatus {
 	}
 }
 
+fn manga_web_url(base: &str, key: &str, release_token: Option<&str>) -> String {
+	let mut url = format!("{base}/manga/{}", encode_uri_component(key));
+	let mut has_query = false;
+	if let Some(tok) = release_token {
+		if !tok.is_empty() {
+			url.push_str("?release=");
+			url.push_str(&encode_uri_component(tok));
+			has_query = true;
+		}
+	}
+	let token = api_token();
+	if !token.is_empty() {
+		url.push(if has_query { '&' } else { '?' });
+		url.push_str("token=");
+		url.push_str(&encode_uri_component(&token));
+	}
+	url
+}
+
 fn summary_to_manga(m: ApiSeriesSummary, base: &str) -> Manga {
 	let key = m.id;
+	let web_url = manga_web_url(base, &key, None);
 	Manga {
-		key: key.clone(),
+		key,
 		title: m.title,
 		cover: (!m.cover_url.is_empty()).then_some(m.cover_url),
-		url: Some(format!("{base}/series/{}", encode_uri_component(&key))),
+		url: Some(web_url),
 		tags: (!m.genres.is_empty()).then_some(m.genres),
 		status: parse_status(&m.status),
 		content_rating: ContentRating::Safe,
@@ -180,12 +200,13 @@ fn summary_to_manga(m: ApiSeriesSummary, base: &str) -> Manga {
 
 fn detail_to_manga(m: ApiSeriesDetail, base: &str) -> Manga {
 	let key = m.id;
+	let web_url = manga_web_url(base, &key, None);
 	Manga {
-		key: key.clone(),
+		key,
 		title: m.title,
 		cover: (!m.cover_url.is_empty()).then_some(m.cover_url),
 		description: (!m.description.is_empty()).then_some(m.description),
-		url: Some(format!("{base}/series/{}", encode_uri_component(&key))),
+		url: Some(web_url),
 		tags: (!m.genres.is_empty()).then_some(m.genres),
 		status: parse_status(&m.status),
 		content_rating: ContentRating::Safe,
@@ -293,16 +314,14 @@ impl Source for Komabox {
 						None
 					};
 
+					let chapter_url = manga_web_url(&base, &manga.key, Some(&rel.release_token));
 					Chapter {
-						key: rel.release_token.clone(),
+						key: rel.release_token,
 						title,
 						chapter_number,
 						volume_number,
 						scanlators: Some(vec![scan_parts.join(" · ")]),
-						url: Some(format!(
-							"{base}/api/v1/stream/{}/pages",
-							encode_uri_component(&rel.release_token)
-						)),
+						url: Some(chapter_url),
 						date_uploaded: (rel.published_at > 0).then_some(rel.published_at),
 						..Default::default()
 					}

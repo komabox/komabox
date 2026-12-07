@@ -144,6 +144,7 @@ export interface ReleaseItem {
   chapterNumber: number;
   category: string;
   size: number;
+  torrentSize?: number;
   seeders: number;
   leechers: number;
   completed: number;

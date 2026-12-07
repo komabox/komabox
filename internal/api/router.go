@@ -84,6 +84,7 @@ func NewRouterWithDeps(deps Dependencies) http.Handler {
 	mux.HandleFunc("GET /api/v1/search", s.withAPIAuth(s.handleSearch))
 	mux.HandleFunc("GET /api/v1/manga/{seriesId}", s.withAPIAuth(s.handleGetManga))
 	mux.HandleFunc("GET /api/v1/manga/{seriesId}/releases", s.withAPIAuth(s.handleGetReleases))
+	mux.HandleFunc("GET /api/v1/release/{releaseToken}/series", s.withAPIAuth(s.handleResolveReleaseSeries))
 	mux.HandleFunc("GET /api/v1/stream/{releaseToken}/pages", s.withAPIAuth(s.handleStreamPages))
 	mux.HandleFunc("GET /api/v1/stream/{releaseToken}/pages/{pageIndex}", s.withAPIAuth(s.handleStreamPage))
 
@@ -222,6 +223,19 @@ func (s *Server) handleGetReleases(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"seriesId": seriesID,
 		"releases": releases,
+	})
+}
+
+func (s *Server) handleResolveReleaseSeries(w http.ResponseWriter, r *http.Request) {
+	tok := r.PathValue("releaseToken")
+	seriesID, err := s.catalog.ResolveSeriesForRelease(r.Context(), tok)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"seriesId":     seriesID,
+		"releaseToken": tok,
 	})
 }
 

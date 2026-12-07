@@ -1,15 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { ArrowLeft, BookOpen, Link2, RefreshCw, Terminal } from "lucide-react";
+import { SeriesDetailCard } from "../components/SeriesDetailCard";
+import { groupReleasesByTorrent, TorrentGroupsList } from "../components/TorrentGroupsList";
 import { useApp } from "../context/AppContext";
 import { apiJSON } from "../lib/api";
-import {
-  availabilityBadgeTone,
-  cleanDescription,
-  fmtBytes,
-  fmtCategory,
-  fmtDate,
-} from "../lib/format";
 import type { ReleaseItem, ReleasesResponse, SeriesDetail } from "../types/api";
 
 export function SeriesPage() {
@@ -82,48 +77,7 @@ export function SeriesPage() {
     [releases],
   );
 
-  const torrentGroups = useMemo(() => {
-    const groups: Array<{
-      infoHash: string;
-      nyaaId: number;
-      torrentTitle: string;
-      category: string;
-      seeders: number;
-      leechers: number;
-      completed: number;
-      publishedAt: number;
-      totalSize: number;
-      storageTier: string;
-      releases: ReleaseItem[];
-    }> = [];
-    const byHash = new Map<string, number>();
-    for (const r of releases) {
-      const key = r.infoHash || r.releaseToken;
-      let idx = byHash.get(key);
-      if (idx === undefined) {
-        idx = groups.length;
-        byHash.set(key, idx);
-        groups.push({
-          infoHash: r.infoHash,
-          nyaaId: r.nyaaId,
-          torrentTitle: r.torrentTitle || r.title,
-          category: r.category,
-          seeders: r.seeders,
-          leechers: r.leechers,
-          completed: r.completed,
-          publishedAt: r.publishedAt,
-          totalSize: 0,
-          storageTier: r.storageTier || "",
-          releases: [],
-        });
-      }
-      const g = groups[idx];
-      g.totalSize += r.size || 0;
-      if (!g.storageTier && r.storageTier) g.storageTier = r.storageTier;
-      g.releases.push(r);
-    }
-    return groups;
-  }, [releases]);
+  const torrentGroups = useMemo(() => groupReleasesByTorrent(releases), [releases]);
 
   useEffect(() => {
     if (!hasDownloading) return;
@@ -142,7 +96,7 @@ export function SeriesPage() {
     setSearchParams(next);
   };
 
-  const desc = cleanDescription(detail?.description);
+  const readerQS = uncached ? `?uncached=${encodeURIComponent(uncached)}` : "";
 
   return (
     <div className="space-y-5">
@@ -182,84 +136,7 @@ export function SeriesPage() {
         )}
       </div>
 
-      {/* Series Detail Card */}
-      <div className="rounded-xl border border-slate-800 bg-slate-900/80 p-4">
-        {loadingDetail ? (
-          <div className="text-sm text-slate-400">Loading series metadata...</div>
-        ) : !detail ? (
-          <div className="text-sm text-red-300">Series metadata could not be loaded.</div>
-        ) : (
-          <div className="flex flex-col gap-5 sm:flex-row">
-            <div className="w-36 shrink-0 overflow-hidden rounded-lg border border-slate-800 bg-slate-950 aspect-[2/3]">
-              {detail.coverUrl ? (
-                <img src={detail.coverUrl} alt={detail.title} className="h-full w-full object-cover" />
-              ) : (
-                <div className="flex h-full items-center justify-center p-3 text-center text-xs text-slate-500">
-                  No Cover
-                </div>
-              )}
-            </div>
-
-            <div className="min-w-0 flex-1 space-y-2.5">
-              <h2 className="text-xl font-bold text-slate-100">{detail.title}</h2>
-              {detail.altTitles && detail.altTitles.length > 0 && (
-                <p className="text-xs text-slate-400">Alt: {detail.altTitles.join(" / ")}</p>
-              )}
-
-              <div className="flex flex-wrap gap-1.5">
-                <span className="rounded-full bg-indigo-500/20 px-2.5 py-0.5 text-xs text-indigo-300">
-                  {detail.id}
-                </span>
-                <span
-                  className={`rounded-full px-2.5 py-0.5 text-xs ${
-                    detail.matched
-                      ? "bg-emerald-500/20 text-emerald-300"
-                      : "bg-amber-500/20 text-amber-300"
-                  }`}
-                >
-                  {detail.matched ? "AniList Matched" : "Nyaa Fallback"}
-                </span>
-                {detail.manualOverride && (
-                  <span className="rounded-full bg-sky-500/20 px-2.5 py-0.5 text-xs text-sky-300">
-                    Manual Override
-                  </span>
-                )}
-                {detail.status && (
-                  <span className="rounded-full bg-slate-800 px-2.5 py-0.5 text-xs text-slate-300">
-                    {detail.status}
-                  </span>
-                )}
-                {detail.normalizedKey && (
-                  <span className="rounded-full bg-slate-800 px-2.5 py-0.5 text-xs text-slate-400">
-                    key: {detail.normalizedKey}
-                  </span>
-                )}
-              </div>
-
-              {detail.genres && detail.genres.length > 0 && (
-                <div className="flex flex-wrap gap-1.5">
-                  {detail.genres.map((g) => (
-                    <span
-                      key={g}
-                      className="rounded-md border border-slate-800 bg-slate-950 px-2 py-0.5 text-xs text-slate-300"
-                    >
-                      {g}
-                    </span>
-                  ))}
-                </div>
-              )}
-
-              {desc ? (
-                <p className="max-h-44 overflow-y-auto whitespace-pre-line text-sm leading-relaxed text-slate-300">
-                  {desc}
-                </p>
-              ) : (
-                <p className="text-xs text-slate-500">No description available.</p>
-              )}
-            </div>
-          </div>
-        )}
-      </div>
+      <SeriesDetailCard detail={detail} loading={loadingDetail} showAdminBadges />
 
       {/* Related Torrents & Releases Card */}
       <div className="rounded-xl border border-slate-800 bg-slate-900/80 p-4">
@@ -324,153 +201,35 @@ export function SeriesPage() {
 
         {loadingReleases && releases.length === 0 ? (
           <div className="text-sm text-slate-400">Expanding releases...</div>
-        ) : torrentGroups.length === 0 ? (
-          <div className="rounded-lg border border-dashed border-slate-800 p-6 text-center text-sm text-slate-400">
-            No releases match the current filter/policy.
-          </div>
         ) : (
-          <div className={`space-y-4 transition-opacity ${loadingReleases ? "pointer-events-none opacity-60" : ""}`}>
-            {torrentGroups.map((tg) => (
-              <div
-                key={tg.infoHash || tg.torrentTitle}
-                className="rounded-lg border border-slate-800 bg-slate-950/70 p-3.5 space-y-3"
-              >
-                <div className="border-b border-slate-800/80 pb-2.5">
-                  <div className="break-words text-sm font-semibold text-slate-100">
-                    {tg.torrentTitle}
-                  </div>
-                  <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-400">
-                    {tg.infoHash && (
-                      <span className="rounded bg-slate-900 px-1.5 py-0.5 font-mono text-slate-300">
-                        hash: {tg.infoHash}
-                      </span>
-                    )}
-                    {tg.nyaaId > 0 && (
-                      <span className="rounded bg-slate-900 px-1.5 py-0.5 text-slate-300">
-                        Nyaa #{tg.nyaaId}
-                      </span>
-                    )}
-                    {tg.category && (
-                      <span className="rounded-full bg-slate-800 px-2 py-0.5 text-slate-300">
-                        {fmtCategory(tg.category)}
-                      </span>
-                    )}
-                    {tg.storageTier && (
-                      <span
-                        className={`rounded-full px-2 py-0.5 ${
-                          tg.storageTier === "permanent"
-                            ? "bg-emerald-500/20 text-emerald-300"
-                            : "bg-amber-500/20 text-amber-300"
-                        }`}
-                      >
-                        {tg.storageTier}
-                      </span>
-                    )}
-                  </div>
-                  <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 text-xs text-slate-400">
-                    <span>{tg.releases.length} {tg.releases.length === 1 ? "file" : "files"}</span>
-                    <span>{fmtBytes(tg.totalSize)}</span>
-                    <span className="text-emerald-300">Seeds {tg.seeders}</span>
-                    <span className="text-sky-300">Leech {tg.leechers}</span>
-                    <span>Done {tg.completed}</span>
-                    <span>{fmtDate(tg.publishedAt)}</span>
-                  </div>
-                </div>
-
-                <div className="space-y-2">
-                  {tg.releases.map((r) => {
-                    const pct =
-                      r.downloadProgress && r.downloadProgress > 0
-                        ? Math.round(r.downloadProgress * 100)
-                        : null;
-                    const hasVol = Boolean(r.volume) || r.volumeNumber > 0;
-                    const hasCh = Boolean(r.chapter) || r.chapterNumber >= 0;
-                    const readerQS = uncached ? `?uncached=${encodeURIComponent(uncached)}` : "";
-
-                    return (
-                      <div
-                        key={r.releaseToken}
-                        className="rounded-md border border-slate-800/80 bg-slate-900/60 p-2.5"
-                      >
-                        <div className="flex flex-wrap items-start justify-between gap-2.5">
-                          <div className="min-w-0 flex-1">
-                            <div className="break-words text-sm font-medium text-slate-100">
-                              {r.title}
-                            </div>
-                            <div className="mt-1 flex flex-wrap gap-1.5">
-                              <span
-                                className={`rounded-full border px-2 py-0.5 text-[11px] font-medium ${availabilityBadgeTone(r.availability)}`}
-                              >
-                                {r.availability}
-                                {pct !== null ? ` (${pct}%)` : ""}
-                              </span>
-                              {r.edition && (
-                                <span className="rounded-full bg-purple-500/20 px-2 py-0.5 text-[11px] text-purple-300">
-                                  {r.edition}
-                                </span>
-                              )}
-                              {r.group && (
-                                <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[11px] text-slate-300">
-                                  {r.group}
-                                </span>
-                              )}
-                              {hasVol && (
-                                <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[11px] text-slate-300">
-                                  Vol. {r.volume || r.volumeNumber}
-                                </span>
-                              )}
-                              {hasCh && (
-                                <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[11px] text-slate-300">
-                                  Ch. {r.chapter || r.chapterNumber}
-                                </span>
-                              )}
-                              {r.format && (
-                                <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[11px] uppercase text-slate-300">
-                                  {r.format}
-                                </span>
-                              )}
-                            </div>
-                            <div className="mt-1 text-xs text-slate-400">
-                              {fmtBytes(r.size)}
-                              {r.filePath ? ` • ${r.filePath}` : ""}
-                            </div>
-                          </div>
-
-                          <div className="flex flex-wrap gap-2">
-                            <Link
-                              to={`/reader/${encodeURIComponent(r.releaseToken)}${readerQS}`}
-                              className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-500"
-                            >
-                              <BookOpen className="h-3.5 w-3.5" />
-                              Read / Stream
-                            </Link>
-                            {overview && (
-                              <Link
-                                to={`/explorer?${new URLSearchParams({
-                                  endpoint: "pages",
-                                  releaseToken: r.releaseToken,
-                                  uncached,
-                                }).toString()}`}
-                                className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs text-slate-200 hover:border-slate-500"
-                              >
-                                Pages JSON
-                              </Link>
-                            )}
-                          </div>
-                        </div>
-
-                        {r.availability === "downloading" && pct !== null && (
-                          <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
-                            <div className="h-full bg-sky-500 transition-all" style={{ width: `${pct}%` }} />
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            ))}
-          </div>
+          <TorrentGroupsList
+            groups={torrentGroups}
+            dimmed={loadingReleases}
+            emptyMessage="No releases match the current filter/policy."
+            renderFileActions={(r) => (
+              <>
+                <Link
+                  to={`/reader/${encodeURIComponent(r.releaseToken)}${readerQS}`}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-500"
+                >
+                  <BookOpen className="h-3.5 w-3.5" />
+                  Read / Stream
+                </Link>
+                {overview && (
+                  <Link
+                    to={`/explorer?${new URLSearchParams({
+                      endpoint: "pages",
+                      releaseToken: r.releaseToken,
+                      uncached,
+                    }).toString()}`}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs text-slate-200 hover:border-slate-500"
+                  >
+                    Pages JSON
+                  </Link>
+                )}
+              </>
+            )}
+          />
         )}
       </div>
     </div>

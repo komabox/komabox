@@ -120,6 +120,31 @@ func TestAPIRoutesAndAuth(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200 on releases, got %d body=%s", rec.Code, rec.Body.String())
 	}
+	var releasesResp struct {
+		Releases []struct {
+			ReleaseToken string `json:"releaseToken"`
+			TorrentSize  int64  `json:"torrentSize"`
+		} `json:"releases"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &releasesResp); err != nil {
+		t.Fatalf("unmarshal releases: %v", err)
+	}
+	if len(releasesResp.Releases) == 0 || releasesResp.Releases[0].ReleaseToken == "" || releasesResp.Releases[0].TorrentSize <= 0 {
+		t.Fatalf("unexpected releases payload: %+v", releasesResp.Releases)
+	}
+
+	req = httptest.NewRequest(http.MethodGet, "/api/v1/release/"+releasesResp.Releases[0].ReleaseToken+"/series?token=secret-token", nil)
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on release series lookup, got %d body=%s", rec.Code, rec.Body.String())
+	}
+	var resolveResp struct {
+		SeriesID string `json:"seriesId"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resolveResp); err != nil || resolveResp.SeriesID != "al:777" {
+		t.Fatalf("expected al:777 from release lookup, got %+v err=%v", resolveResp, err)
+	}
 
 	// AdminKey protects /admin/api/* separately from APIToken.
 	cfg.AdminKey = "admin-only-key"

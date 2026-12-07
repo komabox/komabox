@@ -292,6 +292,26 @@ func (s *Service) GetReleases(ctx context.Context, seriesID string, opts Release
 	return items, nil
 }
 
+// ResolveSeriesForRelease resolves the parent series ID ("al:<id>" or "nyaa:<slug>") for a release token.
+func (s *Service) ResolveSeriesForRelease(ctx context.Context, releaseToken string) (string, error) {
+	payload, err := DecodeReleaseToken(releaseToken)
+	if err != nil {
+		return "", err
+	}
+	title := strings.TrimSpace(payload.Torrent)
+	if t, err := s.store.GetTorrentByInfoHash(ctx, payload.InfoHash); err == nil && t != nil && strings.TrimSpace(t.Title) != "" {
+		title = t.Title
+	}
+	parsed := parseNormalizedTorrent(store.TorrentRecord{
+		InfoHash: payload.InfoHash,
+		Title:    title,
+	})
+	if mapping, err := s.store.GetTitleMapping(ctx, parsed.norm); err == nil && mapping != nil && mapping.AniListID > 0 {
+		return fmt.Sprintf("al:%d", mapping.AniListID), nil
+	}
+	return FormatNyaaSeriesID(parsed.norm), nil
+}
+
 type parsedTorrent struct {
 	rec            store.TorrentRecord
 	norm           string
@@ -748,6 +768,7 @@ func (s *Service) expandFilesToReleases(ctx context.Context, t store.TorrentReco
 				ChapterNumber:    chapterNumberForRelease(vol, chap),
 				Category:         t.Category,
 				Size:             f.Size,
+				TorrentSize:      t.Size,
 				Seeders:          t.Seeders,
 				Leechers:         t.Leechers,
 				Completed:        t.Completed,
@@ -811,6 +832,7 @@ func (s *Service) expandFilesToReleases(ctx context.Context, t store.TorrentReco
 			ChapterNumber:    chapterNumberForRelease(vol, chap),
 			Category:         t.Category,
 			Size:             b.size,
+			TorrentSize:      t.Size,
 			Seeders:          t.Seeders,
 			Leechers:         t.Leechers,
 			Completed:        t.Completed,
@@ -856,6 +878,7 @@ func (s *Service) releaseFromTorrentOnly(ctx context.Context, t store.TorrentRec
 		ChapterNumber:    chapterNumberForRelease(pm.Volume, pm.Chapter),
 		Category:         t.Category,
 		Size:             t.Size,
+		TorrentSize:      t.Size,
 		Seeders:          t.Seeders,
 		Leechers:         t.Leechers,
 		Completed:        t.Completed,

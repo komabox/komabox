@@ -1,0 +1,415 @@
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Check, ChevronDown, ChevronUp, Copy, ExternalLink, Magnet } from "lucide-react";
+import { availabilityBadgeTone, fmtBytes, fmtCategory, fmtDate } from "../lib/format";
+import type { ReleaseItem } from "../types/api";
+
+export interface TorrentGroup {
+  key: string;
+  infoHash: string;
+  nyaaId: number;
+  torrentTitle: string;
+  category: string;
+  torrentSize: number;
+  seeders: number;
+  leechers: number;
+  completed: number;
+  publishedAt: number;
+  availability: string;
+  storageTier: string;
+  downloadProgress?: number;
+  items: ReleaseItem[];
+  hasHighlighted: boolean;
+}
+
+const AVAILABILITY_RANK: Record<string, number> = {
+  local: 5,
+  debrid_cached: 4,
+  downloading: 3,
+  p2p_seeded: 2,
+  uncached: 1,
+};
+
+export function groupReleasesByTorrent(
+  releases: ReleaseItem[],
+  options?: { highlightedRelease?: string; sortBySeeders?: boolean },
+): TorrentGroup[] {
+  const highlighted = options?.highlightedRelease || "";
+  const map = new Map<string, TorrentGroup>();
+
+  for (const r of releases) {
+    const key = (r.infoHash || `${r.nyaaId}:${r.torrentTitle || r.releaseToken}`).toLowerCase();
+    let g = map.get(key);
+    if (!g) {
+      g = {
+        key,
+        infoHash: r.infoHash,
+        nyaaId: r.nyaaId,
+        torrentTitle: r.torrentTitle || r.title,
+        category: r.category,
+        torrentSize: r.torrentSize || 0,
+        seeders: r.seeders,
+        leechers: r.leechers,
+        completed: r.completed,
+        publishedAt: r.publishedAt,
+        availability: r.availability,
+        storageTier: r.storageTier || "",
+        downloadProgress: r.downloadProgress,
+        items: [],
+        hasHighlighted: false,
+      };
+      map.set(key, g);
+    }
+
+    g.items.push(r);
+    if (highlighted && r.releaseToken === highlighted) {
+      g.hasHighlighted = true;
+    }
+    if ((AVAILABILITY_RANK[r.availability] || 0) > (AVAILABILITY_RANK[g.availability] || 0)) {
+      g.availability = r.availability;
+      g.downloadProgress = r.downloadProgress;
+    } else if (
+      r.availability === "downloading" &&
+      typeof r.downloadProgress === "number" &&
+      (g.downloadProgress === undefined || r.downloadProgress > g.downloadProgress)
+    ) {
+      g.downloadProgress = r.downloadProgress;
+    }
+    if (!g.storageTier && r.storageTier) {
+      g.storageTier = r.storageTier;
+    }
+  }
+
+  const groups = Array.from(map.values()).map((g) => ({
+    ...g,
+    torrentSize:
+      g.torrentSize > 0
+        ? g.torrentSize
+        : g.items.reduce((sum, item) => sum + (item.size || 0), 0),
+  }));
+
+  if (options?.sortBySeeders) {
+    groups.sort((a, b) => {
+      if (a.hasHighlighted !== b.hasHighlighted) return a.hasHighlighted ? -1 : 1;
+      if (b.seeders !== a.seeders) return b.seeders - a.seeders;
+      return b.publishedAt - a.publishedAt;
+    });
+  }
+
+  return groups;
+}
+
+function buildMagnetURI(infoHash: string, title: string): string {
+  const dn = title ? `&dn=${encodeURIComponent(title)}` : "";
+  return `magnet:?xt=urn:btih:${infoHash}${dn}`;
+}
+
+interface TorrentGroupsListProps {
+  groups: TorrentGroup[];
+  highlightedRelease?: string;
+  nyaaBaseUrl?: string;
+  showTorrentActions?: boolean;
+  dimmed?: boolean;
+  emptyMessage?: string;
+  renderFileActions?: (item: ReleaseItem) => ReactNode;
+}
+
+export function TorrentGroupsList({
+  groups,
+  highlightedRelease = "",
+  nyaaBaseUrl = "https://nyaa.si",
+  showTorrentActions = false,
+  dimmed = false,
+  emptyMessage = "No torrents found.",
+  renderFileActions,
+}: TorrentGroupsListProps) {
+  const [expandedKeys, setExpandedKeys] = useState<Record<string, boolean>>({});
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const highlightedRef = useRef<HTMLDivElement | null>(null);
+  const didAutoScroll = useRef(false);
+
+  useEffect(() => {
+    didAutoScroll.current = false;
+  }, [highlightedRelease]);
+
+  useEffect(() => {
+    if (!highlightedRelease || groups.length === 0) return;
+    const match = groups.find((g) => g.hasHighlighted);
+    if (!match) return;
+    setExpandedKeys((prev) => (prev[match.key] ? prev : { ...prev, [match.key]: true }));
+  }, [highlightedRelease, groups]);
+
+  useEffect(() => {
+    if (!highlightedRelease || didAutoScroll.current || !highlightedRef.current) return;
+    didAutoScroll.current = true;
+    highlightedRef.current.scrollIntoView({ behavior: "smooth", block: "center" });
+  }, [groups, expandedKeys, highlightedRelease]);
+
+  const copyValue = async (key: string, value: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopiedKey(key);
+      window.setTimeout(() => {
+        setCopiedKey((prev) => (prev === key ? null : prev));
+      }, 1800);
+    } catch {
+      // Ignore clipboard failure in restricted contexts.
+    }
+  };
+
+  if (groups.length === 0) {
+    return (
+      <div className="rounded-lg border border-dashed border-slate-800 p-6 text-center text-sm text-slate-400">
+        {emptyMessage}
+      </div>
+    );
+  }
+
+  return (
+    <div className={`space-y-3 transition-opacity ${dimmed ? "pointer-events-none opacity-60" : ""}`}>
+      {groups.map((g) => {
+        const isExpanded = Boolean(expandedKeys[g.key]);
+        const pct =
+          g.downloadProgress && g.downloadProgress > 0
+            ? Math.round(g.downloadProgress * 100)
+            : null;
+        const magnet = g.infoHash ? buildMagnetURI(g.infoHash, g.torrentTitle) : "";
+        const hashCopied = copiedKey === `hash:${g.key}`;
+        const magnetCopied = copiedKey === `magnet:${g.key}`;
+
+        return (
+          <div
+            key={g.key}
+            className={`rounded-xl border p-4 transition-colors ${
+              g.hasHighlighted
+                ? "border-indigo-500/70 bg-indigo-950/20 ring-1 ring-indigo-500/40"
+                : "border-slate-800 bg-slate-950/70"
+            }`}
+          >
+            <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
+              <div className="min-w-0 flex-1 space-y-2">
+                <div className="break-words text-sm font-semibold text-slate-100">
+                  {g.torrentTitle}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {g.hasHighlighted && (
+                    <span className="rounded-full border border-indigo-400/50 bg-indigo-500/25 px-2 py-0.5 text-[11px] font-medium text-indigo-200">
+                      Selected Chapter Torrent
+                    </span>
+                  )}
+                  <span
+                    className={`rounded-full border px-2 py-0.5 text-[11px] font-medium ${availabilityBadgeTone(g.availability)}`}
+                  >
+                    {g.availability}
+                    {pct !== null ? ` (${pct}%)` : ""}
+                  </span>
+                  {g.storageTier && (
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-[11px] ${
+                        g.storageTier === "permanent"
+                          ? "bg-emerald-500/20 text-emerald-300"
+                          : "bg-amber-500/20 text-amber-300"
+                      }`}
+                    >
+                      {g.storageTier}
+                    </span>
+                  )}
+                  {g.category && (
+                    <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[11px] text-slate-300">
+                      {fmtCategory(g.category)}
+                    </span>
+                  )}
+                  <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[11px] text-slate-300">
+                    {g.items.length} {g.items.length === 1 ? "file" : "files"}
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-slate-400">
+                  <span>Size: {fmtBytes(g.torrentSize)}</span>
+                  <span className="text-emerald-300">Seeds {g.seeders}</span>
+                  <span className="text-sky-300">Leech {g.leechers}</span>
+                  <span>Done {g.completed}</span>
+                  <span>Published: {fmtDate(g.publishedAt)}</span>
+                  {g.nyaaId > 0 && <span>Nyaa #{g.nyaaId}</span>}
+                </div>
+
+                {g.infoHash && (
+                  <div className="break-all font-mono text-[11px] text-slate-400">
+                    InfoHash: {g.infoHash}
+                  </div>
+                )}
+              </div>
+
+              <div className="flex flex-wrap gap-2 md:shrink-0 md:justify-end">
+                {showTorrentActions && g.nyaaId > 0 && (
+                  <a
+                    href={`${nyaaBaseUrl}/view/${g.nyaaId}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs text-slate-200 hover:border-slate-500"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5" />
+                    Nyaa
+                  </a>
+                )}
+                {showTorrentActions && magnet && (
+                  <button
+                    type="button"
+                    onClick={() => void copyValue(`magnet:${g.key}`, magnet)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs text-slate-200 hover:border-slate-500"
+                  >
+                    {magnetCopied ? (
+                      <Check className="h-3.5 w-3.5 text-emerald-400" />
+                    ) : (
+                      <Magnet className="h-3.5 w-3.5" />
+                    )}
+                    {magnetCopied ? "Copied Magnet" : "Magnet"}
+                  </button>
+                )}
+                {showTorrentActions && g.infoHash && (
+                  <button
+                    type="button"
+                    onClick={() => void copyValue(`hash:${g.key}`, g.infoHash)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs text-slate-200 hover:border-slate-500"
+                  >
+                    {hashCopied ? (
+                      <Check className="h-3.5 w-3.5 text-emerald-400" />
+                    ) : (
+                      <Copy className="h-3.5 w-3.5" />
+                    )}
+                    {hashCopied ? "Copied Hash" : "InfoHash"}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() =>
+                    setExpandedKeys((prev) => ({ ...prev, [g.key]: !isExpanded }))
+                  }
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-200 hover:border-slate-500"
+                >
+                  {isExpanded ? (
+                    <>
+                      <ChevronUp className="h-3.5 w-3.5" />
+                      Hide Files ({g.items.length})
+                    </>
+                  ) : (
+                    <>
+                      <ChevronDown className="h-3.5 w-3.5" />
+                      Show Files ({g.items.length})
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+
+            {g.availability === "downloading" && pct !== null && (
+              <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+                <div className="h-full bg-sky-500 transition-all" style={{ width: `${pct}%` }} />
+              </div>
+            )}
+
+            {isExpanded && (
+              <div className="mt-3 space-y-2 border-t border-slate-800/80 pt-3">
+                {g.items.map((item) => {
+                  const isHighlighted =
+                    Boolean(highlightedRelease) && item.releaseToken === highlightedRelease;
+                  const itemPct =
+                    item.downloadProgress && item.downloadProgress > 0
+                      ? Math.round(item.downloadProgress * 100)
+                      : null;
+                  const hasVol = Boolean(item.volume) || item.volumeNumber > 0;
+                  const hasCh = Boolean(item.chapter) || item.chapterNumber >= 0;
+
+                  return (
+                    <div
+                      key={item.releaseToken}
+                      ref={isHighlighted ? highlightedRef : undefined}
+                      className={`rounded-lg border p-3 ${
+                        isHighlighted
+                          ? "border-indigo-400/80 bg-indigo-950/50 ring-1 ring-indigo-400/50"
+                          : "border-slate-800/90 bg-slate-900/70"
+                      }`}
+                    >
+                      <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="break-words text-xs font-semibold text-slate-100">
+                              {item.title}
+                            </span>
+                            {isHighlighted && (
+                              <span className="rounded-full bg-indigo-500 px-2 py-0.5 text-[10px] font-semibold text-white">
+                                Highlighted Release
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span
+                              className={`rounded-full border px-2 py-0.5 text-[10px] font-medium ${availabilityBadgeTone(item.availability)}`}
+                            >
+                              {item.availability}
+                              {itemPct !== null ? ` (${itemPct}%)` : ""}
+                            </span>
+                            {item.edition && (
+                              <span className="rounded-full bg-purple-500/20 px-2 py-0.5 text-[10px] text-purple-300">
+                                {item.edition}
+                              </span>
+                            )}
+                            {hasVol && (
+                              <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[10px] text-slate-300">
+                                Vol. {item.volume || item.volumeNumber}
+                              </span>
+                            )}
+                            {hasCh && (
+                              <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[10px] text-slate-300">
+                                Ch. {item.chapter || item.chapterNumber}
+                              </span>
+                            )}
+                            {item.group && (
+                              <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[10px] text-slate-300">
+                                {item.group}
+                              </span>
+                            )}
+                            {item.format && (
+                              <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[10px] uppercase text-slate-300">
+                                {item.format}
+                              </span>
+                            )}
+                            <span className="text-[11px] text-slate-400">
+                              {fmtBytes(item.size)}
+                            </span>
+                          </div>
+
+                          {item.filePath && (
+                            <div className="[overflow-wrap:anywhere] font-mono text-[11px] text-slate-400">
+                              {item.filePath}
+                            </div>
+                          )}
+                        </div>
+
+                        {renderFileActions && (
+                          <div className="flex flex-wrap gap-2 sm:shrink-0">
+                            {renderFileActions(item)}
+                          </div>
+                        )}
+                      </div>
+
+                      {item.availability === "downloading" && itemPct !== null && (
+                        <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+                          <div
+                            className="h-full bg-sky-500 transition-all"
+                            style={{ width: `${itemPct}%` }}
+                          />
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}

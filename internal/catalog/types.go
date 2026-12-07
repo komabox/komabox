@@ -120,9 +120,10 @@ type ReleaseItem struct {
 	Chapter       string  `json:"chapter,omitempty"`
 	VolumeNumber  float64 `json:"volumeNumber"`
 	ChapterNumber float64 `json:"chapterNumber"`
-	Category      string  `json:"category"`
-	Size          int64   `json:"size"`
-	Seeders       int     `json:"seeders"`
+	Category         string  `json:"category"`
+	Size             int64   `json:"size"`
+	TorrentSize      int64   `json:"torrentSize,omitempty"`
+	Seeders          int     `json:"seeders"`
 	Leechers      int     `json:"leechers"`
 	Completed     int     `json:"completed"`
 	PublishedAt      int64   `json:"publishedAt"`

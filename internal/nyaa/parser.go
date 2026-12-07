@@ -14,13 +14,14 @@ var (
 	volumeSingleRe = regexp.MustCompile(`(?i)\b(?:vol(?:ume)?\.?\s*|v)(\d+(?:\.\d+)?)\b`)
 	chapRangeRe    = regexp.MustCompile(`(?i)\b(?:ch(?:apter)?s?\.?\s*|c)(\d+(?:\.\d+)?)\s*[-–~]\s*(?:ch(?:apter)?\.?\s*|c)?(\d+(?:\.\d+)?)\b`)
 	chapSingleRe   = regexp.MustCompile(`(?i)\b(?:ch(?:apter)?\.?\s*|c)(\d+(?:\.\d+)?)\b`)
+	chapAsVolRe    = regexp.MustCompile(`(?i)(?:^|[\s,])(?:[-–~+#,]\s*)?(?:ch(?:apter)?s?\.?\s*|c)?(\d{1,4}(?:\.\d+)?)\s*[-–~]\s*(\d{1,4}(?:\.\d+)?)\s+as\s+((?:vol(?:ume)?s?\.?\s*|v)\d)`)
 	bareChapRangeRe = regexp.MustCompile(`(?:^|[\s,])(?:[-–~+#,]\s*)?(\d{1,4}(?:\.\d+)?)\s*[-–~]\s*(\d{1,4}(?:\.\d+)?)\s*$`)
 	bareChapterRe   = regexp.MustCompile(`(?:^|[\s,])(?:[-–~+#,]\s*)?(\d{1,4}(?:\.\d+)?)\s*$`)
 	yearTagRe       = regexp.MustCompile(`^(?:19|20)\d{2}(?:\s*[-–]\s*(?:19|20)\d{2})?$`)
 	versionFlagRe   = regexp.MustCompile(`(?i)^(?:f|v)\d+$`)
 	volChapTagRe    = regexp.MustCompile(`(?i)^(?:(?:vol(?:ume)?s?|ch(?:apter)?s?)\.?\s*|[vc])\d+(?:\.\d+)?(?:\s*[-–~]\s*(?:(?:vol(?:ume)?s?|ch(?:apter)?s?)\.?\s*|[vc])?\d+(?:\.\d+)?)?$`)
 	resolutionRe    = regexp.MustCompile(`(?i)^(?:\d{3,4}p|\d{3,4}x\d{3,4}|x\d{3,4}|h\.?26[45]|web-?dl)$`)
-	editionRe       = regexp.MustCompile(`(?i)\b((?:grimoire|deluxe|collector'?s?|special|limited|complete|omnibus|perfect|master|colossal|library|hardcover|full[\s-]+color|color)\s+edition|omnibus|kanzenban)\b`)
+	editionRe       = regexp.MustCompile(`(?i)\b((?:grimoire|deluxe|collector'?s?|special|limited|complete|omnibus|perfect|master|colossal|library|hardcover|full[\s-]+color|color)\s+edition|omnibus|kanzenban|art\s*book)\b`)
 	trailingSepRe   = regexp.MustCompile(`[\s\-–_~|:]+$`)
 	bareChapSepRe   = regexp.MustCompile(`[\s\-–_~|:,+]+$`)
 	multiSpaceRe    = regexp.MustCompile(`\s+`)
@@ -49,8 +50,8 @@ func ParseTitle(raw string) ReleaseMeta {
 		work = strings.TrimSuffix(work, path.Ext(work))
 	}
 
-	// Extract edition tag (e.g. "Grimoire Edition", "Deluxe Edition") before group/volume parsing.
-	if loc := editionRe.FindStringSubmatchIndex(work); loc != nil {
+	// Extract edition tag (e.g. "Grimoire Edition", "Deluxe Edition", "Art Book") before group/volume parsing.
+	if loc := editionRe.FindStringSubmatchIndex(work); loc != nil && strings.TrimSpace(work[:loc[0]]) != "" {
 		meta.Edition = normalizeEdition(work[loc[2]:loc[3]])
 		work = strings.TrimSpace(work[:loc[0]] + " " + work[loc[1]:])
 	}
@@ -61,6 +62,17 @@ func ParseTitle(raw string) ReleaseMeta {
 	// Parse volume/chapter outside brackets first so bracketed tags (e.g. "(Vol. 20)", "(c187-230)")
 	// do not prevent stripping trailing chapter ranges from the series title.
 	plain := strings.TrimSpace(bracketTagRe.ReplaceAllString(work, " "))
+
+	// Strip "<chap-range> as " before volume numbers (e.g. "001-007 as v01", "054-074 as v11-14").
+	if m := chapAsVolRe.FindStringSubmatchIndex(plain); m != nil {
+		numStart, numEnd := plain[m[2]:m[3]], plain[m[4]:m[5]]
+		if !(isFourDigitYear(numStart) && isFourDigitYear(numEnd)) {
+			meta.Chapter = normalizeNum(numStart)
+			meta.ChapterEnd = normalizeNum(numEnd)
+			meta.IsBatch = true
+			plain = strings.TrimSpace(plain[:m[0]] + " " + plain[m[6]:])
+		}
+	}
 
 	if m := volumeRangeRe.FindStringSubmatchIndex(plain); m != nil {
 		meta.Volume = normalizeNum(plain[m[2]:m[3]])

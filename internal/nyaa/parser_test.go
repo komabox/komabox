@@ -210,6 +210,37 @@ func TestParseTitle(t *testing.T) {
 			wantFormat: "cbz",
 			wantArc:    true,
 		},
+		{
+			name:       "chapter range as single volume compilation",
+			input:      "Sample Series: Side Story 001-007 as v01 (Digital-Compilation) (GroupA)",
+			wantSeries: "Sample Series: Side Story",
+			wantGroup:  "GroupA",
+			wantVol:    "1",
+			wantChap:   "1",
+			wantChapEn: "7",
+			wantDig:    true,
+			wantBatch:  true,
+		},
+		{
+			name:       "chapter range as volume range plus trailing chapter range",
+			input:      "Sample Series 054-074 as v11-14 + 074-075 (Digital-Compilation) (GroupA)",
+			wantSeries: "Sample Series",
+			wantGroup:  "GroupA",
+			wantVol:    "11",
+			wantVolEnd: "14",
+			wantChap:   "74",
+			wantChapEn: "75",
+			wantDig:    true,
+			wantBatch:  true,
+		},
+		{
+			name:       "art book treated as edition",
+			input:      "Sample Series Art Book (2025) (Digital) (GroupA)",
+			wantSeries: "Sample Series",
+			wantGroup:  "GroupA",
+			wantEd:     "Art Book",
+			wantDig:    true,
+		},
 	}
 
 	for _, tc := range tests {

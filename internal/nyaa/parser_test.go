@@ -1,6 +1,11 @@
 package nyaa
 
-import "testing"
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+)
 
 func TestParseTitle(t *testing.T) {
 	tests := []struct {
@@ -215,6 +220,7 @@ func TestParseTitle(t *testing.T) {
 			input:      "Sample Series: Side Story 001-007 as v01 (Digital-Compilation) (GroupA)",
 			wantSeries: "Sample Series: Side Story",
 			wantGroup:  "GroupA",
+			wantEd:     "Compilation",
 			wantVol:    "1",
 			wantChap:   "1",
 			wantChapEn: "7",
@@ -226,6 +232,7 @@ func TestParseTitle(t *testing.T) {
 			input:      "Sample Series 054-074 as v11-14 + 074-075 (Digital-Compilation) (GroupA)",
 			wantSeries: "Sample Series",
 			wantGroup:  "GroupA",
+			wantEd:     "Compilation",
 			wantVol:    "11",
 			wantVolEnd: "14",
 			wantChap:   "74",
@@ -288,5 +295,64 @@ func TestIsUnsupportedFormat(t *testing.T) {
 		if IsUnsupportedFormat(f) {
 			t.Errorf("IsUnsupportedFormat(%q) = true, want false", f)
 		}
+	}
+}
+
+func TestParseTitleSyntheticCorpus(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("testdata", "synthetic_test_cases.json"))
+	if err != nil {
+		t.Fatalf("read synthetic_test_cases.json: %v", err)
+	}
+	var corpus struct {
+		Cases []struct {
+			ID       string `json:"id"`
+			Category string `json:"category"`
+			Title    string `json:"title"`
+			Expected struct {
+				SeriesTitle string `json:"series_title"`
+				Volume      string `json:"volume"`
+				VolumeEnd   string `json:"volume_end"`
+				Chapter     string `json:"chapter"`
+				ChapterEnd  string `json:"chapter_end"`
+				Group       string `json:"group"`
+				Edition     string `json:"edition"`
+				Format      string `json:"format"`
+				IsNonManga  bool   `json:"is_non_manga"`
+			} `json:"expected"`
+		} `json:"cases"`
+	}
+	if err := json.Unmarshal(raw, &corpus); err != nil {
+		t.Fatalf("unmarshal synthetic_test_cases.json: %v", err)
+	}
+	if len(corpus.Cases) == 0 {
+		t.Fatal("expected non-empty synthetic test corpus")
+	}
+
+	for _, tc := range corpus.Cases {
+		t.Run(tc.ID, func(t *testing.T) {
+			got := ParseTitleWithCategory(tc.Title, tc.Category)
+			exp := tc.Expected
+			if got.SeriesTitle != exp.SeriesTitle {
+				t.Errorf("SeriesTitle = %q, want %q", got.SeriesTitle, exp.SeriesTitle)
+			}
+			if got.Volume != exp.Volume || got.VolumeEnd != exp.VolumeEnd {
+				t.Errorf("Volume = (%q, %q), want (%q, %q)", got.Volume, got.VolumeEnd, exp.Volume, exp.VolumeEnd)
+			}
+			if got.Chapter != exp.Chapter || got.ChapterEnd != exp.ChapterEnd {
+				t.Errorf("Chapter = (%q, %q), want (%q, %q)", got.Chapter, got.ChapterEnd, exp.Chapter, exp.ChapterEnd)
+			}
+			if got.Group != exp.Group {
+				t.Errorf("Group = %q, want %q", got.Group, exp.Group)
+			}
+			if got.Edition != exp.Edition {
+				t.Errorf("Edition = %q, want %q", got.Edition, exp.Edition)
+			}
+			if got.Format != exp.Format {
+				t.Errorf("Format = %q, want %q", got.Format, exp.Format)
+			}
+			if got.IsNonManga != exp.IsNonManga {
+				t.Errorf("IsNonManga = %v, want %v", got.IsNonManga, exp.IsNonManga)
+			}
+		})
 	}
 }

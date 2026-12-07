@@ -3,139 +3,179 @@ package nyaa
 import (
 	"path"
 	"regexp"
-	"strconv"
 	"strings"
 	"unicode"
 )
 
-var (
-	bracketTagRe   = regexp.MustCompile(`[\[\(]([^\]\)]+)[\]\)]`)
-	volumeRangeRe  = regexp.MustCompile(`(?i)\b(?:vol(?:ume)?s?\.?\s*|v)(\d+(?:\.\d+)?)\s*[-–~]\s*(?:vol(?:ume)?\.?\s*|v)?(\d+(?:\.\d+)?)\b`)
-	volumeSingleRe = regexp.MustCompile(`(?i)\b(?:vol(?:ume)?\.?\s*|v)(\d+(?:\.\d+)?)\b`)
-	chapRangeRe    = regexp.MustCompile(`(?i)\b(?:ch(?:apter)?s?\.?\s*|c)(\d+(?:\.\d+)?)\s*[-–~]\s*(?:ch(?:apter)?\.?\s*|c)?(\d+(?:\.\d+)?)\b`)
-	chapSingleRe   = regexp.MustCompile(`(?i)\b(?:ch(?:apter)?\.?\s*|c)(\d+(?:\.\d+)?)\b`)
-	chapAsVolRe    = regexp.MustCompile(`(?i)(?:^|[\s,])(?:[-–~+#,]\s*)?(?:ch(?:apter)?s?\.?\s*|c)?(\d{1,4}(?:\.\d+)?)\s*[-–~]\s*(\d{1,4}(?:\.\d+)?)\s+as\s+((?:vol(?:ume)?s?\.?\s*|v)\d)`)
-	bareChapRangeRe = regexp.MustCompile(`(?:^|[\s,])(?:[-–~+#,]\s*)?(\d{1,4}(?:\.\d+)?)\s*[-–~]\s*(\d{1,4}(?:\.\d+)?)\s*$`)
-	bareChapterRe   = regexp.MustCompile(`(?:^|[\s,])(?:[-–~+#,]\s*)?(\d{1,4}(?:\.\d+)?)\s*$`)
-	yearTagRe       = regexp.MustCompile(`^(?:19|20)\d{2}(?:\s*[-–]\s*(?:19|20)\d{2})?$`)
-	versionFlagRe   = regexp.MustCompile(`(?i)^(?:f|v)\d+$`)
-	volChapTagRe    = regexp.MustCompile(`(?i)^(?:(?:vol(?:ume)?s?|ch(?:apter)?s?)\.?\s*|[vc])\d+(?:\.\d+)?(?:\s*[-–~]\s*(?:(?:vol(?:ume)?s?|ch(?:apter)?s?)\.?\s*|[vc])?\d+(?:\.\d+)?)?$`)
-	resolutionRe    = regexp.MustCompile(`(?i)^(?:\d{3,4}p|\d{3,4}x\d{3,4}|x\d{3,4}|h\.?26[45]|web-?dl)$`)
-	editionRe       = regexp.MustCompile(`(?i)\b((?:grimoire|deluxe|collector'?s?|special|limited|complete|omnibus|perfect|master|colossal|library|hardcover|full[\s-]+color|color)\s+edition|omnibus|kanzenban|art\s*book)\b`)
-	trailingSepRe   = regexp.MustCompile(`[\s\-–_~|:]+$`)
-	bareChapSepRe   = regexp.MustCompile(`[\s\-–_~|:,+]+$`)
-	multiSpaceRe    = regexp.MustCompile(`\s+`)
-	epubFormatRe    = regexp.MustCompile(`(?i)\bepub\b`)
-	pdfFormatRe     = regexp.MustCompile(`(?i)\bpdf\b`)
-	sevenZFormatRe  = regexp.MustCompile(`(?i)\b7z\b`)
-	azw3FormatRe    = regexp.MustCompile(`(?i)\bazw3\b`)
-	mobiFormatRe    = regexp.MustCompile(`(?i)\bmobi\b`)
-)
+var foldExtra = map[rune]rune{
+	'\u3000': ' ', '【': '[', '】': ']', '「': '[', '」': ']', '『': '[', '』': ']',
+	'〈': '[', '〉': ']', '〔': '[', '〕': ']', '［': '[', '］': ']',
+	'（': '(', '）': ')', '｛': '{', '｝': '}',
+	'〜': '~', '～': '~', '－': '-', '‐': '-', '–': '-', '—': '-', '―': '-',
+	'−': '-', 'ｰ': '-', '・': '·',
+}
+
+var reVersionBracket = regexp.MustCompile(`(?i)^[fv]\d+$`)
 
 // ParseTitle extracts series title, volume/chapter numbers or ranges, release group, and format hints.
 func ParseTitle(raw string) ReleaseMeta {
-	name := strings.TrimSpace(raw)
-	ext := strings.ToLower(strings.TrimPrefix(path.Ext(name), "."))
-	lower := strings.ToLower(name)
+	return ParseTitleWithCategory(raw, "")
+}
 
-	meta := ReleaseMeta{
-		IsDigital: strings.Contains(lower, "digital"),
-		Format:    detectFormat(ext, lower),
-	}
-	meta.IsArchive = IsArchiveFormat(meta.Format)
+// ParseTitleWithCategory parses a release title using a Nyaa literature category hint ("3_1", "3_2", "3_3").
+func ParseTitleWithCategory(raw, category string) ReleaseMeta {
+	orig := []rune(strings.TrimSpace(raw))
+	s := foldRunes(orig)
+	lower := strings.ToLower(string(s))
 
-	// Remove extension before parsing volume/chapter numbers.
-	work := name
-	if ext != "" && isKnownMediaExt(ext) {
-		work = strings.TrimSuffix(work, path.Ext(work))
-	}
-
-	// Extract edition tag (e.g. "Grimoire Edition", "Deluxe Edition", "Art Book") before group/volume parsing.
-	if loc := editionRe.FindStringSubmatchIndex(work); loc != nil && strings.TrimSpace(work[:loc[0]]) != "" {
-		meta.Edition = normalizeEdition(work[loc[2]:loc[3]])
-		work = strings.TrimSpace(work[:loc[0]] + " " + work[loc[1]:])
+	format := ""
+	if m := reExt.FindStringIndex(lower); m != nil {
+		format = strings.TrimSpace(lower[m[0]+1 : m[1]])
+		s = blankRunes(s, runeOffset(lower, m[0]), runeOffset(lower, m[1]))
 	}
 
-	meta.Group = extractGroup(work)
-	work = stripIgnoredBracketTags(work)
+	groups := scanBrackets(s, orig)
+	for _, g := range groups {
+		s = blankRunes(s, g.start, g.end)
+	}
+	body := s
 
-	// Parse volume/chapter outside brackets first so bracketed tags (e.g. "(Vol. 20)", "(c187-230)")
-	// do not prevent stripping trailing chapter ranges from the series title.
-	plain := strings.TrimSpace(bracketTagRe.ReplaceAllString(work, " "))
+	edition := ""
+	if start, end, label := matchEdition(string(body)); label != "" && strings.TrimSpace(string(body[:start])) != "" {
+		edition = label
+		body = blankRunes(body, runeOffset(string(body), start), runeOffset(string(body), end))
+	}
 
-	// Strip "<chap-range> as " before volume numbers (e.g. "001-007 as v01", "054-074 as v11-14").
-	if m := chapAsVolRe.FindStringSubmatchIndex(plain); m != nil {
-		numStart, numEnd := plain[m[2]:m[3]], plain[m[4]:m[5]]
-		if !(isFourDigitYear(numStart) && isFourDigitYear(numEnd)) {
-			meta.Chapter = normalizeNum(numStart)
-			meta.ChapterEnd = normalizeNum(numEnd)
-			meta.IsBatch = true
-			plain = strings.TrimSpace(plain[:m[0]] + " " + plain[m[6]:])
+	hasBody := strings.TrimSpace(strings.Trim(string(body), " -~_.,")) != ""
+	kinds, payloads := classifyBrackets(groups, category, hasBody)
+
+	grp := ""
+	for i := len(kinds) - 1; i >= 0; i-- {
+		if kinds[i] == "group" {
+			grp = payloads[i]
+			break
 		}
 	}
-
-	if m := volumeRangeRe.FindStringSubmatchIndex(plain); m != nil {
-		meta.Volume = normalizeNum(plain[m[2]:m[3]])
-		meta.VolumeEnd = normalizeNum(plain[m[4]:m[5]])
-		meta.IsBatch = true
-		plain = strings.TrimSpace(plain[:m[0]] + " " + plain[m[1]:])
-	} else if m := volumeSingleRe.FindStringSubmatchIndex(plain); m != nil {
-		meta.Volume = normalizeNum(plain[m[2]:m[3]])
-		plain = strings.TrimSpace(plain[:m[0]] + " " + plain[m[1]:])
-	} else {
-		for _, match := range bracketTagRe.FindAllStringSubmatch(work, -1) {
-			if m := volumeRangeRe.FindStringSubmatch(match[1]); m != nil {
-				meta.Volume = normalizeNum(m[1])
-				meta.VolumeEnd = normalizeNum(m[2])
-				meta.IsBatch = true
+	if edition == "" {
+		for i, k := range kinds {
+			if k == "edition" {
+				edition = payloads[i]
 				break
 			}
-			if m := volumeSingleRe.FindStringSubmatch(match[1]); m != nil {
-				meta.Volume = normalizeNum(m[1])
+		}
+	}
+	if format == "" {
+		for i, k := range kinds {
+			if k == "format" {
+				format = payloads[i]
 				break
 			}
 		}
 	}
 
-	// Chapter range / single chapter.
-	if m := chapRangeRe.FindStringSubmatchIndex(plain); m != nil {
-		meta.Chapter = normalizeNum(plain[m[2]:m[3]])
-		meta.ChapterEnd = normalizeNum(plain[m[4]:m[5]])
-		meta.IsBatch = true
-		plain = strings.TrimSpace(plain[:m[0]] + " " + plain[m[1]:])
-	} else if m := chapSingleRe.FindStringSubmatchIndex(plain); m != nil {
-		meta.Chapter = normalizeNum(plain[m[2]:m[3]])
-		plain = strings.TrimSpace(plain[:m[0]] + " " + plain[m[1]:])
-	} else if ch, chEnd, trimmed := parseBareChapterRange(plain); ch != "" {
-		meta.Chapter = ch
-		meta.ChapterEnd = chEnd
-		meta.IsBatch = true
-		plain = trimmed
-	} else if meta.Volume == "" {
-		if ch, trimmed := parseBareChapter(plain); ch != "" {
-			meta.Chapter = ch
-			plain = trimmed
+	byGroup := ""
+	if bs := string(body); true {
+		if m := reByGroup.FindStringSubmatchIndex(bs); m != nil {
+			byGroup = strings.TrimSpace(bs[m[2]:m[3]])
+			body = blankRunes(body, runeOffset(bs, m[0]), runeOffset(bs, m[1]))
 		}
 	}
-	if meta.Chapter == "" {
-		for _, match := range bracketTagRe.FindAllStringSubmatch(work, -1) {
-			if m := chapRangeRe.FindStringSubmatch(match[1]); m != nil {
-				meta.Chapter = normalizeNum(m[1])
-				meta.ChapterEnd = normalizeNum(m[2])
-				meta.IsBatch = true
-				break
+	if grp == "" {
+		grp = byGroup
+	}
+
+	for _, rx := range []*regexp.Regexp{reBonusTag, reTrailNoise, reDate1, reDate2, reDate3} {
+		bs := string(body)
+		for _, m := range rx.FindAllStringIndex(bs, -1) {
+			end := runeOffset(bs, m[1])
+			if rx == reDate3 && m[1] > m[0] && (bs[m[1]-1] < '0' || bs[m[1]-1] > '9') {
+				end--
 			}
-			if m := chapSingleRe.FindStringSubmatch(match[1]); m != nil {
-				meta.Chapter = normalizeNum(m[1])
-				break
-			}
+			body = blankRunes(body, runeOffset(bs, m[0]), end)
 		}
 	}
 
-	series := extractSeriesTitle(plain)
-	meta.SeriesTitle = series
-	meta.NormalizedTitle = NormalizeTitle(series)
-	return meta
+	dumpCueFlag := reDumpCue.MatchString(string(orig))
+	bundlePlusFlag := reDumpPlus.MatchString(string(body))
+
+	bodyCopy := append([]rune(nil), body...)
+	var grpExtra []string
+	n, body2 := extractNumbers(bodyCopy, category, false, &grpExtra)
+
+	seriesBracket := ""
+	for i, k := range kinds {
+		if k == "series" {
+			seriesBracket = groups[i].origInner
+			break
+		}
+	}
+
+	// Fill any still-missing volume or chapter from non-flag brackets.
+	if n.vol == "" || n.chap == "" {
+		for i, g := range groups {
+			if kinds[i] == "flag" || kinds[i] == "date" || kinds[i] == "edition" ||
+				kinds[i] == "format" || reDPI.MatchString(g.inner) {
+				continue
+			}
+			if n.chap != "" && reVersionBracket.MatchString(strings.TrimSpace(g.inner)) {
+				continue
+			}
+			v, rest := extractNumbers([]rune(g.inner), category, true, &grpExtra)
+			if v.vol != "" && n.vol == "" {
+				n.vol, n.volEnd = v.vol, v.volEnd
+			}
+			if v.chap != "" && n.chap == "" {
+				n.chap, n.chapEnd = v.chap, v.chapEnd
+			}
+			if (v.vol != "" || v.chap != "") && seriesBracket == "" && kinds[i] == "series" {
+				seriesBracket = strings.Trim(string(rest), " -~,.")
+			}
+			if n.vol != "" && n.chap != "" {
+				break
+			}
+		}
+	}
+	if grp == "" && len(grpExtra) > 0 {
+		grp = grpExtra[0]
+	}
+
+	// Trailing " - Group" after numbers/trailing brackets (e.g. "... 第01-33巻 [EPUB] - FakeEpub").
+	if grp == "" {
+		grp, body2 = extractTrailingDashGroup(body2, groups, n.maxCutEnd)
+	}
+
+	series := assembleSeries(orig, body2, groups, kinds, seriesBracket)
+	if dumpCueFlag {
+		series, n = "", parsedNumbers{}
+	} else if bundlePlusFlag {
+		series = ""
+	}
+
+	isNonManga := reNovelCue.MatchString(string(orig)) ||
+		format == "epub" || format == "azw3" || format == "mobi"
+	if format == "pdf" {
+		isNonManga = reNovelCue.MatchString(string(orig))
+	}
+	if reComicCue.MatchString(string(orig)) {
+		isNonManga = false
+	}
+
+	isBatch := n.volEnd != "" || n.chapEnd != "" || strings.Contains(lower, "batch")
+	return ReleaseMeta{
+		SeriesTitle:     series,
+		NormalizedTitle: NormalizeTitle(series),
+		Group:           grp,
+		Edition:         edition,
+		Volume:          n.vol,
+		VolumeEnd:       n.volEnd,
+		Chapter:         n.chap,
+		ChapterEnd:      n.chapEnd,
+		Format:          format,
+		IsDigital:       strings.Contains(lower, "digital"),
+		IsArchive:       IsArchiveFormat(format),
+		IsBatch:         isBatch,
+		IsNonManga:      isNonManga,
+	}
 }
 
 // NormalizeTitle folds a series title into a stable lowercase alphanumeric lookup key.
@@ -166,7 +206,7 @@ func IsArchiveFormat(format string) bool {
 	}
 }
 
-// IsUnsupportedFormat reports whether format is a known non-manga release format (e.g. light novel ebooks).
+// IsUnsupportedFormat reports whether format is an archive/ebook container that Komabox cannot stream as comic pages.
 func IsUnsupportedFormat(format string) bool {
 	switch strings.ToLower(strings.TrimPrefix(strings.TrimSpace(format), ".")) {
 	case "epub", "pdf", "7z", "azw3", "mobi":
@@ -186,200 +226,317 @@ func IsImagePath(p string) bool {
 	}
 }
 
-func stripIgnoredBracketTags(work string) string {
-	return bracketTagRe.ReplaceAllStringFunc(work, func(m string) string {
-		inner := strings.TrimSpace(m[1 : len(m)-1])
-		if inner == "" || isIgnoredTag(inner) {
-			return " "
-		}
-		return m
-	})
+type bracketGroup struct {
+	start, end int
+	opener     rune
+	inner      string
+	origInner  string
 }
 
-func extractGroup(work string) string {
-	matches := bracketTagRe.FindAllStringSubmatch(work, -1)
-	for i := len(matches) - 1; i >= 0; i-- {
-		tag := strings.TrimSpace(matches[i][1])
-		if tag != "" && !isIgnoredTag(tag) {
-			return tag
+func foldRunes(in []rune) []rune {
+	out := make([]rune, len(in))
+	for i, c := range in {
+		if c >= 0xFF01 && c <= 0xFF5E {
+			c -= 0xFEE0
+		} else if m, ok := foldExtra[c]; ok {
+			c = m
 		}
+		out[i] = c
+	}
+	return out
+}
+
+func blankRunes(d []rune, a, b int) []rune {
+	if a < 0 {
+		a = 0
+	}
+	if b > len(d) {
+		b = len(d)
+	}
+	for i := a; i < b; i++ {
+		d[i] = ' '
+	}
+	return d
+}
+
+func scanBrackets(d, orig []rune) []bracketGroup {
+	var out []bracketGroup
+	var stack []rune
+	start := -1
+	for i, c := range d {
+		if c == '[' || c == '(' || c == '{' {
+			if len(stack) == 0 {
+				start = i
+			}
+			stack = append(stack, closingBracket(c))
+		} else if (c == ']' || c == ')' || c == '}') && len(stack) > 0 && c == stack[len(stack)-1] {
+			stack = stack[:len(stack)-1]
+			if len(stack) == 0 {
+				out = append(out, bracketGroup{
+					start:     start,
+					end:       i + 1,
+					opener:    d[start],
+					inner:     string(d[start+1 : i]),
+					origInner: string(orig[start+1 : i]),
+				})
+			}
+		}
+	}
+	if len(stack) > 0 && start >= 0 {
+		out = append(out, bracketGroup{
+			start:     start,
+			end:       len(d),
+			opener:    d[start],
+			inner:     string(d[start+1:]),
+			origInner: string(orig[start+1:]),
+		})
+	}
+	return out
+}
+
+func closingBracket(c rune) rune {
+	switch c {
+	case '[':
+		return ']'
+	case '(':
+		return ')'
+	default:
+		return '}'
+	}
+}
+
+func classifyBrackets(groups []bracketGroup, cat string, hasBody bool) ([]string, []string) {
+	kinds := make([]string, len(groups))
+	payloads := make([]string, len(groups))
+
+	for i, g := range groups {
+		prevKind := ""
+		if i > 0 {
+			prevKind = kinds[i-1]
+		}
+		kinds[i], payloads[i] = classifyOneBracket(g, i, len(groups), cat, hasBody, prevKind)
+	}
+
+	// For body-less CJK packs with >=3 brackets (e.g. [Pub][Author][Series][Vol]),
+	// treat the bracket right before the numeric bracket as series and [0] as group.
+	if !hasBody && len(groups) >= 3 {
+		for i := 2; i < len(kinds); i++ {
+			if kinds[i] != "numeric" {
+				continue
+			}
+			prev := i - 1
+			if kinds[prev] == "group" || kinds[prev] == "author" {
+				kinds[prev] = "series"
+				payloads[prev] = groups[prev].origInner
+			}
+			for j := 1; j < prev; j++ {
+				if kinds[j] == "group" {
+					kinds[j] = "author"
+					payloads[j] = ""
+				}
+			}
+			if (kinds[0] == "author" || kinds[0] == "series") && cat != "3_3" {
+				kinds[0] = "group"
+				payloads[0] = strings.Trim(groups[0].inner, " -~_")
+			}
+			break
+		}
+	}
+	return kinds, payloads
+}
+
+func classifyOneBracket(g bracketGroup, pos, nBrackets int, cat string, hasBody bool, prevKind string) (string, string) {
+	t := strings.Trim(g.inner, " -~_")
+	low := strings.ToLower(t)
+	if t == "" {
+		return "flag", ""
+	}
+	if g.opener == '{' && reISBNBrace.MatchString(t) {
+		return "flag", ""
+	}
+	if reFlagYear.MatchString(t) || reFlagYears.MatchString(t) || reFlagComic.MatchString(t) || reFlagDate8.MatchString(t) {
+		return "date", ""
+	}
+	if flagWords[low] {
+		return "flag", ""
+	}
+	if _, _, label := matchEdition(t); label != "" {
+		return "edition", label
+	}
+	if reDPI.MatchString(t) || reLangBlock.MatchString(t) {
+		return "flag", ""
+	}
+	if reNumericCJK.MatchString(t) {
+		return "numeric", ""
+	}
+	if strings.HasPrefix(low, "aka ") || reNovelCue.MatchString(t) ||
+		strings.HasPrefix(low, "complete") || strings.HasPrefix(low, "web ") ||
+		strings.HasPrefix(low, "raw ") || low == "raw" ||
+		strings.Contains(low, "1080p") || strings.Contains(low, "webrip") ||
+		strings.Contains(low, "bluray") {
+		return "flag", ""
+	}
+	if reNumeric.MatchString(t) {
+		return "numeric", ""
+	}
+	if fm := reFmtBracket.FindStringSubmatch(t); fm != nil && reFmtBracket2.MatchString(t) {
+		return "format", strings.ToLower(fm[1])
+	}
+	if strings.HasPrefix(low, "www.") || strings.Contains(low, "raw1st") || strings.Contains(low, "updateraw") {
+		return "group", t
+	}
+	for _, kw := range groupKeywords {
+		if strings.Contains(low, kw) {
+			return "group", t
+		}
+	}
+	if reRomaji.MatchString(t) && hasLatinLetter(t) {
+		return "series", g.origInner
+	}
+	if pos == 0 && !hasBody {
+		return "series", g.origInner
+	}
+	if strings.Contains(t, "×") {
+		return "author", ""
+	}
+	cjk := reCJK.MatchString(t)
+	if cjk {
+		for _, pub := range cjkPublishers {
+			if strings.Contains(t, pub) {
+				return "group", t
+			}
+		}
+	}
+	if cjk && cat == "3_3" {
+		return "author", ""
+	}
+	if pos == 0 && cjk && nBrackets > 1 {
+		return "author", ""
+	}
+	if cat != "" && cat != "3_1" && (pos == 0 || (pos == 1 && prevKind == "group" && hasBody)) && reAuthorCap.MatchString(t) {
+		return "author", ""
+	}
+	return "group", t
+}
+
+func extractTrailingDashGroup(body []rune, groups []bracketGroup, maxCutEnd int) (string, []rune) {
+	firstText := -1
+	for i, r := range body {
+		if r != ' ' {
+			firstText = i
+			break
+		}
+	}
+	lastMetaEnd := maxCutEnd
+	for _, g := range groups {
+		if g.end > lastMetaEnd && (firstText < 0 || g.start > firstText) {
+			lastMetaEnd = g.end
+		}
+	}
+	if firstText < 0 || lastMetaEnd <= firstText {
+		return "", body
+	}
+	bs := string(body)
+	if m := reDashGroup.FindStringSubmatchIndex(bs); m != nil {
+		dashOff := strings.IndexByte(bs[m[0]:], '-')
+		if dashOff >= 0 && runeOffset(bs, m[0]+dashOff) >= lastMetaEnd {
+			return strings.TrimSpace(bs[m[2]:m[3]]), blankRunes(body, runeOffset(bs, m[0]+dashOff), runeOffset(bs, m[1]))
+		}
+	}
+	return "", body
+}
+
+func assembleSeries(orig, body []rune, groups []bracketGroup, kinds []string, seriesBracket string) string {
+	var sb strings.Builder
+	for i := range orig {
+		if i < len(body) && body[i] != ' ' {
+			sb.WriteRune(orig[i])
+		} else {
+			sb.WriteRune(' ')
+		}
+	}
+	series := sb.String()
+
+	if strings.Trim(series, " -~_.,") == "" {
+		var cands []string
+		for i, k := range kinds {
+			if (k == "group" || k == "author" || k == "series") && !strings.ContainsAny(groups[i].inner, "0123456789") {
+				cands = append(cands, groups[i].origInner)
+			}
+		}
+		if len(cands) > 0 {
+			series = cands[len(cands)-1]
+		} else if seriesBracket != "" {
+			series = seriesBracket
+		}
+	}
+
+	romaji := ""
+	for _, g := range groups {
+		if m := reRomaji.FindStringSubmatch(g.origInner); m != nil {
+			cand := strings.Trim(m[1], " -~,.")
+			if hasLatinLetter(cand) && !reCJK.MatchString(cand) {
+				romaji = cand
+			}
+		}
+	}
+	if romaji != "" && (strings.Trim(series, " -~_.,") == "" || reCJK.MatchString(series)) {
+		series = romaji
+	}
+
+	if reSlashSplit.MatchString(series) {
+		series = pickLatinSegment(reSlashSplit.Split(series, -1), true)
+	}
+	if reCJK.MatchString(series) && reDashSplit.MatchString(series) {
+		if lat := pickLatinSegment(reDashSplit.Split(series, -1), false); lat != "" {
+			series = lat
+		}
+	}
+	if rePipeSplit.MatchString(series) {
+		series = rePipeSplit.Split(series, -1)[0]
+	}
+	if hasLatinLetter(series) {
+		if loc := reHangul.FindStringIndex(series); loc != nil {
+			series = series[:loc[0]]
+		}
+	}
+
+	series = reGluedYear.ReplaceAllString(series, "$1")
+	series = reTrailYear.ReplaceAllString(series, "")
+	series = strings.ReplaceAll(series, "新作", " ")
+	series = reLangTail.ReplaceAllString(series, "")
+	series = reDJ.ReplaceAllString(series, "")
+	series = reNewWork.ReplaceAllString(series, " ")
+	series = strings.ReplaceAll(series, "_", " ")
+	series = strings.Join(strings.Fields(series), " ")
+	for i := 0; i < 3; i++ {
+		series = strings.TrimSpace(reNoiseTail.ReplaceAllString(series, ""))
+	}
+	series = reTrailVol.ReplaceAllString(series, "")
+	series = strings.Join(strings.Fields(series), " ")
+	series = strings.Trim(series, " -~_.,:;、·•*+=#'\"")
+
+	rs := []rune(series)
+	i := 0
+	for i < len(rs) && rs[i] != '_' && !unicode.IsLetter(rs[i]) && !unicode.IsDigit(rs[i]) {
+		i++
+	}
+	return strings.TrimSpace(string(rs[i:]))
+}
+
+func pickLatinSegment(parts []string, fallbackFirst bool) string {
+	for _, p := range parts {
+		p = strings.TrimSpace(p)
+		if p != "" && !reCJK.MatchString(p) && hasLatinLetter(p) {
+			return p
+		}
+	}
+	if fallbackFirst && len(parts) > 0 {
+		return strings.TrimSpace(parts[0])
 	}
 	return ""
 }
 
-func extractSeriesTitle(work string) string {
-	cleaned := bracketTagRe.ReplaceAllString(work, " ")
-	cleaned = strings.ReplaceAll(cleaned, "_", " ")
-	cleaned = multiSpaceRe.ReplaceAllString(cleaned, " ")
-	cleaned = strings.TrimSpace(cleaned)
-	cleaned = trailingSepRe.ReplaceAllString(cleaned, "")
-	return strings.TrimSpace(cleaned)
-}
-
-func parseBareChapterRange(work string) (string, string, string) {
-	cleaned := strings.TrimSpace(bracketTagRe.ReplaceAllString(work, " "))
-	if cleaned == "" {
-		return "", "", work
-	}
-	loc := bareChapRangeRe.FindStringSubmatchIndex(cleaned)
-	if loc == nil {
-		return "", "", work
-	}
-	numStart := cleaned[loc[2]:loc[3]]
-	numEnd := cleaned[loc[4]:loc[5]]
-	prefix := strings.TrimSpace(cleaned[:loc[2]])
-	hasExplicitMarker := hasBareChapterSeparator(prefix)
-
-	if !hasExplicitMarker {
-		if isLikelyTitleNumberPrefix(prefix) {
-			return "", "", work
-		}
-		if isFourDigitYear(numStart) && isFourDigitYear(numEnd) {
-			return "", "", work
-		}
-	}
-
-	prefix = bareChapSepRe.ReplaceAllString(prefix, "")
-	return normalizeNum(numStart), normalizeNum(numEnd), strings.TrimSpace(prefix)
-}
-
-func parseBareChapter(work string) (string, string) {
-	cleaned := strings.TrimSpace(bracketTagRe.ReplaceAllString(work, " "))
-	if cleaned == "" {
-		return "", work
-	}
-	loc := bareChapterRe.FindStringSubmatchIndex(cleaned)
-	if loc == nil {
-		return "", work
-	}
-	num := cleaned[loc[2]:loc[3]]
-	prefix := strings.TrimSpace(cleaned[:loc[2]])
-	hasExplicitMarker := hasBareChapterSeparator(prefix)
-
-	// Avoid mistaking title numbers ("Part 2", "No. 8") or standalone years for chapter numbers.
-	if !hasExplicitMarker {
-		if isLikelyTitleNumberPrefix(prefix) || isFourDigitYear(num) {
-			return "", work
-		}
-	}
-
-	prefix = bareChapSepRe.ReplaceAllString(prefix, "")
-	return normalizeNum(num), strings.TrimSpace(prefix)
-}
-
-func hasBareChapterSeparator(prefix string) bool {
-	return strings.HasSuffix(prefix, "-") ||
-		strings.HasSuffix(prefix, "#") ||
-		strings.HasSuffix(prefix, "+") ||
-		strings.HasSuffix(prefix, ",")
-}
-
-func isLikelyTitleNumberPrefix(prefix string) bool {
-	fields := strings.Fields(strings.ToLower(strings.TrimRight(prefix, ".")))
-	if len(fields) == 0 {
-		return false
-	}
-	switch fields[len(fields)-1] {
-	case "no", "part", "pt", "season", "vol", "volume":
-		return true
-	default:
-		return false
-	}
-}
-
-func normalizeEdition(raw string) string {
-	words := strings.Fields(strings.TrimSpace(raw))
-	for i, w := range words {
-		runes := []rune(strings.ToLower(w))
-		if len(runes) > 0 {
-			runes[0] = unicode.ToUpper(runes[0])
-		}
-		words[i] = string(runes)
-	}
-	return strings.Join(words, " ")
-}
-
-func isFourDigitYear(num string) bool {
-	if len(num) != 4 || strings.Contains(num, ".") {
-		return false
-	}
-	y, err := strconv.Atoi(num)
-	return err == nil && y >= 1900 && y <= 2099
-}
-
-func normalizeNum(raw string) string {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return ""
-	}
-	if strings.Contains(raw, ".") {
-		parts := strings.SplitN(raw, ".", 2)
-		whole := strings.TrimLeft(parts[0], "0")
-		if whole == "" {
-			whole = "0"
-		}
-		frac := strings.TrimRight(parts[1], "0")
-		if frac == "" {
-			return whole
-		}
-		return whole + "." + frac
-	}
-	trimmed := strings.TrimLeft(raw, "0")
-	if trimmed == "" {
-		return "0"
-	}
-	return trimmed
-}
-
-func detectFormat(ext, lower string) string {
-	if isKnownMediaExt(ext) {
-		return ext
-	}
-	switch {
-	case strings.Contains(lower, "cbz"):
-		return "cbz"
-	case strings.Contains(lower, "cbr"):
-		return "cbr"
-	case strings.Contains(lower, ".zip"):
-		return "zip"
-	case strings.Contains(lower, ".rar"):
-		return "rar"
-	case sevenZFormatRe.MatchString(lower):
-		return "7z"
-	case pdfFormatRe.MatchString(lower):
-		return "pdf"
-	case epubFormatRe.MatchString(lower):
-		return "epub"
-	case azw3FormatRe.MatchString(lower):
-		return "azw3"
-	case mobiFormatRe.MatchString(lower):
-		return "mobi"
-	default:
-		return ""
-	}
-}
-
-func isKnownMediaExt(ext string) bool {
-	switch ext {
-	case "cbz", "cbr", "zip", "rar", "7z", "pdf", "epub", "azw3", "mobi":
-		return true
-	default:
-		return false
-	}
-}
-
-func isIgnoredTag(tag string) bool {
-	if yearTagRe.MatchString(tag) || versionFlagRe.MatchString(tag) || volChapTagRe.MatchString(tag) || resolutionRe.MatchString(tag) || editionRe.MatchString(tag) {
-		return true
-	}
-	lower := strings.ToLower(strings.TrimSpace(tag))
-	switch lower {
-	case "digital", "cbz", "cbr", "zip", "rar", "7z", "pdf", "epub", "azw3", "mobi",
-		"eng", "english", "raw", "jpn", "japanese", "complete", "ongoing",
-		"hq", "lq", "rip", "web", "fixed", "f", "c2c", "batch",
-		"uncensored", "decensored":
-		return true
-	default:
-		return strings.Contains(lower, "digital") || strings.Contains(lower, "cbz") || strings.Contains(lower, "cbr")
-	}
+func hasLatinLetter(s string) bool {
+	return strings.ContainsAny(s, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ")
 }

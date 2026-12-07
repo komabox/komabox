@@ -169,7 +169,7 @@ func (s *Service) GetSeries(ctx context.Context, seriesID string) (SeriesDetail,
 	var genres []string
 	seenTag := make(map[string]struct{})
 	for _, t := range torrents {
-		pm := nyaa.ParseTitle(t.Title)
+		pm := nyaa.ParseTitleWithCategory(t.Title, t.Category)
 		if pm.SeriesTitle != "" {
 			displayTitle = pm.SeriesTitle
 		}
@@ -239,7 +239,7 @@ func (s *Service) GetReleases(ctx context.Context, seriesID string, opts Release
 		if catFilter != "" && t.Category != "" && t.Category != catFilter {
 			continue
 		}
-		if nyaa.IsUnsupportedFormat(nyaa.ParseTitle(t.Title).Format) {
+		if isDisregardedRelease(nyaa.ParseTitleWithCategory(t.Title, t.Category)) {
 			continue
 		}
 		filtered = append(filtered, t)
@@ -324,7 +324,7 @@ type parsedTorrent struct {
 }
 
 func parseNormalizedTorrent(rec store.TorrentRecord) parsedTorrent {
-	meta := nyaa.ParseTitle(rec.Title)
+	meta := nyaa.ParseTitleWithCategory(rec.Title, rec.Category)
 	norm := meta.NormalizedTitle
 	if norm == "" {
 		norm = nyaa.NormalizeTitle(rec.Title)
@@ -369,7 +369,7 @@ func (s *Service) loadBrowsePageWindow(ctx context.Context, q, cat, sortKey stri
 
 		for _, rec := range recs {
 			pt := parseNormalizedTorrent(rec)
-			if nyaa.IsUnsupportedFormat(pt.meta.Format) {
+			if isDisregardedRelease(pt.meta) {
 				continue
 			}
 			if _, exists := currentNorms[pt.norm]; !exists && len(currentNorms) >= browsePageSize {
@@ -638,8 +638,8 @@ func (s *Service) findTorrentsForSeries(ctx context.Context, anilistID int, nyaa
 			if _, ok := seen[r.InfoHash]; ok {
 				continue
 			}
-			pm := nyaa.ParseTitle(r.Title)
-			if nyaa.IsUnsupportedFormat(pm.Format) {
+			pm := nyaa.ParseTitleWithCategory(r.Title, r.Category)
+			if isDisregardedRelease(pm) {
 				continue
 			}
 			if _, ok := targetNorms[pm.NormalizedTitle]; ok {
@@ -717,7 +717,7 @@ func (s *Service) ensureTorrentFiles(ctx context.Context, t store.TorrentRecord)
 }
 
 func (s *Service) expandFilesToReleases(ctx context.Context, t store.TorrentRecord, files []store.TorrentFileRecord, avail, tier string) []ReleaseItem {
-	torrentMeta := nyaa.ParseTitle(t.Title)
+	torrentMeta := nyaa.ParseTitleWithCategory(t.Title, t.Category)
 	var items []ReleaseItem
 
 	// Track loose image directories so multiple images in one folder become a single readable release.
@@ -854,9 +854,13 @@ func (s *Service) expandFilesToReleases(ctx context.Context, t store.TorrentReco
 	return items
 }
 
+func isDisregardedRelease(pm nyaa.ReleaseMeta) bool {
+	return nyaa.IsUnsupportedFormat(pm.Format) || pm.IsNonManga
+}
+
 func (s *Service) releaseFromTorrentOnly(ctx context.Context, t store.TorrentRecord, avail, tier string) (ReleaseItem, bool) {
-	pm := nyaa.ParseTitle(t.Title)
-	if nyaa.IsUnsupportedFormat(pm.Format) {
+	pm := nyaa.ParseTitleWithCategory(t.Title, t.Category)
+	if isDisregardedRelease(pm) {
 		return ReleaseItem{}, false
 	}
 	tok, err := EncodeReleaseToken(ReleaseTokenPayload{

@@ -69,6 +69,7 @@ type ReleaseMeta struct {
 	IsDigital       bool
 	IsArchive       bool
 	IsBatch         bool
+	IsNonManga      bool
 }
 
 // Metainfo holds decoded .torrent bencode metadata and file listing.

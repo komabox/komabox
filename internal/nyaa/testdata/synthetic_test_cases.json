@@ -1,0 +1,1259 @@
+{
+ "note": "Anonymised/synthetic fixtures. No real series, group or torrent names.",
+ "count": 53,
+ "status_legend": {
+  "pass": "shipped parser matches expected",
+  "gap": "documented parser gap; expected value is the target"
+ },
+ "cases": [
+  {
+   "id": "en-volume-dump",
+   "category": "3_1",
+   "pattern": "modern volume dump: group, series, vol range, year, quality flag, ripper",
+   "title": "[SampleGroup] Sample Saga v01-08 (2020-2025) (Digital) (Fake-Ripper)",
+   "expected": {
+    "series_title": "Sample Saga",
+    "volume": "1",
+    "volume_end": "8",
+    "chapter": "",
+    "chapter_end": "",
+    "group": "Fake-Ripper",
+    "edition": "",
+    "format": "",
+    "is_non_manga": false
+   },
+   "status": "pass"
+  },
+  {
+   "id": "en-multi-ripper",
+   "category": "3_1",
+   "pattern": "comma-joined ripper list is one group value",
+   "title": "Sample Saga v01-03 (2021) (Digital) (Fake-Ripper, Second-Ripper)",
+   "expected": {
+    "series_title": "Sample Saga",
+    "volume": "1",
+    "volume_end": "3",
+    "chapter": "",
+    "chapter_end": "",
+    "group": "Fake-Ripper, Second-Ripper",
+    "edition": "",
+    "format": "",
+    "is_non_manga": false
+   },
+   "status": "pass"
+  },
+  {
+   "id": "en-compilation-map",
+   "category": "3_1",
+   "pattern": "chapters mapped onto volumes + Compilation edition + codec tag ignored",
+   "title": "Sample Saga 001-017 as v01-03 (Digital-Compilation) (Fake-JXL) [JPEG-XL]",
+   "expected": {
+    "series_title": "Sample Saga",
+    "volume": "1",
+    "volume_end": "3",
+    "chapter": "1",
+    "chapter_end": "17",
+    "group": "Fake-JXL",
+    "edition": "Compilation",
+    "format": "",
+    "is_non_manga": false
+   },
+   "status": "pass"
+  },
+  {
+   "id": "en-legacy-by",
+   "category": "3_1",
+   "pattern": "legacy chapter release with 'by <group>'",
+   "title": "Sample Saga 082 by OldGroup",
+   "expected": {
+    "series_title": "Sample Saga",
+    "volume": "",
+    "volume_end": "",
+    "chapter": "82",
+    "chapter_end": "",
+    "group": "OldGroup",
+    "edition": "",
+    "format": "",
+    "is_non_manga": false
+   },
+   "status": "pass"
+  },
+  {
+   "id": "en-bare-range-vol",
+   "category": "3_1",
+   "pattern": "bare unpadded range in 3_1 is a volume range",
+   "title": "Sample Saga 14-20",
+   "expected": {
+    "series_title": "Sample Saga",
+    "volume": "14",
+    "volume_end": "20",
+    "chapter": "",
+    "chapter_end": "",
+    "group": "",
+    "edition": "",
+    "format": "",
+    "is_non_manga": false
+   },
+   "status": "pass"
+  },
+  {
+   "id": "en-vol-and-chap",
+   "category": "3_1",
+   "pattern": "volume and chapter together, language tag is not a group",
+   "title": "Sample Saga v5 ch35 [english]",
+   "expected": {
+    "series_title": "Sample Saga",
+    "volume": "5",
+    "volume_end": "",
+    "chapter": "35",
+    "chapter_end": "",
+    "group": "",
+    "edition": "",
+    "format": "",
+    "is_non_manga": false
+   },
+   "status": "pass"
+  },
+  {
+   "id": "en-chapter-word",
+   "category": "3_1",
+   "pattern": "'Chapter N' + uploader tag Anon-style",
+   "title": "Sample Saga Chapter 212 (2021) (Digital) (Anonymous)",
+   "expected": {
+    "series_title": "Sample Saga",
+    "volume": "",
+    "volume_end": "",
+    "chapter": "212",
+    "chapter_end": "",
+    "group": "Anonymous",
+    "edition": "",
+    "format": "",
+    "is_non_manga": false
+   },
+   "status": "pass"
+  },
+  {
+   "id": "en-kr-webnovel",
+   "category": "3_1",
+   "pattern": "Korean web novel: non-manga, latin primary title, native title dropped",
+   "title": "Sample Saga [Complete][KR Web Novel] 가짜 제목",
+   "expected": {
+    "series_title": "Sample Saga",
+    "volume": "",
+    "volume_end": "",
+    "chapter": "",
+    "chapter_end": "",
+    "group": "",
+    "edition": "",
+    "format": "",
+    "is_non_manga": true
+   },
+   "status": "pass"
+  },
+  {
+   "id": "en-audiobook",
+   "category": "3_1",
+   "pattern": "audiobook edition flag + non-manga",
+   "title": "Sample Saga v01-07 [Audiobook] [Fake Audio] [Fake-Ripper]",
+   "expected": {
+    "series_title": "Sample Saga",
+    "volume": "1",
+    "volume_end": "7",
+    "chapter": "",
+    "chapter_end": "",
+    "group": "Fake-Ripper",
+    "edition": "Audiobook",
+    "format": "",
+    "is_non_manga": true
+   },
+   "status": "pass"
+  },
+  {
+   "id": "en-weekly-dump",
+   "category": "3_1",
+   "pattern": "weekly multi-series batch: no series, no numbers",
+   "title": "Weekly Sample Chapter Updates - Week 28 2025 (Digital) (Fake-Ripper)",
+   "expected": {
+    "series_title": "",
+    "volume": "",
+    "volume_end": "",
+    "chapter": "",
+    "chapter_end": "",
+    "group": "Fake-Ripper",
+    "edition": "",
+    "format": "",
+    "is_non_manga": false
+   },
+   "status": "pass"
+  },
+  {
+   "id": "en-archive-bundle",
+   "category": "3_1",
+   "pattern": "archive bundle: no series",
+   "title": "[Sample Archive] Archives Annual 2026 Q2",
+   "expected": {
+    "series_title": "",
+    "volume": "",
+    "volume_end": "",
+    "chapter": "",
+    "chapter_end": "",
+    "group": "Sample Archive",
+    "edition": "",
+    "format": "",
+    "is_non_manga": false
+   },
+   "status": "pass"
+  },
+  {
+   "id": "en-pipe-alternate",
+   "category": "3_1",
+   "pattern": "pipe-separated alternate titles: keep the first",
+   "title": "Sample Saga | Sample Story v10 (2024) (Digital) (Anon)",
+   "expected": {
+    "series_title": "Sample Saga",
+    "volume": "10",
+    "volume_end": "",
+    "chapter": "",
+    "chapter_end": "",
+    "group": "Anon",
+    "edition": "",
+    "format": "",
+    "is_non_manga": false
+   },
+   "status": "pass"
+  },
+  {
+   "id": "en-aka",
+   "category": "3_1",
+   "pattern": "'aka' alternate is not a group and is dropped",
+   "title": "[Fake-Ripper] Sample Saga (aka \"The Sample Story\") v01-10 (ongoing)",
+   "expected": {
+    "series_title": "Sample Saga",
+    "volume": "1",
+    "volume_end": "10",
+    "chapter": "",
+    "chapter_end": "",
+    "group": "Fake-Ripper",
+    "edition": "",
+    "format": "",
+    "is_non_manga": false
+   },
+   "status": "pass"
+  },
+  {
+   "id": "en-epub-comic",
+   "category": "3_1",
+   "pattern": "ePub of a comic: format epub but NOT non-manga",
+   "title": "Sample Saga 第01-33巻 [コミック][EPUB][DL版] - FakeEpub",
+   "expected": {
+    "series_title": "Sample Saga",
+    "volume": "1",
+    "volume_end": "33",
+    "chapter": "",
+    "chapter_end": "",
+    "group": "FakeEpub",
+    "edition": "",
+    "format": "epub",
+    "is_non_manga": false
+   },
+   "status": "gap",
+   "parser_output": {
+    "series_title": "Sample Saga - FakeEpub",
+    "volume": "1",
+    "volume_end": "33",
+    "chapter": "",
+    "chapter_end": "",
+    "group": "",
+    "edition": "",
+    "format": "epub",
+    "is_non_manga": false
+   },
+   "differences": {
+    "series_title": {
+     "expected": "Sample Saga",
+     "parser": "Sample Saga - FakeEpub"
+    },
+    "group": {
+     "expected": "FakeEpub",
+     "parser": ""
+    }
+   }
+  },
+  {
+   "id": "en-artbook",
+   "category": "3_1",
+   "pattern": "bracketed art book",
+   "title": "Sample Saga [Artbook][Fake-Ripper]",
+   "expected": {
+    "series_title": "Sample Saga",
+    "volume": "",
+    "volume_end": "",
+    "chapter": "",
+    "chapter_end": "",
+    "group": "Fake-Ripper",
+    "edition": "Art Book",
+    "format": "",
+    "is_non_manga": false
+   },
+   "status": "pass"
+  },
+  {
+   "id": "en-cbr-bracket",
+   "category": "3_1",
+   "pattern": "formal container in a bracket",
+   "title": "Sample Saga [CBR Jap][Fake-Ripper]",
+   "expected": {
+    "series_title": "Sample Saga",
+    "volume": "",
+    "volume_end": "",
+    "chapter": "",
+    "chapter_end": "",
+    "group": "Fake-Ripper",
+    "edition": "",
+    "format": "cbr",
+    "is_non_manga": false
+   },
+   "status": "pass"
+  },
+  {
+   "id": "en-video",
+   "category": "3_1",
+   "pattern": "video release mis-filed under Literature: non-manga",
+   "title": "Sample Film (2019) [1080p] [WEBRip] [FakeRelease]",
+   "expected": {
+    "series_title": "Sample Film",
+    "volume": "",
+    "volume_end": "",
+    "chapter": "",
+    "chapter_end": "",
+    "group": "FakeRelease",
+    "edition": "",
+    "format": "",
+    "is_non_manga": true
+   },
+   "status": "pass"
+  },
+  {
+   "id": "en-full-run",
+   "category": "3_1",
+   "pattern": "complete run, no volume/chapter numbers",
+   "title": "Sample Saga (2017-2026) (Digital) (Fake-Ripper, Second-Ripper)",
+   "expected": {
+    "series_title": "Sample Saga",
+    "volume": "",
+    "volume_end": "",
+    "chapter": "",
+    "chapter_end": "",
+    "group": "Fake-Ripper, Second-Ripper",
+    "edition": "",
+    "format": "",
+    "is_non_manga": false
+   },
+   "status": "pass"
+  },
+  {
+   "id": "en-underscore-vol",
+   "category": "3_1",
+   "pattern": "underscored filename + Vol_N + extension",
+   "title": "Sample_Saga_Vol_06.zip",
+   "expected": {
+    "series_title": "Sample Saga",
+    "volume": "6",
+    "volume_end": "",
+    "chapter": "",
+    "chapter_end": "",
+    "group": "",
+    "edition": "",
+    "format": "zip",
+    "is_non_manga": false
+   },
+   "status": "pass"
+  },
+  {
+   "id": "en-version-suffix",
+   "category": "3_1",
+   "pattern": "chapter with version suffix and 'by' group",
+   "title": "Sample Saga 081v2 by Fake Group",
+   "expected": {
+    "series_title": "Sample Saga",
+    "volume": "",
+    "volume_end": "",
+    "chapter": "81",
+    "chapter_end": "",
+    "group": "Fake Group",
+    "edition": "",
+    "format": "",
+    "is_non_manga": false
+   },
+   "status": "pass"
+  },
+  {
+   "id": "en-chapter-and",
+   "category": "3_1",
+   "pattern": "chapter pair joined by '&'",
+   "title": "Sample Saga Ch 5 & 6 [SC]",
+   "expected": {
+    "series_title": "Sample Saga",
+    "volume": "",
+    "volume_end": "",
+    "chapter": "5",
+    "chapter_end": "6",
+    "group": "",
+    "edition": "",
+    "format": "",
+    "is_non_manga": false
+   },
+   "status": "pass"
+  },
+  {
+   "id": "en-zeropad-range",
+   "category": "3_1",
+   "pattern": "zero-padded chapter range",
+   "title": "Sample Saga 001-004 (2026) (Digital) (Fake-Ripper)",
+   "expected": {
+    "series_title": "Sample Saga",
+    "volume": "",
+    "volume_end": "",
+    "chapter": "1",
+    "chapter_end": "4",
+    "group": "Fake-Ripper",
+    "edition": "",
+    "format": "",
+    "is_non_manga": false
+   },
+   "status": "pass"
+  },
+  {
+   "id": "fr-hf-bare",
+   "category": "3_2",
+   "pattern": "legacy fansub tag + bare chapter number",
+   "title": "[HF] Sample Series 23",
+   "expected": {
+    "series_title": "Sample Series",
+    "volume": "",
+    "volume_end": "",
+    "chapter": "23",
+    "chapter_end": "",
+    "group": "HF",
+    "edition": "",
+    "format": "",
+    "is_non_manga": false
+   },
+   "status": "pass"
+  },
+  {
+   "id": "fr-es-tag",
+   "category": "3_2",
+   "pattern": "language tag [es] is not a group",
+   "title": "[FSF] Sample Series 037 [es]",
+   "expected": {
+    "series_title": "Sample Series",
+    "volume": "",
+    "volume_end": "",
+    "chapter": "37",
+    "chapter_end": "",
+    "group": "FSF",
+    "edition": "",
+    "format": "",
+    "is_non_manga": false
+   },
+   "status": "pass"
+  },
+  {
+   "id": "fr-publisher-pack",
+   "category": "3_2",
+   "pattern": "publisher/author/title/vol pack: publisher is the group, title comes from the pack",
+   "title": "[Sample Publisher][Author Name][Sample Series][第02-04集]",
+   "expected": {
+    "series_title": "Sample Series",
+    "volume": "2",
+    "volume_end": "4",
+    "chapter": "",
+    "chapter_end": "",
+    "group": "Sample Publisher",
+    "edition": "",
+    "format": "",
+    "is_non_manga": false
+   },
+   "status": "gap",
+   "parser_output": {
+    "series_title": "Sample Series",
+    "volume": "2",
+    "volume_end": "4",
+    "chapter": "",
+    "chapter_end": "",
+    "group": "Sample Series",
+    "edition": "",
+    "format": "",
+    "is_non_manga": false
+   },
+   "differences": {
+    "group": {
+     "expected": "Sample Publisher",
+     "parser": "Sample Series"
+    }
+   }
+  },
+  {
+   "id": "fr-cn-bracket-group",
+   "category": "3_2",
+   "pattern": "CJK scanlation group in 【】 + author bracket + chapter range",
+   "title": "【Sample Group】[Author Name] Sample Series 第21-30话",
+   "expected": {
+    "series_title": "Sample Series",
+    "volume": "",
+    "volume_end": "",
+    "chapter": "21",
+    "chapter_end": "30",
+    "group": "Sample Group",
+    "edition": "",
+    "format": "",
+    "is_non_manga": false
+   },
+   "status": "gap",
+   "parser_output": {
+    "series_title": "Sample Series",
+    "volume": "",
+    "volume_end": "",
+    "chapter": "21",
+    "chapter_end": "30",
+    "group": "Author Name",
+    "edition": "",
+    "format": "",
+    "is_non_manga": false
+   },
+   "differences": {
+    "group": {
+     "expected": "Sample Group",
+     "parser": "Author Name"
+    }
+   }
+  },
+  {
+   "id": "fr-scantrad",
+   "category": "3_2",
+   "pattern": "lowercase volume/chapter markers + language words",
+   "title": "[Sample Group] Sample Series v01 c01 scantrad fr",
+   "expected": {
+    "series_title": "Sample Series",
+    "volume": "1",
+    "volume_end": "",
+    "chapter": "1",
+    "chapter_end": "",
+    "group": "Sample Group",
+    "edition": "",
+    "format": "",
+    "is_non_manga": false
+   },
+   "status": "gap",
+   "parser_output": {
+    "series_title": "Sample Series",
+    "volume": "1",
+    "volume_end": "",
+    "chapter": "1",
+    "chapter_end": "",
+    "group": "",
+    "edition": "",
+    "format": "",
+    "is_non_manga": false
+   },
+   "differences": {
+    "group": {
+     "expected": "Sample Group",
+     "parser": ""
+    }
+   }
+  },
+  {
+   "id": "fr-cjk-numerals",
+   "category": "3_2",
+   "pattern": "CJK numerals in the counter (已知缺口: needs 第[N]~[M]話 with CJK numerals)",
+   "title": "Sample Series 第五~六話",
+   "expected": {
+    "series_title": "Sample Series",
+    "volume": "",
+    "volume_end": "",
+    "chapter": "5",
+    "chapter_end": "6",
+    "group": "",
+    "edition": "",
+    "format": "",
+    "is_non_manga": false
+   },
+   "status": "gap",
+   "parser_output": {
+    "series_title": "Sample Series 第五~六話",
+    "volume": "",
+    "volume_end": "",
+    "chapter": "",
+    "chapter_end": "",
+    "group": "",
+    "edition": "",
+    "format": "",
+    "is_non_manga": false
+   },
+   "differences": {
+    "series_title": {
+     "expected": "Sample Series",
+     "parser": "Sample Series 第五~六話"
+    },
+    "chapter": {
+     "expected": "5",
+     "parser": ""
+    },
+    "chapter_end": {
+     "expected": "6",
+     "parser": ""
+    }
+   }
+  },
+  {
+   "id": "fr-chapitre",
+   "category": "3_2",
+   "pattern": "French chapter word + language code tail",
+   "title": "Sample Series - Chapitre 49 FR",
+   "expected": {
+    "series_title": "Sample Series",
+    "volume": "",
+    "volume_end": "",
+    "chapter": "49",
+    "chapter_end": "",
+    "group": "",
+    "edition": "",
+    "format": "",
+    "is_non_manga": false
+   },
+   "status": "pass"
+  },
+  {
+   "id": "fr-capitulo",
+   "category": "3_2",
+   "pattern": "Spanish chapter word with zero padding",
+   "title": "Sample Series Capítulo 009 [Spanish]",
+   "expected": {
+    "series_title": "Sample Series",
+    "volume": "",
+    "volume_end": "",
+    "chapter": "9",
+    "chapter_end": "",
+    "group": "",
+    "edition": "",
+    "format": "",
+    "is_non_manga": false
+   },
+   "status": "pass"
+  },
+  {
+   "id": "fr-tomo",
+   "category": "3_2",
+   "pattern": "Spanish volume word",
+   "title": "Sample Series Tomo 05",
+   "expected": {
+    "series_title": "Sample Series",
+    "volume": "5",
+    "volume_end": "",
+    "chapter": "",
+    "chapter_end": "",
+    "group": "",
+    "edition": "",
+    "format": "",
+    "is_non_manga": false
+   },
+   "status": "pass"
+  },
+  {
+   "id": "fr-band",
+   "category": "3_2",
+   "pattern": "German volume word",
+   "title": "Sample Series Band 3",
+   "expected": {
+    "series_title": "Sample Series",
+    "volume": "3",
+    "volume_end": "",
+    "chapter": "",
+    "chapter_end": "",
+    "group": "",
+    "edition": "",
+    "format": "",
+    "is_non_manga": false
+   },
+   "status": "pass"
+  },
+  {
+   "id": "fr-grava",
+   "category": "3_2",
+   "pattern": "Russian chapter word",
+   "title": "Sample Series Глава 7",
+   "expected": {
+    "series_title": "Sample Series",
+    "volume": "",
+    "volume_end": "",
+    "chapter": "7",
+    "chapter_end": "",
+    "group": "",
+    "edition": "",
+    "format": "",
+    "is_non_manga": false
+   },
+   "status": "gap",
+   "parser_output": {
+    "series_title": "Sample Series Глава",
+    "volume": "",
+    "volume_end": "",
+    "chapter": "7",
+    "chapter_end": "",
+    "group": "",
+    "edition": "",
+    "format": "",
+    "is_non_manga": false
+   },
+   "differences": {
+    "series_title": {
+     "expected": "Sample Series",
+     "parser": "Sample Series Глава"
+    }
+   }
+  },
+  {
+   "id": "fr-vol-rar",
+   "category": "3_2",
+   "pattern": "explicit volume + rar container",
+   "title": "Sample Series - Vol 51.rar",
+   "expected": {
+    "series_title": "Sample Series",
+    "volume": "51",
+    "volume_end": "",
+    "chapter": "",
+    "chapter_end": "",
+    "group": "",
+    "edition": "",
+    "format": "rar",
+    "is_non_manga": false
+   },
+   "status": "pass"
+  },
+  {
+   "id": "fr-bonus-number",
+   "category": "3_2",
+   "pattern": "bonus numbering must not leak into the title",
+   "title": "[Sample Group] Sample Series C09 B49",
+   "expected": {
+    "series_title": "Sample Series",
+    "volume": "",
+    "volume_end": "",
+    "chapter": "9",
+    "chapter_end": "",
+    "group": "Sample Group",
+    "edition": "",
+    "format": "",
+    "is_non_manga": false
+   },
+   "status": "gap",
+   "parser_output": {
+    "series_title": "Sample Series B49",
+    "volume": "",
+    "volume_end": "",
+    "chapter": "9",
+    "chapter_end": "",
+    "group": "",
+    "edition": "",
+    "format": "",
+    "is_non_manga": false
+   },
+   "differences": {
+    "series_title": {
+     "expected": "Sample Series",
+     "parser": "Sample Series B49"
+    },
+    "group": {
+     "expected": "Sample Group",
+     "parser": ""
+    }
+   }
+  },
+  {
+   "id": "fr-zeropad-chap-range",
+   "category": "3_2",
+   "pattern": "zero-padded range in the body (3_2) is a chapter range",
+   "title": "[Sample Group] Sample Series 03-04",
+   "expected": {
+    "series_title": "Sample Series",
+    "volume": "",
+    "volume_end": "",
+    "chapter": "3",
+    "chapter_end": "4",
+    "group": "Sample Group",
+    "edition": "",
+    "format": "",
+    "is_non_manga": false
+   },
+   "status": "gap",
+   "parser_output": {
+    "series_title": "Sample Series",
+    "volume": "",
+    "volume_end": "",
+    "chapter": "3",
+    "chapter_end": "4",
+    "group": "",
+    "edition": "",
+    "format": "",
+    "is_non_manga": false
+   },
+   "differences": {
+    "group": {
+     "expected": "Sample Group",
+     "parser": ""
+    }
+   }
+  },
+  {
+   "id": "fr-multi-series-plus",
+   "category": "3_2",
+   "pattern": "two series in one torrent: no single series",
+   "title": "Sample Series 663+Sample Story 737",
+   "expected": {
+    "series_title": "",
+    "volume": "",
+    "volume_end": "",
+    "chapter": "663",
+    "chapter_end": "",
+    "group": "",
+    "edition": "",
+    "format": "",
+    "is_non_manga": false
+   },
+   "status": "gap",
+   "parser_output": {
+    "series_title": "Sample Series +Sample Story 737",
+    "volume": "",
+    "volume_end": "",
+    "chapter": "663",
+    "chapter_end": "",
+    "group": "",
+    "edition": "",
+    "format": "",
+    "is_non_manga": false
+   },
+   "differences": {
+    "series_title": {
+     "expected": "",
+     "parser": "Sample Series +Sample Story 737"
+    }
+   }
+  },
+  {
+   "id": "raw-romaji-repeat",
+   "category": "3_3",
+   "pattern": "native title + bracketed romanisation repeating the volume range -> prefer romanised",
+   "title": "サンプル作品 第01-03巻 [Sample Sakuhin vol 01-03]",
+   "expected": {
+    "series_title": "Sample Sakuhin",
+    "volume": "1",
+    "volume_end": "3",
+    "chapter": "",
+    "chapter_end": "",
+    "group": "",
+    "edition": "",
+    "format": "",
+    "is_non_manga": false
+   },
+   "status": "pass"
+  },
+  {
+   "id": "raw-author-bracket",
+   "category": "3_3",
+   "pattern": "leading author bracket is not a group",
+   "title": "[Author Name] サンプル作品 第04巻",
+   "expected": {
+    "series_title": "サンプル作品",
+    "volume": "4",
+    "volume_end": "",
+    "chapter": "",
+    "chapter_end": "",
+    "group": "",
+    "edition": "",
+    "format": "",
+    "is_non_manga": false
+   },
+   "status": "pass"
+  },
+  {
+   "id": "raw-general-comic",
+   "category": "3_3",
+   "pattern": "一般コミック tag + author pair + volume",
+   "title": "(一般コミック)[AuthorA×AuthorB] サンプル作品 第02巻",
+   "expected": {
+    "series_title": "サンプル作品",
+    "volume": "2",
+    "volume_end": "",
+    "chapter": "",
+    "chapter_end": "",
+    "group": "",
+    "edition": "",
+    "format": "",
+    "is_non_manga": false
+   },
+   "status": "gap",
+   "parser_output": {
+    "series_title": "サンプル作品",
+    "volume": "2",
+    "volume_end": "",
+    "chapter": "",
+    "chapter_end": "",
+    "group": "AuthorA×AuthorB",
+    "edition": "",
+    "format": "",
+    "is_non_manga": false
+   },
+   "differences": {
+    "group": {
+     "expected": "",
+     "parser": "AuthorA×AuthorB"
+    }
+   }
+  },
+  {
+   "id": "raw-flag",
+   "category": "3_3",
+   "pattern": "'raw' is a quality flag, not a group",
+   "title": "サンプル作品 raw 第01-08巻",
+   "expected": {
+    "series_title": "サンプル作品",
+    "volume": "1",
+    "volume_end": "8",
+    "chapter": "",
+    "chapter_end": "",
+    "group": "",
+    "edition": "",
+    "format": "",
+    "is_non_manga": false
+   },
+   "status": "pass"
+  },
+  {
+   "id": "raw-vol-and-chap",
+   "category": "3_3",
+   "pattern": "volume range + chapter range with full-width dash and 時 counter",
+   "title": "サンプル作品 第01-35巻 ( 第1－324時)",
+   "expected": {
+    "series_title": "サンプル作品",
+    "volume": "1",
+    "volume_end": "35",
+    "chapter": "1",
+    "chapter_end": "324",
+    "group": "",
+    "edition": "",
+    "format": "",
+    "is_non_manga": false
+   },
+   "status": "gap",
+   "parser_output": {
+    "series_title": "サンプル作品",
+    "volume": "1",
+    "volume_end": "35",
+    "chapter": "",
+    "chapter_end": "",
+    "group": "",
+    "edition": "",
+    "format": "",
+    "is_non_manga": false
+   },
+   "differences": {
+    "chapter": {
+     "expected": "1",
+     "parser": ""
+    },
+    "chapter_end": {
+     "expected": "324",
+     "parser": ""
+    }
+   }
+  },
+  {
+   "id": "raw-uploader-domain",
+   "category": "3_3",
+   "pattern": "raw-scene uploader domain is the group; bare number in 3_3 is a volume",
+   "title": "[updateraw.com] Sample Title 01.rar",
+   "expected": {
+    "series_title": "Sample Title",
+    "volume": "1",
+    "volume_end": "",
+    "chapter": "",
+    "chapter_end": "",
+    "group": "updateraw.com",
+    "edition": "",
+    "format": "rar",
+    "is_non_manga": false
+   },
+   "status": "gap",
+   "parser_output": {
+    "series_title": "Sample Title",
+    "volume": "",
+    "volume_end": "",
+    "chapter": "1",
+    "chapter_end": "",
+    "group": "updateraw.com",
+    "edition": "",
+    "format": "rar",
+    "is_non_manga": false
+   },
+   "differences": {
+    "volume": {
+     "expected": "1",
+     "parser": ""
+    },
+    "chapter": {
+     "expected": "",
+     "parser": "1"
+    }
+   }
+  },
+  {
+   "id": "raw-magazine",
+   "category": "3_3",
+   "pattern": "magazine issue: explicit Vol, issue date is not a number",
+   "title": "サンプル雑誌 2025 Vol.11 [雑誌]",
+   "expected": {
+    "series_title": "サンプル雑誌",
+    "volume": "11",
+    "volume_end": "",
+    "chapter": "",
+    "chapter_end": "",
+    "group": "",
+    "edition": "",
+    "format": "",
+    "is_non_manga": false
+   },
+   "status": "gap",
+   "parser_output": {
+    "series_title": "サンプル雑誌 2025",
+    "volume": "11",
+    "volume_end": "",
+    "chapter": "",
+    "chapter_end": "",
+    "group": "",
+    "edition": "",
+    "format": "",
+    "is_non_manga": false
+   },
+   "differences": {
+    "series_title": {
+     "expected": "サンプル雑誌",
+     "parser": "サンプル雑誌 2025"
+    }
+   }
+  },
+  {
+   "id": "raw-complete-set",
+   "category": "3_3",
+   "pattern": "全N巻 = complete set spanning 1..N",
+   "title": "サンプル作品 全10巻",
+   "expected": {
+    "series_title": "サンプル作品",
+    "volume": "1",
+    "volume_end": "10",
+    "chapter": "",
+    "chapter_end": "",
+    "group": "",
+    "edition": "",
+    "format": "",
+    "is_non_manga": false
+   },
+   "status": "pass"
+  },
+  {
+   "id": "raw-fullwidth-digit",
+   "category": "3_3",
+   "pattern": "full-width digit folds to ASCII",
+   "title": "サンプル作品 第１巻",
+   "expected": {
+    "series_title": "サンプル作品",
+    "volume": "1",
+    "volume_end": "",
+    "chapter": "",
+    "chapter_end": "",
+    "group": "",
+    "edition": "",
+    "format": "",
+    "is_non_manga": false
+   },
+   "status": "pass"
+  },
+  {
+   "id": "raw-latin-group",
+   "category": "3_3",
+   "pattern": "latin raw group tag + volume range",
+   "title": "[NON] サンプル作品 第01-19巻",
+   "expected": {
+    "series_title": "サンプル作品",
+    "volume": "1",
+    "volume_end": "19",
+    "chapter": "",
+    "chapter_end": "",
+    "group": "NON",
+    "edition": "",
+    "format": "",
+    "is_non_manga": false
+   },
+   "status": "pass"
+  },
+  {
+   "id": "raw-bare-range",
+   "category": "3_3",
+   "pattern": "bare zero-padded range in 3_3 is a volume range",
+   "title": "サンプル作品 01-02",
+   "expected": {
+    "series_title": "サンプル作品",
+    "volume": "1",
+    "volume_end": "2",
+    "chapter": "",
+    "chapter_end": "",
+    "group": "",
+    "edition": "",
+    "format": "",
+    "is_non_manga": false
+   },
+   "status": "gap",
+   "parser_output": {
+    "series_title": "サンプル作品",
+    "volume": "",
+    "volume_end": "",
+    "chapter": "1",
+    "chapter_end": "2",
+    "group": "",
+    "edition": "",
+    "format": "",
+    "is_non_manga": false
+   },
+   "differences": {
+    "volume": {
+     "expected": "1",
+     "parser": ""
+    },
+    "volume_end": {
+     "expected": "2",
+     "parser": ""
+    },
+    "chapter": {
+     "expected": "",
+     "parser": "1"
+    },
+    "chapter_end": {
+     "expected": "",
+     "parser": "2"
+    }
+   }
+  },
+  {
+   "id": "raw-chapter-counter",
+   "category": "3_3",
+   "pattern": "第N話 is a chapter even in 3_3",
+   "title": "サンプル作品 第12話",
+   "expected": {
+    "series_title": "サンプル作品",
+    "volume": "",
+    "volume_end": "",
+    "chapter": "12",
+    "chapter_end": "",
+    "group": "",
+    "edition": "",
+    "format": "",
+    "is_non_manga": false
+   },
+   "status": "pass"
+  },
+  {
+   "id": "raw-chapter-scan",
+   "category": "3_3",
+   "pattern": "raw CHAPTER scan by a long-running series (已知缺口: category default types it as volume)",
+   "title": "Sample Title 345 (Raw).zip",
+   "expected": {
+    "series_title": "Sample Title",
+    "volume": "",
+    "volume_end": "",
+    "chapter": "345",
+    "chapter_end": "",
+    "group": "",
+    "edition": "",
+    "format": "zip",
+    "is_non_manga": false
+   },
+   "status": "gap",
+   "parser_output": {
+    "series_title": "Sample Title",
+    "volume": "345",
+    "volume_end": "",
+    "chapter": "",
+    "chapter_end": "",
+    "group": "",
+    "edition": "",
+    "format": "zip",
+    "is_non_manga": false
+   },
+   "differences": {
+    "volume": {
+     "expected": "",
+     "parser": "345"
+    },
+    "chapter": {
+     "expected": "345",
+     "parser": ""
+    }
+   }
+  },
+  {
+   "id": "raw-cjk-romanisation",
+   "category": "3_3",
+   "pattern": "bracket repeats the native title, so keep the native form",
+   "title": "サンプル作品 第01-05巻 [サンプル作品 vol 01-05]",
+   "expected": {
+    "series_title": "サンプル作品",
+    "volume": "1",
+    "volume_end": "5",
+    "chapter": "",
+    "chapter_end": "",
+    "group": "",
+    "edition": "",
+    "format": "",
+    "is_non_manga": false
+   },
+   "status": "pass"
+  },
+  {
+   "id": "misc-omnibus",
+   "category": "3_1",
+   "pattern": "omnibus edition",
+   "title": "Sample Saga [Omnibus] v01-03 (Digital) (Fake-Ripper)",
+   "expected": {
+    "series_title": "Sample Saga",
+    "volume": "1",
+    "volume_end": "3",
+    "chapter": "",
+    "chapter_end": "",
+    "group": "Fake-Ripper",
+    "edition": "Omnibus",
+    "format": "",
+    "is_non_manga": false
+   },
+   "status": "pass"
+  },
+  {
+   "id": "misc-epub-novel",
+   "category": "3_1",
+   "pattern": "ePub without a comic marker -> non-manga",
+   "title": "Sample Saga v01 [EPUB] [Fake-Ripper]",
+   "expected": {
+    "series_title": "Sample Saga",
+    "volume": "1",
+    "volume_end": "",
+    "chapter": "",
+    "chapter_end": "",
+    "group": "Fake-Ripper",
+    "edition": "",
+    "format": "epub",
+    "is_non_manga": true
+   },
+   "status": "pass"
+  }
+ ]
+}

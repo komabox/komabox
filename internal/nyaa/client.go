@@ -344,7 +344,7 @@ func parseHTMLRow(tr *html.Node, baseURL string) (Torrent, bool) {
 	t.Seeders = parseIntText(nodeText(cells[5]))
 	t.Leechers = parseIntText(nodeText(cells[6]))
 	t.Completed = parseIntText(nodeText(cells[7]))
-	t.Meta = ParseTitle(t.Title)
+	t.Meta = ParseTitleWithCategory(t.Title, t.Category)
 
 	return t, true
 }
@@ -430,7 +430,7 @@ func ParseRSS(body []byte, baseURL, fallbackCategory string) ([]Torrent, error) 
 			Leechers:    item.Leechers,
 			Completed:   item.Downloads,
 			PublishedAt: parsePubDate(item.PubDate),
-			Meta:        ParseTitle(title),
+			Meta:        ParseTitleWithCategory(title, cat),
 		})
 	}
 	return out, nil

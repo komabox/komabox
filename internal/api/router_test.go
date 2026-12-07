@@ -406,3 +406,71 @@ func TestDefaultBrowseOrderFallback(t *testing.T) {
 		t.Fatalf("unexpected upstream sort queries: %+v", seenSorts)
 	}
 }
+
+func TestReleasesDiscoverQueryParam(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "discover-api.db"))
+	if err != nil {
+		t.Fatalf("Open store failed: %v", err)
+	}
+	defer st.Close()
+
+	if err := st.UpsertTorrents(context.Background(), []store.TorrentRecord{{
+		InfoHash:    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+		NyaaID:      501,
+		Title:       "[GroupA] Sample Series Vol. 01 (CBZ)",
+		Category:    nyaa.CategoryEnglish,
+		Seeders:     15,
+		PublishedAt: 1700000100,
+	}}); err != nil {
+		t.Fatalf("UpsertTorrents failed: %v", err)
+	}
+
+	const htmlPage = `<!doctype html><html><body>
+<table class="table torrent-list"><tbody>
+	<tr>
+		<td><a href="/?c=3_1"></a></td>
+		<td colspan="2"><a href="/view/502">[GroupB] Sample Series Vol. 02 (CBZ)</a></td>
+		<td><a href="/download/502.torrent">dl</a><a href="magnet:?xt=urn:btih:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb">m</a></td>
+		<td>42.0 MiB</td><td data-timestamp="1700000200">2023-11-14 22:16</td><td>25</td><td>1</td><td>50</td>
+	</tr>
+</tbody></table></body></html>`
+
+	var queries []string
+	var sorts []string
+	httpClient := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			if r.URL.Path == "/download/501.torrent" || r.URL.Path == "/download/502.torrent" {
+				return &http.Response{StatusCode: 404, Body: io.NopCloser(bytes.NewBufferString("missing"))}, nil
+			}
+			queries = append(queries, r.URL.Query().Get("q"))
+			sorts = append(sorts, r.URL.Query().Get("s"))
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewBufferString(htmlPage))}, nil
+		}),
+	}
+	nyaaClient := nyaa.NewClient("https://mirror.example.test", "komabox-test/0.1", httpClient)
+	cat := catalog.NewService(st, nyaaClient, stubEnricher{})
+
+	cfg := config.Load()
+	cfg.NyaaURL = "https://mirror.example.test"
+	router := NewRouter(cfg, st, cat, nil)
+
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/manga/al:777/releases?uncached=p2p&discover=latest", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on discover releases, got %d body=%s", rec.Code, rec.Body.String())
+	}
+	if len(queries) != 1 || queries[0] != "Sample Series" || sorts[0] != nyaa.SortLatest {
+		t.Fatalf("unexpected discover upstream call: queries=%+v sorts=%+v", queries, sorts)
+	}
+	var resp struct {
+		Releases []struct {
+			InfoHash string `json:"infoHash"`
+		} `json:"releases"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("unmarshal releases: %v", err)
+	}
+	if len(resp.Releases) != 2 {
+		t.Fatalf("expected 2 releases after discover, got %d: %+v", len(resp.Releases), resp.Releases)
+	}
+}

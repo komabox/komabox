@@ -96,12 +96,14 @@ type SeriesDetail struct {
 	Matched        bool     `json:"matched"`
 	NormalizedKey  string   `json:"normalizedKey"`
 	ManualOverride bool     `json:"manualOverride"`
+	NeedsDiscovery bool     `json:"needsDiscovery,omitempty"`
 }
 
 // ReleasesOptions controls release listing and availability filtering for a series.
 type ReleasesOptions struct {
 	UncachedPolicy string
 	Category       string
+	DiscoverSort   string
 	BypassCache    bool
 }
 

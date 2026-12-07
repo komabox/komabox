@@ -214,6 +214,7 @@ func (s *Server) handleGetReleases(w http.ResponseWriter, r *http.Request) {
 	releases, err := s.catalog.GetReleases(r.Context(), seriesID, catalog.ReleasesOptions{
 		UncachedPolicy: policy,
 		Category:       q.Get("category"),
+		DiscoverSort:   q.Get("discover"),
 		BypassCache:    s.requestCacheBypass(r),
 	})
 	if err != nil {

@@ -20,6 +20,8 @@ const (
 	nyaaQueryCacheTTL   = 10 * time.Minute
 	metadataCacheTTL    = 24 * time.Hour
 	negativeMatchTTL    = 6 * time.Hour
+	seriesBrowseTTL     = 24 * time.Hour
+	seriesSearchTTL     = 6 * time.Hour
 	browsePageSize      = 12
 	maxBrowseNyaaPages  = 25
 	maxReleaseTorrents  = 25
@@ -114,6 +116,15 @@ func (s *Service) Browse(ctx context.Context, req BrowseRequest) (BrowseResult, 
 		items = append(items, *grouped[k])
 	}
 
+	if len(orderedKeys) > 0 {
+		now := s.nowFn()
+		if q == "" {
+			_ = s.store.MarkSeriesBrowsed(ctx, orderedKeys, now)
+		} else {
+			_ = s.store.MarkSeriesSearched(ctx, orderedKeys, now)
+		}
+	}
+
 	slog.Debug("catalog browse", "query", q, "category", cat, "sort", sortKey, "page", page, "items", len(items), "hasNext", hasNext, "source", source)
 	return BrowseResult{
 		Items:       items,
@@ -130,22 +141,24 @@ func (s *Service) GetSeries(ctx context.Context, seriesID string) (SeriesDetail,
 		return SeriesDetail{}, err
 	}
 
+	canonicalID := canonicalSeriesID(anilistID, nyaaKey)
 	if anilistID > 0 {
 		meta, err := s.loadOrFetchAniList(ctx, anilistID)
 		if err != nil {
 			return SeriesDetail{}, err
 		}
 		detail := SeriesDetail{
-			ID:            fmt.Sprintf("al:%d", anilistID),
-			AniListID:     anilistID,
-			Title:         meta.Title,
-			AltTitles:     meta.AltTitles,
-			CoverURL:      meta.CoverURL,
-			Description:   meta.Description,
-			Genres:        meta.Genres,
-			Status:        meta.Status,
-			Matched:       true,
-			NormalizedKey: nyaa.NormalizeTitle(meta.Title),
+			ID:             canonicalID,
+			AniListID:      anilistID,
+			Title:          meta.Title,
+			AltTitles:      meta.AltTitles,
+			CoverURL:       meta.CoverURL,
+			Description:    meta.Description,
+			Genres:         meta.Genres,
+			Status:         meta.Status,
+			Matched:        true,
+			NormalizedKey:  nyaa.NormalizeTitle(meta.Title),
+			NeedsDiscovery: s.seriesNeedsDiscovery(ctx, canonicalID, s.nowFn()),
 		}
 		if detail.NormalizedKey != "" {
 			if mapping, err := s.store.GetTitleMapping(ctx, detail.NormalizedKey); err == nil && mapping != nil {
@@ -160,7 +173,7 @@ func (s *Service) GetSeries(ctx context.Context, seriesID string) (SeriesDetail,
 
 	// Fallback Nyaa-only series metadata.
 	mapping, _ := s.store.GetTitleMapping(ctx, nyaaKey)
-	torrents, err := s.findTorrentsForSeries(ctx, 0, nyaaKey, nil)
+	torrents, err := s.findTorrentsForSeries(ctx, 0, nyaaKey, nil, "", "")
 	if err != nil {
 		return SeriesDetail{}, err
 	}
@@ -196,13 +209,14 @@ func (s *Service) GetSeries(ctx context.Context, seriesID string) (SeriesDetail,
 	}
 
 	return SeriesDetail{
-		ID:             FormatNyaaSeriesID(nyaaKey),
+		ID:             canonicalID,
 		Title:          displayTitle,
 		CoverURL:       cover,
 		Genres:         genres,
 		Matched:        false,
 		NormalizedKey:  nyaaKey,
 		ManualOverride: manual,
+		NeedsDiscovery: s.seriesNeedsDiscovery(ctx, canonicalID, s.nowFn()),
 	}, nil
 }
 
@@ -223,15 +237,17 @@ func (s *Service) GetReleases(ctx context.Context, seriesID string, opts Release
 		}
 	}
 
-	torrents, err := s.findTorrentsForSeries(ctx, anilistID, nyaaKey, canonicalMeta)
-	if err != nil {
-		return nil, err
-	}
-
 	catFilter := strings.TrimSpace(opts.Category)
 	if catFilter == nyaa.CategoryAllLiterature {
 		catFilter = ""
 	}
+	discoverSort := normalizeDiscoverSort(opts.DiscoverSort)
+
+	torrents, err := s.findTorrentsForSeries(ctx, anilistID, nyaaKey, canonicalMeta, catFilter, discoverSort)
+	if err != nil {
+		return nil, err
+	}
+
 	policy := config.NormalizeUncachedPolicy(opts.UncachedPolicy)
 
 	var filtered []store.TorrentRecord
@@ -600,12 +616,44 @@ func (s *Service) loadOrFetchAniList(ctx context.Context, anilistID int) (metada
 	return fresh, nil
 }
 
-func (s *Service) findTorrentsForSeries(ctx context.Context, anilistID int, nyaaKey string, meta *metadata.SeriesMetadata) ([]store.TorrentRecord, error) {
+func canonicalSeriesID(anilistID int, nyaaKey string) string {
+	if anilistID > 0 {
+		return fmt.Sprintf("al:%d", anilistID)
+	}
+	return FormatNyaaSeriesID(nyaaKey)
+}
+
+func (s *Service) seriesNeedsDiscovery(ctx context.Context, seriesID string, now time.Time) bool {
+	rec, err := s.store.GetSeriesDiscovery(ctx, seriesID)
+	if err != nil || rec == nil {
+		return false
+	}
+	nowUnix := now.UTC().Unix()
+	if rec.LastBrowsedAt <= 0 || nowUnix-rec.LastBrowsedAt >= int64(seriesBrowseTTL.Seconds()) {
+		return false
+	}
+	if rec.LastSearchedAt > 0 && nowUnix-rec.LastSearchedAt < int64(seriesSearchTTL.Seconds()) {
+		return false
+	}
+	return true
+}
+
+func normalizeDiscoverSort(raw string) string {
+	s := strings.ToLower(strings.TrimSpace(raw))
+	if s == "" {
+		return ""
+	}
+	return nyaa.NormalizeSort(s)
+}
+
+func (s *Service) findTorrentsForSeries(ctx context.Context, anilistID int, nyaaKey string, meta *metadata.SeriesMetadata, catFilter, discoverSort string) ([]store.TorrentRecord, error) {
 	targetNorms := make(map[string]struct{})
 	var searchQuery string
 
 	if anilistID > 0 {
-		if mapped, err := s.store.ListNormalizedTitlesForAniList(ctx, anilistID); err == nil {
+		var mapped []string
+		if m, err := s.store.ListNormalizedTitlesForAniList(ctx, anilistID); err == nil {
+			mapped = m
 			for _, n := range mapped {
 				targetNorms[n] = struct{}{}
 			}
@@ -620,6 +668,9 @@ func (s *Service) findTorrentsForSeries(ctx context.Context, anilistID int, nyaa
 				}
 			}
 			searchQuery = meta.Title
+		}
+		if searchQuery == "" && len(mapped) > 0 {
+			searchQuery = mapped[0]
 		}
 	} else if nyaaKey != "" {
 		targetNorms[nyaaKey] = struct{}{}
@@ -651,20 +702,55 @@ func (s *Service) findTorrentsForSeries(ctx context.Context, anilistID int, nyaa
 	}
 
 	matched := match(recent)
-	if len(matched) == 0 && searchQuery != "" && s.nyaa != nil {
-		res, err := s.nyaa.Search(ctx, nyaa.SearchQuery{
-			Query:    searchQuery,
-			Category: nyaa.CategoryAllLiterature,
-			Sort:     nyaa.SortSeeders,
-			Page:     1,
-		})
-		if err == nil && len(res.Torrents) > 0 {
-			recs := make([]store.TorrentRecord, 0, len(res.Torrents))
-			for _, t := range res.Torrents {
-				recs = append(recs, toTorrentRecord(t))
+	if discoverSort != "" || len(matched) == 0 {
+		if discoverSort != "" && s.nyaa == nil {
+			return nil, fmt.Errorf("nyaa client unavailable")
+		}
+		if searchQuery != "" && s.nyaa != nil {
+			searchCat := nyaa.CategoryAllLiterature
+			if catFilter != "" {
+				searchCat = nyaa.NormalizeCategory(catFilter)
 			}
-			_ = s.store.UpsertTorrents(ctx, recs)
-			matched = match(recs)
+			sortKey := nyaa.SortSeeders
+			if discoverSort != "" {
+				sortKey = discoverSort
+			}
+			res, err := s.nyaa.Search(ctx, nyaa.SearchQuery{
+				Query:    searchQuery,
+				Category: searchCat,
+				Sort:     sortKey,
+				Page:     1,
+			})
+			if err != nil {
+				if discoverSort != "" {
+					return nil, fmt.Errorf("nyaa discover search: %w", err)
+				}
+			} else {
+				_ = s.store.MarkSeriesSearched(ctx, []string{canonicalSeriesID(anilistID, nyaaKey)}, s.nowFn())
+				if len(res.Torrents) > 0 {
+					recs := make([]store.TorrentRecord, 0, len(res.Torrents))
+					for _, t := range res.Torrents {
+						recs = append(recs, toTorrentRecord(t))
+					}
+					_ = s.store.UpsertTorrents(ctx, recs)
+					combined := make([]store.TorrentRecord, 0, len(recs)+len(recent))
+					combined = append(combined, recs...)
+					combined = append(combined, recent...)
+					matched = match(combined)
+					if discoverSort == nyaa.SortSeeders {
+						sort.SliceStable(matched, func(i, j int) bool {
+							if matched[i].Seeders != matched[j].Seeders {
+								return matched[i].Seeders > matched[j].Seeders
+							}
+							return matched[i].PublishedAt > matched[j].PublishedAt
+						})
+					} else if discoverSort == nyaa.SortLatest {
+						sort.SliceStable(matched, func(i, j int) bool {
+							return matched[i].PublishedAt > matched[j].PublishedAt
+						})
+					}
+				}
+			}
 		}
 	}
 

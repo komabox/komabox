@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { ArrowLeft, BookOpen, Link2, Terminal } from "lucide-react";
+import { DiscoverHintBanner } from "../components/DiscoverHintBanner";
 import { SeriesDetailCard } from "../components/SeriesDetailCard";
-import { SeriesTorrentsCard } from "../components/SeriesTorrentsCard";
+import { SeriesTorrentsCard, type DiscoverSort } from "../components/SeriesTorrentsCard";
 import { groupReleasesByTorrent, type TorrentSortBy } from "../components/TorrentGroupsList";
 import { useApp } from "../context/AppContext";
 import { apiJSON } from "../lib/api";
@@ -24,6 +25,9 @@ export function SeriesPage() {
   const [releases, setReleases] = useState<ReleaseItem[]>([]);
   const [loadingDetail, setLoadingDetail] = useState(true);
   const [loadingReleases, setLoadingReleases] = useState(true);
+  const [discovering, setDiscovering] = useState(false);
+  const [discovered, setDiscovered] = useState(false);
+  const [hintDismissed, setHintDismissed] = useState(false);
   const [sortBy, setSortBy] = useState<TorrentSortBy>("published");
 
   const releasesEndpoint = useMemo(() => {
@@ -37,6 +41,8 @@ export function SeriesPage() {
   useEffect(() => {
     let cancelled = false;
     setLoadingDetail(true);
+    setDiscovered(false);
+    setHintDismissed(false);
     apiJSON<SeriesDetail>(`/api/v1/manga/${encodeURIComponent(decodedId)}`)
       .then((res) => {
         if (!cancelled) setDetail(res);
@@ -55,17 +61,32 @@ export function SeriesPage() {
   }, [decodedId, notify]);
 
   const fetchReleases = useCallback(
-    async (silent: boolean) => {
+    async (silent: boolean, discoverSort?: DiscoverSort) => {
       if (!silent) setLoadingReleases(true);
+      if (discoverSort) setDiscovering(true);
       try {
-        const res = await apiJSON<ReleasesResponse>(releasesEndpoint);
-        setReleases(res.releases || []);
+        let url = releasesEndpoint;
+        if (discoverSort) {
+          const sep = url.includes("?") ? "&" : "?";
+          url = `${url}${sep}discover=${encodeURIComponent(discoverSort)}`;
+        }
+        const res = await apiJSON<ReleasesResponse>(url);
+        const nextReleases = res.releases || [];
+        setReleases(nextReleases);
+        if (discoverSort) {
+          setDiscovered(true);
+          notify(
+            `Nyaa search (${discoverSort}) finished — ${nextReleases.length} release${nextReleases.length === 1 ? "" : "s"}`,
+            "info",
+          );
+        }
       } catch (err) {
         if (!silent) {
           notify(err instanceof Error ? err.message : "Failed to load releases", "error");
         }
       } finally {
         setLoadingReleases(false);
+        if (discoverSort) setDiscovering(false);
       }
     },
     [releasesEndpoint, notify],
@@ -151,10 +172,19 @@ export function SeriesPage() {
 
       <SeriesDetailCard detail={detail} loading={loadingDetail} showAdminBadges />
 
+      {detail?.needsDiscovery && !hintDismissed && !discovered && (
+        <DiscoverHintBanner
+          queryTitle={detail.title}
+          onDismiss={() => setHintDismissed(true)}
+        />
+      )}
+
       <SeriesTorrentsCard
         groups={torrentGroups}
         releaseCount={releases.length}
         loading={loadingReleases}
+        discovering={discovering}
+        discoverQuery={detail?.title}
         hasDownloading={hasDownloading}
         sortBy={sortBy}
         onSortChange={setSortBy}
@@ -163,6 +193,7 @@ export function SeriesPage() {
         category={category}
         onCategoryChange={(value) => updateFilter("category", value)}
         onReload={() => void fetchReleases(false)}
+        onDiscover={(sort) => void fetchReleases(false, sort)}
         emptyMessage="No releases match the current filter/policy."
         renderFileActions={(r) => (
           <>

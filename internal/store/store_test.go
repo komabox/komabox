@@ -29,6 +29,7 @@ func TestOpenAndMigrations(t *testing.T) {
 		"debrid_cache",
 		"p2p_torrents",
 		"settings",
+		"series_discovery",
 	}
 	for _, table := range expectedTables {
 		var name string
@@ -299,5 +300,47 @@ func TestMetadataAndTitleMappings(t *testing.T) {
 	}
 	if kept, err := s.GetTitleMapping(ctx, "sample series"); err != nil || kept == nil || kept.AniListID != 4242 {
 		t.Fatalf("expected valid/manual mapping preserved, got %+v err=%v", kept, err)
+	}
+}
+
+func TestSeriesDiscoveryTracking(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "discovery.db"))
+	if err != nil {
+		t.Fatalf("Open failed: %v", err)
+	}
+	defer s.Close()
+
+	ctx := context.Background()
+	t1 := time.Unix(1700000000, 0).UTC()
+	t2 := t1.Add(10 * time.Minute)
+
+	if err := s.MarkSeriesBrowsed(ctx, []string{"al:101", "nyaa:sample-series", "al:101"}, t1); err != nil {
+		t.Fatalf("MarkSeriesBrowsed failed: %v", err)
+	}
+	rec, err := s.GetSeriesDiscovery(ctx, "al:101")
+	if err != nil || rec == nil {
+		t.Fatalf("GetSeriesDiscovery failed: rec=%+v err=%v", rec, err)
+	}
+	if rec.LastBrowsedAt != t1.Unix() || rec.LastSearchedAt != 0 {
+		t.Fatalf("unexpected browse record: %+v", rec)
+	}
+
+	if err := s.MarkSeriesSearched(ctx, []string{"al:101"}, t2); err != nil {
+		t.Fatalf("MarkSeriesSearched failed: %v", err)
+	}
+	rec, err = s.GetSeriesDiscovery(ctx, "al:101")
+	if err != nil || rec == nil {
+		t.Fatalf("GetSeriesDiscovery after search failed: rec=%+v err=%v", rec, err)
+	}
+	if rec.LastBrowsedAt != t1.Unix() || rec.LastSearchedAt != t2.Unix() {
+		t.Fatalf("expected LastBrowsedAt preserved and LastSearchedAt updated, got %+v", rec)
+	}
+
+	if err := s.PurgeCache(ctx, "nyaa"); err != nil {
+		t.Fatalf("PurgeCache(nyaa) failed: %v", err)
+	}
+	rec, err = s.GetSeriesDiscovery(ctx, "al:101")
+	if err != nil || rec != nil {
+		t.Fatalf("expected series_discovery cleared on nyaa purge, got rec=%+v err=%v", rec, err)
 	}
 }

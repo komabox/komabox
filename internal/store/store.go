@@ -96,6 +96,13 @@ type DebridCacheRecord struct {
 	ExpiresAt int64             `json:"expiresAt"`
 }
 
+// SeriesDiscoveryRecord tracks when a series was last seen in browse vs search/discover.
+type SeriesDiscoveryRecord struct {
+	SeriesID       string `json:"seriesId"`
+	LastBrowsedAt  int64  `json:"lastBrowsedAt"`
+	LastSearchedAt int64  `json:"lastSearchedAt"`
+}
+
 // CacheStats summarizes SQLite cache row counts and P2P storage footprint.
 type CacheStats struct {
 	TorrentsCount      int64 `json:"torrentsCount"`
@@ -253,6 +260,12 @@ CREATE TABLE IF NOT EXISTS settings (
 	key TEXT PRIMARY KEY,
 	value_json TEXT NOT NULL,
 	updated_at INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS series_discovery (
+	series_id TEXT PRIMARY KEY,
+	last_browsed_at INTEGER NOT NULL DEFAULT 0,
+	last_searched_at INTEGER NOT NULL DEFAULT 0
 );
 `
 	_, err := s.db.Exec(schema)
@@ -1105,8 +1118,15 @@ func (s *Store) GetCacheStats(ctx context.Context) (CacheStats, error) {
 func (s *Store) PurgeCache(ctx context.Context, scope string) error {
 	switch strings.ToLower(strings.TrimSpace(scope)) {
 	case "nyaa":
-		_, err := s.db.ExecContext(ctx, `DELETE FROM nyaa_query_cache`)
-		return err
+		for _, stmt := range []string{
+			`DELETE FROM nyaa_query_cache`,
+			`DELETE FROM series_discovery`,
+		} {
+			if _, err := s.db.ExecContext(ctx, stmt); err != nil {
+				return err
+			}
+		}
+		return nil
 	case "metadata":
 		for _, stmt := range []string{
 			`DELETE FROM metadata_cache`,
@@ -1123,6 +1143,7 @@ func (s *Store) PurgeCache(ctx context.Context, scope string) error {
 	case "all", "all_caches":
 		for _, stmt := range []string{
 			`DELETE FROM nyaa_query_cache`,
+			`DELETE FROM series_discovery`,
 			`DELETE FROM metadata_cache`,
 			`DELETE FROM title_mappings WHERE manual_override = 0 AND anilist_id = 0`,
 			`DELETE FROM debrid_cache`,
@@ -1135,6 +1156,84 @@ func (s *Store) PurgeCache(ctx context.Context, scope string) error {
 	default:
 		return fmt.Errorf("unknown purge scope %q", scope)
 	}
+}
+
+// MarkSeriesBrowsed records the last time each series appeared in a non-search browse listing.
+func (s *Store) MarkSeriesBrowsed(ctx context.Context, seriesIDs []string, at time.Time) error {
+	return s.markSeriesDiscovery(ctx, seriesIDs, false, at)
+}
+
+// MarkSeriesSearched records the last time each series was seen via search or explicit discovery.
+func (s *Store) MarkSeriesSearched(ctx context.Context, seriesIDs []string, at time.Time) error {
+	return s.markSeriesDiscovery(ctx, seriesIDs, true, at)
+}
+
+func (s *Store) markSeriesDiscovery(ctx context.Context, seriesIDs []string, searched bool, at time.Time) error {
+	if len(seriesIDs) == 0 {
+		return nil
+	}
+	ts := at.UTC().Unix()
+	query := `
+INSERT INTO series_discovery (series_id, last_browsed_at)
+VALUES (?, ?)
+ON CONFLICT(series_id) DO UPDATE SET
+	last_browsed_at = excluded.last_browsed_at`
+	if searched {
+		query = `
+INSERT INTO series_discovery (series_id, last_searched_at)
+VALUES (?, ?)
+ON CONFLICT(series_id) DO UPDATE SET
+	last_searched_at = excluded.last_searched_at`
+	}
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	stmt, err := tx.PrepareContext(ctx, query)
+	if err != nil {
+		return err
+	}
+	defer stmt.Close()
+
+	seen := make(map[string]struct{}, len(seriesIDs))
+	for _, raw := range seriesIDs {
+		id := strings.TrimSpace(raw)
+		if id == "" {
+			continue
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		if _, err := stmt.ExecContext(ctx, id, ts); err != nil {
+			return fmt.Errorf("mark series discovery %s: %w", id, err)
+		}
+	}
+	return tx.Commit()
+}
+
+// GetSeriesDiscovery retrieves browse and search timestamps for a canonical series ID.
+func (s *Store) GetSeriesDiscovery(ctx context.Context, seriesID string) (*SeriesDiscoveryRecord, error) {
+	id := strings.TrimSpace(seriesID)
+	if id == "" {
+		return nil, nil
+	}
+	var rec SeriesDiscoveryRecord
+	err := s.db.QueryRowContext(ctx, `
+SELECT series_id, last_browsed_at, last_searched_at
+FROM series_discovery
+WHERE series_id = ?
+`, id).Scan(&rec.SeriesID, &rec.LastBrowsedAt, &rec.LastSearchedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &rec, nil
 }
 
 func (s *Store) queryP2PTorrents(ctx context.Context, query string, args ...any) ([]P2PTorrentRecord, error) {

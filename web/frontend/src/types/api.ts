@@ -126,6 +126,7 @@ export interface SeriesDetail {
   matched: boolean;
   normalizedKey: string;
   manualOverride: boolean;
+  needsDiscovery?: boolean;
 }
 
 export interface ReleaseItem {

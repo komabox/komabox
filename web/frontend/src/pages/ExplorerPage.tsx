@@ -19,7 +19,7 @@ const ENDPOINT_PARAMS: Record<EndpointKey, string[]> = {
   browse: ["category", "sort", "page", "nocache"],
   search: ["q", "category", "sort", "page", "nocache"],
   manga: ["seriesId", "nocache"],
-  releases: ["seriesId", "uncached", "category", "nocache"],
+  releases: ["seriesId", "uncached", "category", "discover", "nocache"],
   pages: ["releaseToken", "uncached"],
   page: ["releaseToken", "pageIndex", "uncached"],
 };
@@ -35,6 +35,7 @@ export function ExplorerPage() {
   const page = searchParams.get("page") || "1";
   const seriesId = searchParams.get("seriesId") || "";
   const uncached = searchParams.get("uncached") || "";
+  const discover = searchParams.get("discover") || "";
   const releaseToken = searchParams.get("releaseToken") || "";
   const pageIndex = searchParams.get("pageIndex") || "0";
   const nocache = searchParams.get("nocache") || "";
@@ -81,6 +82,7 @@ export function ExplorerPage() {
       case "releases":
         if (uncached) qs.set("uncached", uncached);
         if (category) qs.set("category", category);
+        if (discover) qs.set("discover", discover);
         if (nocache) qs.set("nocache", nocache);
         return `/api/v1/manga/${encodeURIComponent(seriesId || "nyaa:sample-series")}/releases${qs.toString() ? `?${qs.toString()}` : ""}`;
       case "pages":
@@ -90,7 +92,7 @@ export function ExplorerPage() {
         if (uncached) qs.set("uncached", uncached);
         return `/api/v1/stream/${encodeURIComponent(releaseToken || "RELEASE_TOKEN")}/pages/${encodeURIComponent(pageIndex || "0")}${qs.toString() ? `?${qs.toString()}` : ""}`;
     }
-  }, [endpoint, q, category, sort, page, seriesId, uncached, releaseToken, pageIndex, nocache]);
+  }, [endpoint, q, category, sort, page, seriesId, uncached, discover, releaseToken, pageIndex, nocache]);
 
   const fullUrl = window.location.origin + requestPath;
   const curlCmd = useMemo(() => {
@@ -250,6 +252,20 @@ export function ExplorerPage() {
                   <option value="p2p">p2p</option>
                   <option value="debrid">debrid</option>
                   <option value="hide">hide</option>
+                </select>
+              </label>
+            )}
+            {visibleParams.includes("discover") && (
+              <label className="flex flex-col gap-1 text-xs text-slate-400">
+                Nyaa Discover (discover)
+                <select
+                  value={discover}
+                  onChange={(e) => setParam("discover", e.target.value)}
+                  className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-indigo-500"
+                >
+                  <option value="">Off (cached only)</option>
+                  <option value="seeders">seeders</option>
+                  <option value="latest">latest</option>
                 </select>
               </label>
             )}

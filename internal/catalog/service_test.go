@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/eridil3/komabox/internal/metadata"
 	"github.com/eridil3/komabox/internal/nyaa"
@@ -613,5 +614,187 @@ func TestFiltersEPUBAndNonComicTorrents(t *testing.T) {
 	}
 	if releases[0].Format != "cbz" || releases[0].InfoHash != "4444444444444444444444444444444444444444" {
 		t.Fatalf("unexpected release returned: %+v", releases[0])
+	}
+}
+
+func TestGetReleasesDiscoverUsesAniListTitleAndSort(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "discover.db"))
+	if err != nil {
+		t.Fatalf("Open store failed: %v", err)
+	}
+	defer st.Close()
+
+	// Seed one torrent in SQLite (simulating a series clicked from Latest/Popular).
+	if err := st.UpsertTorrents(context.Background(), []store.TorrentRecord{{
+		InfoHash:    "1111111111111111111111111111111111111111",
+		NyaaID:      101,
+		Title:       "[GroupA] Sample Series Ch. 10 (CBZ)",
+		Category:    nyaa.CategoryEnglish,
+		Seeders:     5,
+		PublishedAt: 1700000100,
+	}}); err != nil {
+		t.Fatalf("UpsertTorrents failed: %v", err)
+	}
+
+	const discoverHTML = `<!doctype html><html><body>
+<table class="table torrent-list"><tbody>
+	<tr>
+		<td><a href="/?c=3_1"></a></td>
+		<td colspan="2"><a href="/view/102">[GroupB] Sample Series Vol. 01-03 (CBZ)</a></td>
+		<td><a href="/download/102.torrent">dl</a><a href="magnet:?xt=urn:btih:2222222222222222222222222222222222222222">m</a></td>
+		<td>120.0 MiB</td><td data-timestamp="1699000000">2023-11-03 10:00</td><td>80</td><td>2</td><td>400</td>
+	</tr>
+	<tr>
+		<td><a href="/?c=3_1"></a></td>
+		<td colspan="2"><a href="/view/103">[GroupC] Unrelated Title Vol. 01 (CBZ)</a></td>
+		<td><a href="/download/103.torrent">dl</a><a href="magnet:?xt=urn:btih:3333333333333333333333333333333333333333">m</a></td>
+		<td>50.0 MiB</td><td data-timestamp="1700000200">2023-11-14 22:16</td><td>99</td><td>1</td><td>100</td>
+	</tr>
+</tbody></table></body></html>`
+
+	type searchCall struct {
+		query string
+		sort  string
+		cat   string
+	}
+	var calls []searchCall
+	httpClient := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			if strings.HasPrefix(r.URL.Path, "/download/") {
+				return &http.Response{StatusCode: 404, Body: io.NopCloser(strings.NewReader("not found"))}, nil
+			}
+			q := r.URL.Query()
+			calls = append(calls, searchCall{
+				query: q.Get("q"),
+				sort:  q.Get("s"),
+				cat:   q.Get("c"),
+			})
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewBufferString(discoverHTML))}, nil
+		}),
+	}
+
+	nyaaClient := nyaa.NewClient("https://mirror.example.test", "komabox-test/0.1", httpClient)
+	meta := metadata.SeriesMetadata{AniListID: 555, Title: "Sample Series"}
+	enricher := &fakeEnricher{
+		byTitle: map[string]metadata.SeriesMetadata{"sample series": meta},
+		byID:    map[int]metadata.SeriesMetadata{555: meta},
+	}
+	svc := NewService(st, nyaaClient, enricher)
+
+	// Without DiscoverSort, cached torrent satisfies lookup without hitting Nyaa search.
+	initial, err := svc.GetReleases(context.Background(), "al:555", ReleasesOptions{UncachedPolicy: "p2p"})
+	if err != nil {
+		t.Fatalf("initial GetReleases failed: %v", err)
+	}
+	if len(calls) != 0 || len(initial) != 1 {
+		t.Fatalf("expected 0 Nyaa searches and 1 cached release, got calls=%d releases=%d", len(calls), len(initial))
+	}
+
+	// Discover by seeders searches Nyaa using AniList title and merges results.
+	bySeeders, err := svc.GetReleases(context.Background(), "al:555", ReleasesOptions{
+		UncachedPolicy: "p2p",
+		DiscoverSort:   "seeders",
+	})
+	if err != nil {
+		t.Fatalf("discover seeders GetReleases failed: %v", err)
+	}
+	if len(calls) != 1 || calls[0].query != "Sample Series" || calls[0].sort != nyaa.SortSeeders || calls[0].cat != nyaa.CategoryAllLiterature {
+		t.Fatalf("unexpected discover seeders query: %+v", calls)
+	}
+	if len(bySeeders) != 2 {
+		t.Fatalf("expected 2 merged releases (unrelated excluded), got %d: %+v", len(bySeeders), bySeeders)
+	}
+
+	// Discover by latest maps to Nyaa sort s=id and respects category filter.
+	_, err = svc.GetReleases(context.Background(), "al:555", ReleasesOptions{
+		UncachedPolicy: "p2p",
+		Category:       nyaa.CategoryEnglish,
+		DiscoverSort:   "latest",
+	})
+	if err != nil {
+		t.Fatalf("discover latest GetReleases failed: %v", err)
+	}
+	if len(calls) != 2 || calls[1].query != "Sample Series" || calls[1].sort != nyaa.SortLatest || calls[1].cat != nyaa.CategoryEnglish {
+		t.Fatalf("unexpected discover latest query: %+v", calls)
+	}
+}
+
+func TestSeriesNeedsDiscoveryLifecycle(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "needs-discovery.db"))
+	if err != nil {
+		t.Fatalf("Open store failed: %v", err)
+	}
+	defer st.Close()
+
+	const htmlPage = `<!doctype html><html><body>
+<table class="table torrent-list"><tbody>
+	<tr>
+		<td><a href="/?c=3_1"></a></td>
+		<td colspan="2"><a href="/view/401">[GroupA] Sample Series Ch. 01 (CBZ)</a></td>
+		<td><a href="/download/401.torrent">dl</a><a href="magnet:?xt=urn:btih:4444444444444444444444444444444444444444">m</a></td>
+		<td>25.0 MiB</td><td data-timestamp="1700000100">2023-11-14 22:15</td><td>12</td><td>1</td><td>30</td>
+	</tr>
+</tbody></table></body></html>`
+
+	httpClient := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewBufferString(htmlPage))}, nil
+		}),
+	}
+	nyaaClient := nyaa.NewClient("https://mirror.example.test", "komabox-test/0.1", httpClient)
+	meta := metadata.SeriesMetadata{AniListID: 555, Title: "Sample Series"}
+	enricher := &fakeEnricher{
+		byTitle: map[string]metadata.SeriesMetadata{"sample series": meta},
+		byID:    map[int]metadata.SeriesMetadata{555: meta},
+	}
+	svc := NewService(st, nyaaClient, enricher)
+
+	now := time.Unix(1700000500, 0).UTC()
+	svc.nowFn = func() time.Time { return now }
+
+	// Before any browse/search, NeedsDiscovery is false.
+	detail, err := svc.GetSeries(context.Background(), "al:555")
+	if err != nil {
+		t.Fatalf("initial GetSeries failed: %v", err)
+	}
+	if detail.NeedsDiscovery {
+		t.Fatalf("expected NeedsDiscovery=false before browse")
+	}
+
+	// Popular/Latest browse marks NeedsDiscovery=true.
+	if _, err := svc.Browse(context.Background(), BrowseRequest{Category: nyaa.CategoryEnglish, Sort: nyaa.SortLatest, Page: 1}); err != nil {
+		t.Fatalf("Browse failed: %v", err)
+	}
+	detail, err = svc.GetSeries(context.Background(), "al:555")
+	if err != nil || !detail.NeedsDiscovery {
+		t.Fatalf("expected NeedsDiscovery=true after browse, got %+v err=%v", detail, err)
+	}
+
+	// Explicit Discover clears NeedsDiscovery even if Browse runs again within seriesSearchTTL.
+	if _, err := svc.GetReleases(context.Background(), "al:555", ReleasesOptions{UncachedPolicy: "p2p", DiscoverSort: "seeders"}); err != nil {
+		t.Fatalf("GetReleases discover failed: %v", err)
+	}
+	detail, err = svc.GetSeries(context.Background(), "al:555")
+	if err != nil || detail.NeedsDiscovery {
+		t.Fatalf("expected NeedsDiscovery=false after discover, got %+v err=%v", detail, err)
+	}
+
+	now = now.Add(5 * time.Minute)
+	if _, err := svc.Browse(context.Background(), BrowseRequest{Category: nyaa.CategoryEnglish, Sort: nyaa.SortLatest, Page: 1}); err != nil {
+		t.Fatalf("cached Browse failed: %v", err)
+	}
+	detail, err = svc.GetSeries(context.Background(), "al:555")
+	if err != nil || detail.NeedsDiscovery {
+		t.Fatalf("expected NeedsDiscovery to remain false within search TTL, got %+v err=%v", detail, err)
+	}
+
+	// After search TTL expires and another Browse runs, NeedsDiscovery becomes true again.
+	now = now.Add(seriesSearchTTL + time.Minute)
+	if _, err := svc.Browse(context.Background(), BrowseRequest{Category: nyaa.CategoryEnglish, Sort: nyaa.SortLatest, Page: 1}); err != nil {
+		t.Fatalf("post-TTL Browse failed: %v", err)
+	}
+	detail, err = svc.GetSeries(context.Background(), "al:555")
+	if err != nil || !detail.NeedsDiscovery {
+		t.Fatalf("expected NeedsDiscovery=true after search TTL expiry + browse, got %+v err=%v", detail, err)
 	}
 }

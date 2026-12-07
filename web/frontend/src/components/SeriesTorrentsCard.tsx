@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { RefreshCw } from "lucide-react";
+import { RefreshCw, Search } from "lucide-react";
 import type { HealthzResponse, ReleaseItem } from "../types/api";
 import {
   TorrentGroupsList,
@@ -8,10 +8,14 @@ import {
   type TorrentSortBy,
 } from "./TorrentGroupsList";
 
+export type DiscoverSort = "seeders" | "latest";
+
 export interface SeriesTorrentsCardProps {
   groups: TorrentGroup[];
   releaseCount: number;
   loading?: boolean;
+  discovering?: boolean;
+  discoverQuery?: string;
   hasDownloading?: boolean;
   sortBy: TorrentSortBy;
   onSortChange: (value: TorrentSortBy) => void;
@@ -20,6 +24,7 @@ export interface SeriesTorrentsCardProps {
   category: string;
   onCategoryChange: (value: string) => void;
   onReload: () => void;
+  onDiscover?: (sort: DiscoverSort) => void;
   highlightedRelease?: string;
   emptyMessage?: string;
   renderFileActions?: (item: ReleaseItem) => ReactNode;
@@ -30,6 +35,8 @@ export function SeriesTorrentsCard({
   groups,
   releaseCount,
   loading = false,
+  discovering = false,
+  discoverQuery,
   hasDownloading = false,
   sortBy,
   onSortChange,
@@ -38,12 +45,14 @@ export function SeriesTorrentsCard({
   category,
   onCategoryChange,
   onReload,
+  onDiscover,
   highlightedRelease,
   emptyMessage = "No releases match the current filter/policy.",
   renderFileActions,
   extraControls,
 }: SeriesTorrentsCardProps) {
   const [nyaaBaseUrl, setNyaaBaseUrl] = useState("https://nyaa.si");
+  const [discoverSort, setDiscoverSort] = useState<DiscoverSort>("seeders");
 
   useEffect(() => {
     let cancelled = false;
@@ -104,11 +113,44 @@ export function SeriesTorrentsCard({
           <button
             type="button"
             onClick={onReload}
-            className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs text-slate-200 hover:border-slate-500"
+            disabled={loading || discovering}
+            className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs text-slate-200 hover:border-slate-500 disabled:opacity-50"
           >
-            <RefreshCw className={`h-3 w-3 ${loading ? "animate-spin" : ""}`} />
+            <RefreshCw className={`h-3 w-3 ${loading && !discovering ? "animate-spin" : ""}`} />
             Reload
           </button>
+          {onDiscover && (
+            <div className="inline-flex items-center overflow-hidden rounded-md border border-indigo-500/40 bg-indigo-950/30 text-xs">
+              <select
+                value={discoverSort}
+                onChange={(e) => setDiscoverSort(e.target.value as DiscoverSort)}
+                disabled={loading || discovering}
+                aria-label="Nyaa discovery sort order"
+                className="bg-transparent py-1 pl-2 pr-1 text-indigo-200 outline-none disabled:opacity-50"
+              >
+                <option value="seeders" className="bg-slate-900 text-slate-200">
+                  Seeders
+                </option>
+                <option value="latest" className="bg-slate-900 text-slate-200">
+                  Latest
+                </option>
+              </select>
+              <button
+                type="button"
+                onClick={() => onDiscover(discoverSort)}
+                disabled={loading || discovering}
+                title={
+                  discoverQuery
+                    ? `Search nyaa.si (${discoverSort}) using "${discoverQuery}"`
+                    : `Search nyaa.si (${discoverSort})`
+                }
+                className="inline-flex items-center gap-1 border-l border-indigo-500/40 bg-indigo-600/80 px-2.5 py-1 font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
+              >
+                <Search className={`h-3 w-3 ${discovering ? "animate-pulse" : ""}`} />
+                {discovering ? "Discovering..." : "Discover"}
+              </button>
+            </div>
+          )}
           {extraControls}
         </div>
       </div>

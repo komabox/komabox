@@ -705,6 +705,7 @@ func (s *Service) expandFilesToReleases(ctx context.Context, t store.TorrentReco
 		if f.IsArchive {
 			fileMeta := nyaa.ParseTitle(path.Base(f.Path))
 			group := firstNonEmpty(f.GroupName, fileMeta.Group, torrentMeta.Group)
+			edition := firstNonEmpty(fileMeta.Edition, torrentMeta.Edition)
 			vol := firstNonEmpty(f.ParsedVolume, fileMeta.Volume)
 			chap := firstNonEmpty(f.ParsedChapter, fileMeta.Chapter)
 			if vol == "" && chap == "" && !torrentMeta.IsBatch {
@@ -728,9 +729,10 @@ func (s *Service) expandFilesToReleases(ctx context.Context, t store.TorrentReco
 				InfoHash:         t.InfoHash,
 				FileIndex:        f.FileIndex,
 				FilePath:         f.Path,
-				Title:            formatReleaseTitle(path.Base(f.Path), vol, chap, group),
+				Title:            formatReleaseTitle(path.Base(f.Path), vol, chap, edition, group),
 				TorrentTitle:     t.Title,
 				Group:            group,
+				Edition:          edition,
 				Volume:           vol,
 				Chapter:          chap,
 				VolumeNumber:     parseNumberOrNegOne(vol),
@@ -770,6 +772,7 @@ func (s *Service) expandFilesToReleases(ctx context.Context, t store.TorrentReco
 		}
 		pm := nyaa.ParseTitle(path.Base(label))
 		group := firstNonEmpty(pm.Group, torrentMeta.Group)
+		edition := firstNonEmpty(pm.Edition, torrentMeta.Edition)
 		vol := firstNonEmpty(pm.Volume, torrentMeta.Volume)
 		chap := firstNonEmpty(pm.Chapter, torrentMeta.Chapter)
 
@@ -789,9 +792,10 @@ func (s *Service) expandFilesToReleases(ctx context.Context, t store.TorrentReco
 			InfoHash:         t.InfoHash,
 			FileIndex:        b.firstIdx,
 			FilePath:         b.dir,
-			Title:            fmt.Sprintf("%s (%d pages)", formatReleaseTitle(path.Base(label), vol, chap, group), b.count),
+			Title:            fmt.Sprintf("%s (%d pages)", formatReleaseTitle(path.Base(label), vol, chap, edition, group), b.count),
 			TorrentTitle:     t.Title,
 			Group:            group,
+			Edition:          edition,
 			Volume:           vol,
 			Chapter:          chap,
 			VolumeNumber:     parseNumberOrNegOne(vol),
@@ -833,9 +837,10 @@ func (s *Service) releaseFromTorrentOnly(ctx context.Context, t store.TorrentRec
 		NyaaID:           t.NyaaID,
 		InfoHash:         t.InfoHash,
 		FileIndex:        0,
-		Title:            formatReleaseTitle(t.Title, pm.Volume, pm.Chapter, pm.Group),
+		Title:            formatReleaseTitle(t.Title, pm.Volume, pm.Chapter, pm.Edition, pm.Group),
 		TorrentTitle:     t.Title,
 		Group:            pm.Group,
+		Edition:          pm.Edition,
 		Volume:           pm.Volume,
 		Chapter:          pm.Chapter,
 		VolumeNumber:     parseNumberOrNegOne(pm.Volume),
@@ -941,7 +946,7 @@ func parseNumberOrNegOne(raw string) float64 {
 	return v
 }
 
-func formatReleaseTitle(fallback, vol, chap, group string) string {
+func formatReleaseTitle(fallback, vol, chap, edition, group string) string {
 	var parts []string
 	if vol != "" {
 		parts = append(parts, "Vol. "+vol)
@@ -949,8 +954,15 @@ func formatReleaseTitle(fallback, vol, chap, group string) string {
 	if chap != "" {
 		parts = append(parts, "Ch. "+chap)
 	}
-	if len(parts) == 0 {
+	if len(parts) == 0 && edition == "" {
 		return fallback
+	}
+	if edition != "" {
+		if len(parts) > 0 {
+			parts = append(parts, "("+edition+")")
+		} else {
+			parts = append(parts, edition)
+		}
 	}
 	label := strings.Join(parts, " ")
 	if group != "" {

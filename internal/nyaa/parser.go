@@ -14,10 +14,12 @@ var (
 	volumeSingleRe = regexp.MustCompile(`(?i)\b(?:vol(?:ume)?\.?\s*|v)(\d+(?:\.\d+)?)\b`)
 	chapRangeRe    = regexp.MustCompile(`(?i)\b(?:ch(?:apter)?s?\.?\s*|c)(\d+(?:\.\d+)?)\s*[-–~]\s*(?:ch(?:apter)?\.?\s*|c)?(\d+(?:\.\d+)?)\b`)
 	chapSingleRe   = regexp.MustCompile(`(?i)\b(?:ch(?:apter)?\.?\s*|c)(\d+(?:\.\d+)?)\b`)
-	bareChapterRe  = regexp.MustCompile(`(?:^|\s)(?:-\s*|#\s*)?(\d{1,4}(?:\.\d+)?)\s*$`)
-	yearTagRe      = regexp.MustCompile(`^(?:19|20)\d{2}(?:\s*[-–]\s*(?:19|20)\d{2})?$`)
-	resolutionRe   = regexp.MustCompile(`(?i)^(?:\d{3,4}p|\d{3,4}x\d{3,4}|x\d{3,4}|h\.?26[45]|web-?dl)$`)
-	trailingSepRe  = regexp.MustCompile(`[\s\-–_~|:]+$`)
+	bareChapRangeRe = regexp.MustCompile(`(?:^|\s)(?:-\s*|#\s*)?(\d{1,4}(?:\.\d+)?)\s*[-–~]\s*(\d{1,4}(?:\.\d+)?)\s*$`)
+	bareChapterRe   = regexp.MustCompile(`(?:^|\s)(?:-\s*|#\s*)?(\d{1,4}(?:\.\d+)?)\s*$`)
+	yearTagRe       = regexp.MustCompile(`^(?:19|20)\d{2}(?:\s*[-–]\s*(?:19|20)\d{2})?$`)
+	resolutionRe    = regexp.MustCompile(`(?i)^(?:\d{3,4}p|\d{3,4}x\d{3,4}|x\d{3,4}|h\.?26[45]|web-?dl)$`)
+	editionRe       = regexp.MustCompile(`(?i)\b((?:grimoire|deluxe|collector'?s?|special|limited|complete|omnibus|perfect|master|colossal|library|hardcover|full[\s-]+color|color)\s+edition|omnibus|kanzenban)\b`)
+	trailingSepRe   = regexp.MustCompile(`[\s\-–_~|:]+$`)
 	multiSpaceRe   = regexp.MustCompile(`\s+`)
 )
 
@@ -37,6 +39,12 @@ func ParseTitle(raw string) ReleaseMeta {
 	work := name
 	if ext != "" && isKnownMediaExt(ext) {
 		work = strings.TrimSuffix(work, path.Ext(work))
+	}
+
+	// Extract edition tag (e.g. "Grimoire Edition", "Deluxe Edition") before group/volume parsing.
+	if loc := editionRe.FindStringSubmatchIndex(work); loc != nil {
+		meta.Edition = normalizeEdition(work[loc[2]:loc[3]])
+		work = strings.TrimSpace(work[:loc[0]] + " " + work[loc[1]:])
 	}
 
 	// Extract group from the first meaningful bracketed tag.
@@ -70,7 +78,12 @@ func ParseTitle(raw string) ReleaseMeta {
 		meta.Chapter = normalizeNum(work[m[2]:m[3]])
 		work = strings.TrimSpace(work[:m[0]] + " " + work[m[1]:])
 	} else if meta.Volume == "" {
-		if ch, trimmed := parseBareChapter(work); ch != "" {
+		if ch, chEnd, trimmed := parseBareChapterRange(work); ch != "" {
+			meta.Chapter = ch
+			meta.ChapterEnd = chEnd
+			meta.IsBatch = true
+			work = trimmed
+		} else if ch, trimmed := parseBareChapter(work); ch != "" {
 			meta.Chapter = ch
 			work = trimmed
 		}
@@ -129,6 +142,33 @@ func extractSeriesTitle(work string) string {
 	return strings.TrimSpace(cleaned)
 }
 
+func parseBareChapterRange(work string) (string, string, string) {
+	cleaned := strings.TrimSpace(bracketTagRe.ReplaceAllString(work, " "))
+	if cleaned == "" {
+		return "", "", work
+	}
+	loc := bareChapRangeRe.FindStringSubmatchIndex(cleaned)
+	if loc == nil {
+		return "", "", work
+	}
+	numStart := cleaned[loc[2]:loc[3]]
+	numEnd := cleaned[loc[4]:loc[5]]
+	prefix := strings.TrimSpace(cleaned[:loc[2]])
+	hasExplicitMarker := strings.HasSuffix(prefix, "-") || strings.HasSuffix(prefix, "#")
+
+	if !hasExplicitMarker {
+		if isLikelyTitleNumberPrefix(prefix) {
+			return "", "", work
+		}
+		if isFourDigitYear(numStart) && isFourDigitYear(numEnd) {
+			return "", "", work
+		}
+	}
+
+	prefix = trailingSepRe.ReplaceAllString(prefix, "")
+	return normalizeNum(numStart), normalizeNum(numEnd), strings.TrimSpace(prefix)
+}
+
 func parseBareChapter(work string) (string, string) {
 	cleaned := strings.TrimSpace(bracketTagRe.ReplaceAllString(work, " "))
 	if cleaned == "" {
@@ -144,22 +184,46 @@ func parseBareChapter(work string) (string, string) {
 
 	// Avoid mistaking title numbers ("Part 2", "No. 8") or standalone years for chapter numbers.
 	if !hasExplicitMarker {
-		fields := strings.Fields(strings.ToLower(strings.TrimRight(prefix, ".")))
-		if len(fields) > 0 {
-			switch fields[len(fields)-1] {
-			case "no", "part", "pt", "season", "vol", "volume":
-				return "", work
-			}
-		}
-		if len(num) == 4 && !strings.Contains(num, ".") {
-			if y, err := strconv.Atoi(num); err == nil && y >= 1900 && y <= 2099 {
-				return "", work
-			}
+		if isLikelyTitleNumberPrefix(prefix) || isFourDigitYear(num) {
+			return "", work
 		}
 	}
 
 	prefix = trailingSepRe.ReplaceAllString(prefix, "")
 	return normalizeNum(num), strings.TrimSpace(prefix)
+}
+
+func isLikelyTitleNumberPrefix(prefix string) bool {
+	fields := strings.Fields(strings.ToLower(strings.TrimRight(prefix, ".")))
+	if len(fields) == 0 {
+		return false
+	}
+	switch fields[len(fields)-1] {
+	case "no", "part", "pt", "season", "vol", "volume":
+		return true
+	default:
+		return false
+	}
+}
+
+func normalizeEdition(raw string) string {
+	words := strings.Fields(strings.TrimSpace(raw))
+	for i, w := range words {
+		runes := []rune(strings.ToLower(w))
+		if len(runes) > 0 {
+			runes[0] = unicode.ToUpper(runes[0])
+		}
+		words[i] = string(runes)
+	}
+	return strings.Join(words, " ")
+}
+
+func isFourDigitYear(num string) bool {
+	if len(num) != 4 || strings.Contains(num, ".") {
+		return false
+	}
+	y, err := strconv.Atoi(num)
+	return err == nil && y >= 1900 && y <= 2099
 }
 
 func normalizeNum(raw string) string {
@@ -220,7 +284,7 @@ func isKnownMediaExt(ext string) bool {
 }
 
 func isIgnoredTag(tag string) bool {
-	if yearTagRe.MatchString(tag) || resolutionRe.MatchString(tag) {
+	if yearTagRe.MatchString(tag) || resolutionRe.MatchString(tag) || editionRe.MatchString(tag) {
 		return true
 	}
 	lower := strings.ToLower(strings.TrimSpace(tag))

@@ -113,6 +113,7 @@ type ReleaseItem struct {
 	Title         string  `json:"title"`
 	TorrentTitle  string  `json:"torrentTitle"`
 	Group         string  `json:"group,omitempty"`
+	Edition       string  `json:"edition,omitempty"`
 	Volume        string  `json:"volume,omitempty"`
 	Chapter       string  `json:"chapter,omitempty"`
 	VolumeNumber  float64 `json:"volumeNumber"`

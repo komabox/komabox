@@ -282,4 +282,22 @@ func TestMetadataAndTitleMappings(t *testing.T) {
 	if gotMap.AniListID != 4242 || !gotMap.ManualOverride || gotMap.CustomCoverURL != "https://img.example.test/custom.jpg" {
 		t.Fatalf("manual override was overwritten: %+v", gotMap)
 	}
+
+	// PurgeCache("metadata") clears metadata_cache and negative auto-matches while preserving valid/manual mappings.
+	if err := s.UpsertTitleMapping(ctx, TitleMappingRecord{
+		NormalizedTitle: "unmatched sample",
+		AniListID:       0,
+		ManualOverride:  false,
+	}); err != nil {
+		t.Fatalf("UpsertTitleMapping negative failed: %v", err)
+	}
+	if err := s.PurgeCache(ctx, "metadata"); err != nil {
+		t.Fatalf("PurgeCache(metadata) failed: %v", err)
+	}
+	if neg, err := s.GetTitleMapping(ctx, "unmatched sample"); err != nil || neg != nil {
+		t.Fatalf("expected negative mapping cleared on metadata purge, got %+v err=%v", neg, err)
+	}
+	if kept, err := s.GetTitleMapping(ctx, "sample series"); err != nil || kept == nil || kept.AniListID != 4242 {
+		t.Fatalf("expected valid/manual mapping preserved, got %+v err=%v", kept, err)
+	}
 }

@@ -3,8 +3,10 @@ package metadata
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
+	"strings"
 	"testing"
 )
 
@@ -66,6 +68,55 @@ func TestAniListSearchAndMatch(t *testing.T) {
 	}
 	if synMatched.AniListID != 2002 || synScore < 0.99 {
 		t.Fatalf("expected synonym match 2002, got %+v score=%.3f", synMatched, synScore)
+	}
+}
+
+func TestAniListMatchDualLanguageTitle(t *testing.T) {
+	var queries []string
+	httpClient := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			raw, _ := io.ReadAll(r.Body)
+			var payload struct {
+				Variables struct {
+					Search string `json:"search"`
+				} `json:"variables"`
+			}
+			_ = json.Unmarshal(raw, &payload)
+			queries = append(queries, payload.Variables.Search)
+
+			// Simulate AniList returning empty on combined dual title, and matching on a split segment.
+			media := `[]`
+			if strings.EqualFold(payload.Variables.Search, "Romaji Sample Title") ||
+				strings.EqualFold(payload.Variables.Search, "English Sample Title") {
+				media = `[{
+          "id": 4004,
+          "status": "RELEASING",
+          "description": "Synthetic dual-title test.",
+          "genres": ["Fantasy"],
+          "synonyms": [],
+          "title": { "romaji": "Romaji Sample Title", "english": "English Sample Title", "native": "" },
+          "coverImage": { "extraLarge": "https://img.example.test/dual.jpg" }
+        }]`
+			}
+			body := `{"data":{"Page":{"media":` + media + `}}}`
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"application/json"}},
+				Body:       io.NopCloser(bytes.NewBufferString(body)),
+			}, nil
+		}),
+	}
+
+	client := NewAniListClient("https://graphql.example.test", "komabox-test/0.1", httpClient)
+	matched, score, err := client.MatchTitle(context.Background(), "Romaji Sample Title - English Sample Title")
+	if err != nil {
+		t.Fatalf("MatchTitle failed: %v", err)
+	}
+	if matched.AniListID != 4004 || score < DefaultMatchThreshold {
+		t.Fatalf("expected dual-title match 4004 >= %.2f, got %+v score=%.3f", DefaultMatchThreshold, matched, score)
+	}
+	if len(queries) < 2 {
+		t.Fatalf("expected fallback segment query after combined query missed, got queries=%v", queries)
 	}
 }
 

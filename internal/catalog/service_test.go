@@ -380,3 +380,15 @@ func TestBrowseInternalPaginationOf12(t *testing.T) {
 		t.Fatalf("expected empty page 4, got %+v", res4)
 	}
 }
+
+func TestFormatReleaseTitleWithEdition(t *testing.T) {
+	if got := formatReleaseTitle("fallback", "1", "", "Grimoire Edition", "ScanTeam"); got != "Vol. 1 (Grimoire Edition) [ScanTeam]" {
+		t.Fatalf("unexpected volume+edition title: %q", got)
+	}
+	if got := formatReleaseTitle("fallback", "", "", "Grimoire Edition", "ScanTeam"); got != "Grimoire Edition [ScanTeam]" {
+		t.Fatalf("unexpected edition-only title: %q", got)
+	}
+	if got := formatReleaseTitle("fallback", "2", "", "", ""); got != "Vol. 2" {
+		t.Fatalf("unexpected plain volume title: %q", got)
+	}
+}

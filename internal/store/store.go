@@ -1108,8 +1108,15 @@ func (s *Store) PurgeCache(ctx context.Context, scope string) error {
 		_, err := s.db.ExecContext(ctx, `DELETE FROM nyaa_query_cache`)
 		return err
 	case "metadata":
-		_, err := s.db.ExecContext(ctx, `DELETE FROM metadata_cache`)
-		return err
+		for _, stmt := range []string{
+			`DELETE FROM metadata_cache`,
+			`DELETE FROM title_mappings WHERE manual_override = 0 AND anilist_id = 0`,
+		} {
+			if _, err := s.db.ExecContext(ctx, stmt); err != nil {
+				return err
+			}
+		}
+		return nil
 	case "debrid":
 		_, err := s.db.ExecContext(ctx, `DELETE FROM debrid_cache`)
 		return err
@@ -1117,6 +1124,7 @@ func (s *Store) PurgeCache(ctx context.Context, scope string) error {
 		for _, stmt := range []string{
 			`DELETE FROM nyaa_query_cache`,
 			`DELETE FROM metadata_cache`,
+			`DELETE FROM title_mappings WHERE manual_override = 0 AND anilist_id = 0`,
 			`DELETE FROM debrid_cache`,
 		} {
 			if _, err := s.db.ExecContext(ctx, stmt); err != nil {

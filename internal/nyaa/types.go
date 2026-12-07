@@ -60,6 +60,7 @@ type ReleaseMeta struct {
 	SeriesTitle     string
 	NormalizedTitle string
 	Group           string
+	Edition         string
 	Volume          string
 	VolumeEnd       string
 	Chapter         string

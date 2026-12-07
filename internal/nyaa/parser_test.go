@@ -8,6 +8,7 @@ func TestParseTitle(t *testing.T) {
 		input      string
 		wantSeries string
 		wantGroup  string
+		wantEd     string
 		wantVol    string
 		wantVolEnd string
 		wantChap   string
@@ -64,6 +65,37 @@ func TestParseTitle(t *testing.T) {
 			wantGroup:  "TeamThree",
 			wantChap:   "",
 		},
+		{
+			name:       "bare chapter range with dual title",
+			input:      "[AlphaSubs] Romaji Sample Title - English Sample Title 082-095 (Web)",
+			wantSeries: "Romaji Sample Title - English Sample Title",
+			wantGroup:  "AlphaSubs",
+			wantChap:   "82",
+			wantChapEn: "95",
+			wantBatch:  true,
+		},
+		{
+			name:       "year range not mistaken for chapter",
+			input:      "[AlphaSubs] Sample Chronicle 2018-2024",
+			wantSeries: "Sample Chronicle 2018-2024",
+			wantGroup:  "AlphaSubs",
+		},
+		{
+			name:       "edition extracted from title and ignored as group",
+			input:      "Sample Series - Grimoire Edition Vol. 01 (Digital) [ScanTeam]",
+			wantSeries: "Sample Series",
+			wantGroup:  "ScanTeam",
+			wantEd:     "Grimoire Edition",
+			wantVol:    "1",
+			wantDig:    true,
+		},
+		{
+			name:       "bracketed edition not mistaken for group",
+			input:      "Sample Series (Deluxe Edition) v02",
+			wantSeries: "Sample Series",
+			wantEd:     "Deluxe Edition",
+			wantVol:    "2",
+		},
 	}
 
 	for _, tc := range tests {
@@ -74,6 +106,9 @@ func TestParseTitle(t *testing.T) {
 			}
 			if got.Group != tc.wantGroup {
 				t.Errorf("Group = %q, want %q", got.Group, tc.wantGroup)
+			}
+			if got.Edition != tc.wantEd {
+				t.Errorf("Edition = %q, want %q", got.Edition, tc.wantEd)
 			}
 			if got.Volume != tc.wantVol || got.VolumeEnd != tc.wantVolEnd {
 				t.Errorf("Volume = (%q, %q), want (%q, %q)", got.Volume, got.VolumeEnd, tc.wantVol, tc.wantVolEnd)

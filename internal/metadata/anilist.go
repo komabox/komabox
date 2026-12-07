@@ -159,18 +159,55 @@ query ($id: Int) {
 }
 
 // MatchTitle queries AniList for title and returns the highest-scoring candidate if above DefaultMatchThreshold.
+// For dual-language titles separated by " - ", " / ", or " | ", it falls back to searching individual title segments.
 func (c *AniListClient) MatchTitle(ctx context.Context, title string) (SeriesMetadata, float64, error) {
-	candidates, err := c.SearchManga(ctx, title, 8)
-	if err != nil {
-		return SeriesMetadata{}, 0, err
+	queries := make([]string, 0, 3)
+	queries = append(queries, title)
+	for _, seg := range splitDualTitleSegments(title) {
+		queries = append(queries, seg)
 	}
-	best, score := MatchBest(title, candidates)
-	if score < DefaultMatchThreshold {
-		slog.Debug("anilist title match below threshold", "query", title, "bestTitle", best.Title, "bestId", best.AniListID, "score", score, "threshold", DefaultMatchThreshold)
-		return SeriesMetadata{}, score, nil
+
+	var best SeriesMetadata
+	var bestScore float64
+	var lastErr error
+	seenQuery := make(map[string]bool, len(queries))
+	var pool []SeriesMetadata
+	seenID := make(map[int]bool)
+
+	for _, q := range queries {
+		normQ := nyaa.NormalizeTitle(q)
+		if normQ == "" || seenQuery[normQ] {
+			continue
+		}
+		seenQuery[normQ] = true
+
+		candidates, err := c.SearchManga(ctx, q, 8)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		for _, cand := range candidates {
+			if !seenID[cand.AniListID] {
+				seenID[cand.AniListID] = true
+				pool = append(pool, cand)
+			}
+		}
+		candBest, candScore := MatchBest(title, pool)
+		if candScore > bestScore {
+			best = candBest
+			bestScore = candScore
+		}
+		if bestScore >= DefaultMatchThreshold {
+			slog.Debug("anilist title matched", "query", title, "searchQuery", q, "title", best.Title, "anilistId", best.AniListID, "score", bestScore)
+			return best, bestScore, nil
+		}
 	}
-	slog.Debug("anilist title matched", "query", title, "title", best.Title, "anilistId", best.AniListID, "score", score)
-	return best, score, nil
+
+	if len(pool) == 0 && lastErr != nil {
+		return SeriesMetadata{}, 0, lastErr
+	}
+	slog.Debug("anilist title match below threshold", "query", title, "bestTitle", best.Title, "bestId", best.AniListID, "score", bestScore, "threshold", DefaultMatchThreshold)
+	return SeriesMetadata{}, bestScore, nil
 }
 
 // MatchBest finds the closest matching candidate for rawTitle and returns its similarity score in [0, 1].
@@ -179,11 +216,18 @@ func MatchBest(rawTitle string, candidates []SeriesMetadata) (SeriesMetadata, fl
 	if normQuery == "" || len(candidates) == 0 {
 		return SeriesMetadata{}, 0
 	}
+	segments := splitDualTitleSegments(rawTitle)
+	normSegments := make([]string, 0, len(segments))
+	for _, seg := range segments {
+		if ns := nyaa.NormalizeTitle(seg); ns != "" && ns != normQuery {
+			normSegments = append(normSegments, ns)
+		}
+	}
 
 	var best SeriesMetadata
 	var bestScore float64
 	for _, cand := range candidates {
-		score := scoreCandidate(normQuery, cand)
+		score := scoreCandidate(normQuery, normSegments, cand)
 		if score > bestScore {
 			bestScore = score
 			best = cand
@@ -192,14 +236,73 @@ func MatchBest(rawTitle string, candidates []SeriesMetadata) (SeriesMetadata, fl
 	return best, bestScore
 }
 
-func scoreCandidate(normQuery string, cand SeriesMetadata) float64 {
-	best := TitleSimilarity(normQuery, nyaa.NormalizeTitle(cand.Title))
+func scoreCandidate(normQuery string, normSegments []string, cand SeriesMetadata) float64 {
+	allTitles := make([]string, 0, 1+len(cand.AltTitles))
+	if nt := nyaa.NormalizeTitle(cand.Title); nt != "" {
+		allTitles = append(allTitles, nt)
+	}
 	for _, alt := range cand.AltTitles {
-		if s := TitleSimilarity(normQuery, nyaa.NormalizeTitle(alt)); s > best {
+		if na := nyaa.NormalizeTitle(alt); na != "" {
+			allTitles = append(allTitles, na)
+		}
+	}
+
+	best := 0.0
+	for i, t := range allTitles {
+		if s := TitleSimilarity(normQuery, t); s > best {
 			best = s
+		}
+		// Match concatenated dual-language titles (e.g. "Romaji Title English Title").
+		for j := i + 1; j < len(allTitles); j++ {
+			if allTitles[j] == t {
+				continue
+			}
+			if s := TitleSimilarity(normQuery, t+" "+allTitles[j]); s > best {
+				best = s
+			}
+			if s := TitleSimilarity(normQuery, allTitles[j]+" "+t); s > best {
+				best = s
+			}
+		}
+		for _, seg := range normSegments {
+			if s := TitleSimilarity(seg, t) * 0.96; s > best {
+				best = s
+			}
 		}
 	}
 	return best
+}
+
+func splitDualTitleSegments(raw string) []string {
+	seps := []string{" / ", " | ", " - ", " – ", " — "}
+	parts := []string{strings.TrimSpace(raw)}
+	for _, sep := range seps {
+		var next []string
+		for _, p := range parts {
+			for _, sub := range strings.Split(p, sep) {
+				sub = strings.TrimSpace(sub)
+				if sub != "" {
+					next = append(next, sub)
+				}
+			}
+		}
+		parts = next
+	}
+	if len(parts) <= 1 {
+		return nil
+	}
+	var out []string
+	for _, p := range parts {
+		norm := nyaa.NormalizeTitle(p)
+		if norm == "" {
+			continue
+		}
+		// Guard against short/generic suffixes like "Part 2" or "v2" hijacking matches.
+		if len(strings.Fields(norm)) >= 2 || len([]rune(norm)) >= 6 {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // TitleSimilarity computes a combined Dice-bigram and token-overlap similarity in [0, 1] on normalized strings.

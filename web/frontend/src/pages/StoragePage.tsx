@@ -34,15 +34,15 @@ export function StoragePage() {
   };
 
   const purgeScope = async (scope: string, label: string, danger: boolean) => {
-    if (danger) {
-      const ok = await confirm({
-        title: "Confirm Cache Purge",
-        message: `Run "${label}"? Unpinned cache torrents or cached entries will be evicted (permanent storage is never touched).`,
-        confirmLabel: "Purge",
-        danger: true,
-      });
-      if (!ok) return;
-    }
+    const ok = await confirm({
+      title: "Confirm Cache Purge",
+      message: danger
+        ? `Are you sure you want to run "${label}"? Unpinned cache torrents or cached entries will be evicted (permanent storage is never touched).`
+        : `Are you sure you want to run "${label}"? Cached entries will be cleared and rebuilt on demand.`,
+      confirmLabel: "Purge",
+      danger,
+    });
+    if (!ok) return;
 
     setPurgingScope(scope);
     try {

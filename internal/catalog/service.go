@@ -91,7 +91,7 @@ func (s *Service) Browse(ctx context.Context, req BrowseRequest) (BrowseResult, 
 		rec := pt.rec
 		res, ok := resolvedByNorm[pt.norm]
 		if !ok {
-			res = s.resolveSeriesForTitle(ctx, pt.rawSeriesTitle, pt.norm)
+			res = s.resolveSeriesForTitle(ctx, pt.rawSeriesTitle, rec.Title, pt.norm)
 			resolvedByNorm[pt.norm] = res
 		}
 
@@ -179,6 +179,7 @@ func (s *Service) GetSeries(ctx context.Context, seriesID string) (SeriesDetail,
 	}
 
 	displayTitle := strings.Title(nyaaKey) //nolint:staticcheck // Simple fallback display casing when no torrent title exists.
+	foundSeriesTitle := false
 	fallbackTorrentTitle := ""
 	var genres []string
 	seenTag := make(map[string]struct{})
@@ -186,6 +187,7 @@ func (s *Service) GetSeries(ctx context.Context, seriesID string) (SeriesDetail,
 		pm := nyaa.ParseTitleWithCategory(t.Title, t.Category)
 		if pm.SeriesTitle != "" {
 			displayTitle = pm.SeriesTitle
+			foundSeriesTitle = true
 		} else if fallbackTorrentTitle == "" && strings.TrimSpace(t.Title) != "" {
 			fallbackTorrentTitle = strings.TrimSpace(t.Title)
 		}
@@ -203,7 +205,7 @@ func (s *Service) GetSeries(ctx context.Context, seriesID string) (SeriesDetail,
 			}
 		}
 	}
-	if displayTitle == strings.Title(nyaaKey) && fallbackTorrentTitle != "" { //nolint:staticcheck
+	if !foundSeriesTitle && fallbackTorrentTitle != "" {
 		displayTitle = fallbackTorrentTitle
 	}
 
@@ -480,8 +482,11 @@ type resolvedSeries struct {
 	Summary SeriesSummary
 }
 
-func (s *Service) resolveSeriesForTitle(ctx context.Context, rawSeriesTitle, norm string) resolvedSeries {
+func (s *Service) resolveSeriesForTitle(ctx context.Context, rawSeriesTitle, rawTorrentTitle, norm string) resolvedSeries {
 	fallbackTitle := strings.TrimSpace(rawSeriesTitle)
+	if fallbackTitle == "" {
+		fallbackTitle = strings.TrimSpace(rawTorrentTitle)
+	}
 	if fallbackTitle == "" {
 		fallbackTitle = norm
 	}

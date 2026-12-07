@@ -860,13 +860,13 @@ func TestMultiSeriesWeeklyPackExpansionAndCrossSeriesMatching(t *testing.T) {
 
 	svc := NewService(st, nyaaClient, enricher)
 
-	// 1. Browse produces the nyaa:weekly-... series entry.
+	// 1. Browse produces the nyaa:weekly-... series entry with its full display title.
 	browseRes, err := svc.Browse(context.Background(), BrowseRequest{Category: nyaa.CategoryEnglish, Sort: nyaa.SortLatest, Page: 1})
 	if err != nil {
 		t.Fatalf("Browse failed: %v", err)
 	}
 	const wantPackID = "nyaa:weekly-sample-chapter-updates-week-49-2026"
-	if len(browseRes.Items) != 1 || browseRes.Items[0].ID != wantPackID {
+	if len(browseRes.Items) != 1 || browseRes.Items[0].ID != wantPackID || browseRes.Items[0].Title != packTitle {
 		t.Fatalf("unexpected browse items: %+v", browseRes.Items)
 	}
 

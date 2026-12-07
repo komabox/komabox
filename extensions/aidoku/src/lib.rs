@@ -268,7 +268,12 @@ impl Source for Komabox {
 		if needs_details {
 			let url = format!("{base}/api/v1/manga/{key_enc}");
 			let detail: ApiSeriesDetail = authorized_get(&url)?.json_owned()?;
-			manga.copy_from(detail_to_manga(detail, &base));
+			let detail_manga = detail_to_manga(detail, &base);
+			let title = detail_manga.title.clone();
+			manga.copy_from(detail_manga);
+			if !title.is_empty() {
+				manga.title = title;
+			}
 		}
 		if needs_chapters {
 			let policy = uncached_policy();

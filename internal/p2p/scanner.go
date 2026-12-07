@@ -84,17 +84,22 @@ func (m *Manager) ScanPermanentStorage(ctx context.Context) (ScanResult, error) 
 		// Attach to BitTorrent client for seeding if its payload exists under root.
 		payloadPath := filepath.Join(root, mi.Name)
 		if _, statErr := os.Stat(payloadPath); statErr == nil {
-			_, _ = m.addOrGetTorrent(ctx, mi.InfoHash, "", raw)
+			allIndices := make([]int, len(mi.Files))
+			for i := range mi.Files {
+				allIndices[i] = i
+			}
 			_ = m.store.UpsertP2PTorrent(ctx, store.P2PTorrentRecord{
-				InfoHash:     mi.InfoHash,
-				State:        "seeding",
-				StorageTier:  config.StorageTierPermanent,
-				StoragePath:  payloadPath,
-				External:     true,
-				BytesDone:    mi.TotalSize,
-				LastAccessed: now,
-				CompletedAt:  now,
+				InfoHash:      mi.InfoHash,
+				State:         "seeding",
+				StorageTier:   config.StorageTierPermanent,
+				StoragePath:   payloadPath,
+				External:      true,
+				SelectedFiles: allIndices,
+				BytesDone:     mi.TotalSize,
+				LastAccessed:  now,
+				CompletedAt:   now,
 			})
+			_, _ = m.addOrGetTorrent(ctx, mi.InfoHash, "", raw)
 			res.AdoptedEntries++
 		}
 	}

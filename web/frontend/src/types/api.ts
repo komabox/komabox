@@ -57,6 +57,9 @@ export interface P2PDownload {
   progress: number;
   bytesDone: number;
   totalBytes: number;
+  selectedProgress?: number;
+  selectedBytesDone?: number;
+  selectedTotalBytes?: number;
   bytesUploaded: number;
   downloadRateBps: number;
   uploadRateBps: number;

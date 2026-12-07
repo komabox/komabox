@@ -92,6 +92,9 @@ func main() {
 			logger.Info("permanent storage scanned", "torrents", scanRes.ScannedTorrents, "adopted", scanRes.AdoptedEntries)
 		}
 	}
+	if restoreErr := p2pMgr.RestoreTorrents(ctx); restoreErr != nil {
+		logger.Warn("failed to restore persisted p2p torrents", "err", restoreErr)
+	}
 	go p2pMgr.RunMaintenance(ctx)
 
 	catalogSvc := catalog.NewService(st, nyaaClient, anilistClient)

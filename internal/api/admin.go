@@ -60,11 +60,12 @@ func (s *Server) handleAdminDownloads(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		for _, st := range statuses {
-			rec, _ := s.store.GetP2PTorrent(r.Context(), st.InfoHash)
-			files, _ := s.store.GetTorrentFiles(r.Context(), st.InfoHash)
-			var selected []int
-			if rec != nil {
-				selected = rec.SelectedFiles
+			files := s.p2p.ListTorrentFiles(r.Context(), st.InfoHash)
+			selected := st.SelectedFiles
+			if selected == nil {
+				if rec, _ := s.store.GetP2PTorrent(r.Context(), st.InfoHash); rec != nil {
+					selected = rec.SelectedFiles
+				}
 			}
 			p2pViews = append(p2pViews, downloadView{
 				TransferStatus: st,

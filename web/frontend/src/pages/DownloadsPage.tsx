@@ -16,6 +16,27 @@ import type { DownloadsResponse, P2PDownload } from "../types/api";
 
 type PollSetting = "auto" | "2000" | "5000" | "10000" | "off";
 
+function effectiveTransfer(t: P2PDownload) {
+  const isSelective =
+    (t.selectedTotalBytes || 0) > 0 &&
+    (t.totalBytes || 0) > 0 &&
+    (t.selectedTotalBytes || 0) < (t.totalBytes || 0);
+  if (isSelective) {
+    return {
+      isSelective: true,
+      progress: t.selectedProgress ?? 0,
+      bytesDone: t.selectedBytesDone ?? 0,
+      totalBytes: t.selectedTotalBytes ?? 0,
+    };
+  }
+  return {
+    isSelective: false,
+    progress: t.progress || 0,
+    bytesDone: t.bytesDone || 0,
+    totalBytes: t.totalBytes || 0,
+  };
+}
+
 export function DownloadsPage() {
   const { notify, confirm, refreshOverview } = useApp();
   const [data, setData] = useState<DownloadsResponse>({ p2p: [], debrid: [] });
@@ -56,8 +77,9 @@ export function DownloadsPage() {
   const hasActiveTransfer = useMemo(() => {
     const p2pActive = p2pList.some(
       (t) =>
-        t.state !== "paused" &&
-        (t.progress < 1 || t.downloadRateBps > 0 || t.uploadRateBps > 0),
+        t.state === "downloading" ||
+        (t.state !== "paused" &&
+          (effectiveTransfer(t).progress < 1 || t.downloadRateBps > 0 || t.uploadRateBps > 0)),
     );
     const debActive = debridList.some((d) => !d.ready && d.progress < 1);
     return p2pActive || debActive;
@@ -111,7 +133,7 @@ export function DownloadsPage() {
     for (const t of p2pList) {
       downBps += t.downloadRateBps || 0;
       upBps += t.uploadRateBps || 0;
-      if (t.state !== "paused" && t.progress < 1) activeCount++;
+      if (t.state === "downloading") activeCount++;
     }
     return { downBps, upBps, activeCount };
   }, [p2pList]);
@@ -299,7 +321,8 @@ export function DownloadsPage() {
         ) : (
           <div className="space-y-3">
             {p2pList.map((t) => {
-              const pct = Math.min(100, Math.round((t.progress || 0) * 100));
+              const eff = effectiveTransfer(t);
+              const pct = Math.min(100, Math.round(eff.progress * 100));
               const ratio = t.bytesDone > 0 ? (t.bytesUploaded / t.bytesDone).toFixed(2) : "0.00";
               const isExpanded = Boolean(expandedHashes[t.infoHash]);
               const selectedSet = draftFiles[t.infoHash] ?? t.selectedFiles ?? [];
@@ -407,8 +430,9 @@ export function DownloadsPage() {
                   <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-slate-400">
                     <span className="font-medium text-slate-200">{pct}%</span>
                     <span>
-                      {fmtBytes(t.bytesDone)}
-                      {t.totalBytes > 0 ? ` / ${fmtBytes(t.totalBytes)}` : ""}
+                      {fmtBytes(eff.bytesDone)}
+                      {eff.totalBytes > 0 ? ` / ${fmtBytes(eff.totalBytes)}` : ""}
+                      {eff.isSelective ? ` selected (${fmtBytes(t.totalBytes)} total)` : ""}
                     </span>
                     <span className="text-sky-300">↓ {fmtRate(t.downloadRateBps)}</span>
                     <span className="text-emerald-300">↑ {fmtRate(t.uploadRateBps)}</span>
@@ -457,14 +481,42 @@ export function DownloadsPage() {
                               </label>
                             ))}
                           </div>
-                          <button
-                            type="button"
-                            disabled={isBusy || !hasDraft}
-                            onClick={() => void applyFileSelection(t)}
-                            className="mt-2 rounded-md border border-indigo-500/40 bg-indigo-500/20 px-2.5 py-1 text-xs font-medium text-indigo-200 hover:bg-indigo-500/30 disabled:opacity-40"
-                          >
-                            Apply File Selection
-                          </button>
+                          <div className="mt-2 flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              disabled={isBusy || !hasDraft}
+                              onClick={() => void applyFileSelection(t)}
+                              className="rounded-md border border-indigo-500/40 bg-indigo-500/20 px-2.5 py-1 text-xs font-medium text-indigo-200 hover:bg-indigo-500/30 disabled:opacity-40"
+                            >
+                              Apply File Selection
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() =>
+                                setDraftFiles((prev) => ({
+                                  ...prev,
+                                  [t.infoHash]: (t.files || []).map((f) => f.fileIndex),
+                                }))
+                              }
+                              className="rounded-md border border-slate-700 bg-slate-800 px-2 py-1 text-xs text-slate-300 hover:border-slate-500 disabled:opacity-40"
+                            >
+                              Select All
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() =>
+                                setDraftFiles((prev) => ({
+                                  ...prev,
+                                  [t.infoHash]: [],
+                                }))
+                              }
+                              className="rounded-md border border-slate-700 bg-slate-800 px-2 py-1 text-xs text-slate-300 hover:border-slate-500 disabled:opacity-40"
+                            >
+                              Select None
+                            </button>
+                          </div>
                         </div>
                       )}
                     </div>

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -205,5 +206,165 @@ func TestOpenReleaseProgressScopedToSelectedFile(t *testing.T) {
 	unselState := mgr.CheckReleaseAvailability(context.Background(), infoHash, 1, "")
 	if unselState.Availability != "" {
 		t.Fatalf("expected unselected file 1 to have empty local availability, got %+v", unselState)
+	}
+}
+
+func makeTestBatchMetainfo() (string, []byte) {
+	filesList := "l" +
+		"d6:lengthi32e4:pathl" + bencodeTestStr("v01.cbr") + "ee" +
+		"d6:lengthi64e4:pathl" + bencodeTestStr("v02.cbr") + "ee" +
+		"e"
+	pieces := "01234567890123456789" + "01234567890123456789" + "01234567890123456789"
+	infoDict := "d" +
+		"5:files" + filesList +
+		"4:name" + bencodeTestStr("Sample Batch") +
+		"12:piece lengthi32e" +
+		"6:pieces" + bencodeTestStr(pieces) +
+		"e"
+	rawMetainfo := []byte("d4:info" + infoDict + "e")
+	sum := sha1.Sum([]byte(infoDict))
+	return hex.EncodeToString(sum[:]), rawMetainfo
+}
+
+func TestOpenMultipleChaptersPreservesSelectionAndPause(t *testing.T) {
+	tmp := t.TempDir()
+	st, err := store.Open(filepath.Join(tmp, "p2p.db"))
+	if err != nil {
+		t.Fatalf("Open store failed: %v", err)
+	}
+	defer st.Close()
+
+	cfg := config.Load()
+	cfg.TorrentDir = filepath.Join(tmp, "cache")
+
+	mgr, err := NewManager(cfg, st, Options{DisableNetwork: true})
+	if err != nil {
+		t.Fatalf("NewManager failed: %v", err)
+	}
+	defer mgr.Close()
+
+	infoHash, rawMetainfo := makeTestBatchMetainfo()
+	ctx := context.Background()
+
+	// Open chapter 1 (file 0).
+	c1, cancel1 := context.WithTimeout(ctx, 40*time.Millisecond)
+	_, _, err = mgr.OpenRelease(c1, infoHash, "", rawMetainfo, 0, "")
+	cancel1()
+	if !errors.Is(err, ErrTransferInProgress) {
+		t.Fatalf("expected ErrTransferInProgress for chapter 1, got %v", err)
+	}
+
+	// Pin torrent, then open chapter 2 (file 1): file 0 and pin must remain preserved.
+	if err := mgr.SetPinned(ctx, infoHash, true); err != nil {
+		t.Fatalf("SetPinned failed: %v", err)
+	}
+	c2, cancel2 := context.WithTimeout(ctx, 40*time.Millisecond)
+	_, _, err = mgr.OpenRelease(c2, infoHash, "", rawMetainfo, 1, "")
+	cancel2()
+	if !errors.Is(err, ErrTransferInProgress) {
+		t.Fatalf("expected ErrTransferInProgress for chapter 2, got %v", err)
+	}
+
+	statuses, err := mgr.ListStatus(ctx)
+	if err != nil || len(statuses) != 1 {
+		t.Fatalf("expected 1 status, got %+v err=%v", statuses, err)
+	}
+	if !slices.Equal(statuses[0].SelectedFiles, []int{0, 1}) {
+		t.Fatalf("expected both [0, 1] selected, got %v", statuses[0].SelectedFiles)
+	}
+	if !statuses[0].Pinned {
+		t.Fatalf("expected pinned=true to be preserved across OpenRelease")
+	}
+	if s0 := mgr.CheckReleaseAvailability(ctx, infoHash, 0, ""); s0.Availability != catalog.AvailDownloading {
+		t.Fatalf("expected file 0 to remain downloading, got %+v", s0)
+	}
+	if s1 := mgr.CheckReleaseAvailability(ctx, infoHash, 1, ""); s1.Availability != catalog.AvailDownloading {
+		t.Fatalf("expected file 1 to report downloading, got %+v", s1)
+	}
+
+	// Pause must persist across ListStatus and SyncAndEnforcePolicies.
+	if err := mgr.PauseTorrent(ctx, infoHash); err != nil {
+		t.Fatalf("PauseTorrent failed: %v", err)
+	}
+	mgr.SyncAndEnforcePolicies(ctx)
+	statuses, _ = mgr.ListStatus(ctx)
+	if len(statuses) != 1 || statuses[0].State != "paused" {
+		t.Fatalf("expected paused state to persist, got %+v", statuses)
+	}
+	if s0 := mgr.CheckReleaseAvailability(ctx, infoHash, 0, ""); s0.Availability != "" {
+		t.Fatalf("expected paused torrent availability empty, got %+v", s0)
+	}
+
+	// Resume restores downloading state.
+	if err := mgr.ResumeTorrent(ctx, infoHash); err != nil {
+		t.Fatalf("ResumeTorrent failed: %v", err)
+	}
+	statuses, _ = mgr.ListStatus(ctx)
+	if len(statuses) != 1 || statuses[0].State != "downloading" {
+		t.Fatalf("expected downloading state after resume, got %+v", statuses)
+	}
+
+	// SetSelectedFiles updates priorities and selected metrics.
+	if err := mgr.SetSelectedFiles(ctx, infoHash, []int{1}); err != nil {
+		t.Fatalf("SetSelectedFiles failed: %v", err)
+	}
+	statuses, _ = mgr.ListStatus(ctx)
+	if !slices.Equal(statuses[0].SelectedFiles, []int{1}) || statuses[0].SelectedTotalBytes != 64 {
+		t.Fatalf("expected selected [1] with 64 bytes, got %+v", statuses[0])
+	}
+	if s0 := mgr.CheckReleaseAvailability(ctx, infoHash, 0, ""); s0.Availability != "" {
+		t.Fatalf("expected deselected file 0 to have empty availability, got %+v", s0)
+	}
+}
+
+func TestRestoreTorrentsPreservesStateAndSelection(t *testing.T) {
+	tmp := t.TempDir()
+	st, err := store.Open(filepath.Join(tmp, "p2p-restore.db"))
+	if err != nil {
+		t.Fatalf("Open store failed: %v", err)
+	}
+	defer st.Close()
+
+	cfg := config.Load()
+	cfg.TorrentDir = filepath.Join(tmp, "cache")
+
+	infoHash, rawMetainfo := makeTestBatchMetainfo()
+	ctx := context.Background()
+	_ = st.UpsertTorrents(ctx, []store.TorrentRecord{{
+		InfoHash:    infoHash,
+		Title:       "Sample Batch",
+		RawMetainfo: rawMetainfo,
+		Size:        96,
+	}})
+	_ = st.UpsertP2PTorrent(ctx, store.P2PTorrentRecord{
+		InfoHash:      infoHash,
+		State:         "paused",
+		StorageTier:   config.StorageTierCache,
+		StoragePath:   filepath.Join(cfg.TorrentDir, "Sample Batch"),
+		SelectedFiles: []int{0},
+	})
+
+	mgr, err := NewManager(cfg, st, Options{DisableNetwork: true})
+	if err != nil {
+		t.Fatalf("NewManager failed: %v", err)
+	}
+	defer mgr.Close()
+
+	if err := mgr.RestoreTorrents(ctx); err != nil {
+		t.Fatalf("RestoreTorrents failed: %v", err)
+	}
+
+	statuses, err := mgr.ListStatus(ctx)
+	if err != nil || len(statuses) != 1 {
+		t.Fatalf("expected 1 restored status, got %+v err=%v", statuses, err)
+	}
+	if statuses[0].State != "paused" || !slices.Equal(statuses[0].SelectedFiles, []int{0}) {
+		t.Fatalf("unexpected restored status: %+v", statuses[0])
+	}
+	if statuses[0].TotalBytes != 96 || statuses[0].SelectedTotalBytes != 32 {
+		t.Fatalf("unexpected restored sizes: total=%d selected=%d", statuses[0].TotalBytes, statuses[0].SelectedTotalBytes)
+	}
+	if files := mgr.ListTorrentFiles(ctx, infoHash); len(files) != 2 {
+		t.Fatalf("expected 2 live torrent files after restore, got %d", len(files))
 	}
 }

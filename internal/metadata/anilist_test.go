@@ -153,3 +153,52 @@ func TestAniListGetMangaByID(t *testing.T) {
 		t.Fatalf("unexpected manga metadata: %+v", got)
 	}
 }
+
+func TestAniListMatchPrefersMangaOverNovel(t *testing.T) {
+	httpClient := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			body := `{
+  "data": {
+    "Page": {
+      "media": [
+        {
+          "id": 5001,
+          "status": "FINISHED",
+          "format": "NOVEL",
+          "description": "Light novel entry.",
+          "genres": ["Fantasy"],
+          "synonyms": [],
+          "title": { "romaji": "Sample Series", "english": "Sample Series", "native": "" },
+          "coverImage": { "large": "https://img.example.test/novel.jpg" }
+        },
+        {
+          "id": 5002,
+          "status": "RELEASING",
+          "format": "MANGA",
+          "description": "Manga adaptation entry.",
+          "genres": ["Fantasy"],
+          "synonyms": [],
+          "title": { "romaji": "Sample Series", "english": "Sample Series", "native": "" },
+          "coverImage": { "large": "https://img.example.test/manga.jpg" }
+        }
+      ]
+    }
+  }
+}`
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"application/json"}},
+				Body:       io.NopCloser(bytes.NewBufferString(body)),
+			}, nil
+		}),
+	}
+
+	client := NewAniListClient("https://graphql.example.test", "komabox-test/0.1", httpClient)
+	matched, score, err := client.MatchTitle(context.Background(), "Sample Series")
+	if err != nil {
+		t.Fatalf("MatchTitle failed: %v", err)
+	}
+	if matched.AniListID != 5002 || matched.Format != "MANGA" || score < 0.99 {
+		t.Fatalf("expected MANGA 5002 to beat NOVEL 5001, got %+v score=%.3f", matched, score)
+	}
+}

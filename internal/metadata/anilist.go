@@ -27,6 +27,7 @@ type SeriesMetadata struct {
 	Description string   `json:"description"`
 	Genres      []string `json:"genres"`
 	Status      string   `json:"status"`
+	Format      string   `json:"format,omitempty"`
 }
 
 // MetadataEnricher resolves canonical series metadata by title or upstream ID.
@@ -69,6 +70,7 @@ type gqlRequest struct {
 type anilistMedia struct {
 	ID          int      `json:"id"`
 	Status      string   `json:"status"`
+	Format      string   `json:"format"`
 	Description string   `json:"description"`
 	Genres      []string `json:"genres"`
 	Synonyms    []string `json:"synonyms"`
@@ -99,6 +101,7 @@ query ($search: String, $perPage: Int) {
     media(search: $search, type: MANGA, sort: SEARCH_MATCH) {
       id
       status
+      format
       description(asHtml: false)
       genres
       synonyms
@@ -136,6 +139,7 @@ query ($id: Int) {
   Media(id: $id, type: MANGA) {
     id
     status
+    format
     description(asHtml: false)
     genres
     synonyms
@@ -269,6 +273,10 @@ func scoreCandidate(normQuery string, normSegments []string, cand SeriesMetadata
 				best = s
 			}
 		}
+	}
+	// Prefer manga/one-shot entries over light novels (NOVEL) when titles collide.
+	if strings.EqualFold(strings.TrimSpace(cand.Format), "NOVEL") {
+		best *= 0.9
 	}
 	return best
 }
@@ -459,5 +467,6 @@ func toSeriesMetadata(m anilistMedia) SeriesMetadata {
 		Description: NormalizeDescription(m.Description),
 		Genres:      m.Genres,
 		Status:      strings.TrimSpace(m.Status),
+		Format:      strings.TrimSpace(m.Format),
 	}
 }

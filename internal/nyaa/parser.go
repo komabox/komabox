@@ -24,6 +24,11 @@ var (
 	trailingSepRe   = regexp.MustCompile(`[\s\-–_~|:]+$`)
 	bareChapSepRe   = regexp.MustCompile(`[\s\-–_~|:,+]+$`)
 	multiSpaceRe    = regexp.MustCompile(`\s+`)
+	epubFormatRe    = regexp.MustCompile(`(?i)\bepub\b`)
+	pdfFormatRe     = regexp.MustCompile(`(?i)\bpdf\b`)
+	sevenZFormatRe  = regexp.MustCompile(`(?i)\b7z\b`)
+	azw3FormatRe    = regexp.MustCompile(`(?i)\bazw3\b`)
+	mobiFormatRe    = regexp.MustCompile(`(?i)\bmobi\b`)
 )
 
 // ParseTitle extracts series title, volume/chapter numbers or ranges, release group, and format hints.
@@ -143,6 +148,16 @@ func NormalizeTitle(title string) string {
 func IsArchiveFormat(format string) bool {
 	switch strings.ToLower(strings.TrimPrefix(strings.TrimSpace(format), ".")) {
 	case "cbz", "zip", "cbr", "rar":
+		return true
+	default:
+		return false
+	}
+}
+
+// IsUnsupportedFormat reports whether format is a known non-manga release format (e.g. light novel ebooks).
+func IsUnsupportedFormat(format string) bool {
+	switch strings.ToLower(strings.TrimPrefix(strings.TrimSpace(format), ".")) {
+	case "epub", "pdf", "7z", "azw3", "mobi":
 		return true
 	default:
 		return false
@@ -317,12 +332,16 @@ func detectFormat(ext, lower string) string {
 		return "zip"
 	case strings.Contains(lower, ".rar"):
 		return "rar"
-	case strings.Contains(lower, ".7z"):
+	case sevenZFormatRe.MatchString(lower):
 		return "7z"
-	case strings.Contains(lower, ".pdf"):
+	case pdfFormatRe.MatchString(lower):
 		return "pdf"
-	case strings.Contains(lower, ".epub"):
+	case epubFormatRe.MatchString(lower):
 		return "epub"
+	case azw3FormatRe.MatchString(lower):
+		return "azw3"
+	case mobiFormatRe.MatchString(lower):
+		return "mobi"
 	default:
 		return ""
 	}
@@ -330,7 +349,7 @@ func detectFormat(ext, lower string) string {
 
 func isKnownMediaExt(ext string) bool {
 	switch ext {
-	case "cbz", "cbr", "zip", "rar", "7z", "pdf", "epub":
+	case "cbz", "cbr", "zip", "rar", "7z", "pdf", "epub", "azw3", "mobi":
 		return true
 	default:
 		return false
@@ -343,7 +362,7 @@ func isIgnoredTag(tag string) bool {
 	}
 	lower := strings.ToLower(strings.TrimSpace(tag))
 	switch lower {
-	case "digital", "cbz", "cbr", "zip", "rar", "7z", "pdf", "epub",
+	case "digital", "cbz", "cbr", "zip", "rar", "7z", "pdf", "epub", "azw3", "mobi",
 		"eng", "english", "raw", "jpn", "japanese", "complete", "ongoing",
 		"hq", "lq", "rip", "web", "fixed", "f", "c2c", "batch",
 		"uncensored", "decensored":

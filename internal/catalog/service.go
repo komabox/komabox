@@ -239,6 +239,9 @@ func (s *Service) GetReleases(ctx context.Context, seriesID string, opts Release
 		if catFilter != "" && t.Category != "" && t.Category != catFilter {
 			continue
 		}
+		if nyaa.IsUnsupportedFormat(nyaa.ParseTitle(t.Title).Format) {
+			continue
+		}
 		filtered = append(filtered, t)
 		if len(filtered) >= maxReleaseTorrents {
 			break
@@ -315,6 +318,7 @@ func (s *Service) ResolveSeriesForRelease(ctx context.Context, releaseToken stri
 
 type parsedTorrent struct {
 	rec            store.TorrentRecord
+	meta           nyaa.ReleaseMeta
 	norm           string
 	rawSeriesTitle string
 }
@@ -330,6 +334,7 @@ func parseNormalizedTorrent(rec store.TorrentRecord) parsedTorrent {
 	}
 	return parsedTorrent{
 		rec:            rec,
+		meta:           meta,
 		norm:           norm,
 		rawSeriesTitle: meta.SeriesTitle,
 	}
@@ -364,6 +369,9 @@ func (s *Service) loadBrowsePageWindow(ctx context.Context, q, cat, sortKey stri
 
 		for _, rec := range recs {
 			pt := parseNormalizedTorrent(rec)
+			if nyaa.IsUnsupportedFormat(pt.meta.Format) {
+				continue
+			}
 			if _, exists := currentNorms[pt.norm]; !exists && len(currentNorms) >= browsePageSize {
 				if currentPage == targetPage {
 					return window, true, source, nil
@@ -631,6 +639,9 @@ func (s *Service) findTorrentsForSeries(ctx context.Context, anilistID int, nyaa
 				continue
 			}
 			pm := nyaa.ParseTitle(r.Title)
+			if nyaa.IsUnsupportedFormat(pm.Format) {
+				continue
+			}
 			if _, ok := targetNorms[pm.NormalizedTitle]; ok {
 				seen[r.InfoHash] = struct{}{}
 				out = append(out, r)
@@ -837,16 +848,17 @@ func (s *Service) expandFilesToReleases(ctx context.Context, t store.TorrentReco
 		})
 	}
 
-	if len(items) == 0 {
-		if item, ok := s.releaseFromTorrentOnly(ctx, t, avail, tier); ok {
-			items = append(items, item)
-		}
-	}
+	// When metainfo has been inspected (len(files) > 0) and yielded no supported comic archives
+	// or image directories (e.g. an EPUB-only light novel torrent), return empty instead of falling
+	// back to releaseFromTorrentOnly.
 	return items
 }
 
 func (s *Service) releaseFromTorrentOnly(ctx context.Context, t store.TorrentRecord, avail, tier string) (ReleaseItem, bool) {
 	pm := nyaa.ParseTitle(t.Title)
+	if nyaa.IsUnsupportedFormat(pm.Format) {
+		return ReleaseItem{}, false
+	}
 	tok, err := EncodeReleaseToken(ReleaseTokenPayload{
 		InfoHash:  t.InfoHash,
 		FileIndex: 0,

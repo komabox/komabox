@@ -528,3 +528,90 @@ func TestBrowseBypassCacheIgnoresQueryAndNegativeCaches(t *testing.T) {
 		t.Fatalf("expected fresh nyaa fetch and fresh match call, got %d / %d", nyaaFetches, enricher.matchCalls)
 	}
 }
+
+func TestFiltersEPUBAndNonComicTorrents(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "epub-filter.db"))
+	if err != nil {
+		t.Fatalf("Open store failed: %v", err)
+	}
+	defer st.Close()
+
+	const htmlPage = `<!doctype html><html><body>
+<table class="table torrent-list"><tbody>
+	<tr>
+		<td><a href="/?c=3_1"></a></td>
+		<td colspan="2"><a href="/view/201">[NovelGroup] Sample Series Vol. 01-05 (EPUB)</a></td>
+		<td><a href="/download/201.torrent">dl</a><a href="magnet:?xt=urn:btih:1111111111111111111111111111111111111111">m</a></td>
+		<td>12.0 MiB</td><td data-timestamp="1700000300">2023-11-14 22:18</td><td>80</td><td>1</td><td>200</td>
+	</tr>
+	<tr>
+		<td><a href="/?c=3_1"></a></td>
+		<td colspan="2"><a href="/view/202">[NovelGroup] Light Novel Only v01 [EPUB]</a></td>
+		<td><a href="/download/202.torrent">dl</a><a href="magnet:?xt=urn:btih:2222222222222222222222222222222222222222">m</a></td>
+		<td>5.0 MiB</td><td data-timestamp="1700000250">2023-11-14 22:17</td><td>40</td><td>1</td><td>100</td>
+	</tr>
+	<tr>
+		<td><a href="/?c=3_1"></a></td>
+		<td colspan="2"><a href="/view/203">[NovelGroup] Sample Series Vol. 01-03</a></td>
+		<td><a href="/download/203.torrent">dl</a><a href="magnet:?xt=urn:btih:3333333333333333333333333333333333333333">m</a></td>
+		<td>10.0 MiB</td><td data-timestamp="1700000200">2023-11-14 22:16</td><td>30</td><td>1</td><td>80</td>
+	</tr>
+	<tr>
+		<td><a href="/?c=3_1"></a></td>
+		<td colspan="2"><a href="/view/204">[ScanTeam] Sample Series Vol. 01</a></td>
+		<td><a href="/download/204.torrent">dl</a><a href="magnet:?xt=urn:btih:4444444444444444444444444444444444444444">m</a></td>
+		<td>80.0 MiB</td><td data-timestamp="1700000100">2023-11-14 22:15</td><td>20</td><td>1</td><td>50</td>
+	</tr>
+</tbody></table></body></html>`
+
+	epubOnlyTorrent := buildBatchTorrentBytes("Sample Series Vol. 01.epub", "Sample Series Vol. 02.epub")
+	mixedTorrent := buildBatchTorrentBytes("Sample Series Vol. 01.cbz", "Sample Series Vol. 01.epub")
+	var epubTaggedFetched bool
+
+	httpClient := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			switch r.URL.Path {
+			case "/download/201.torrent":
+				epubTaggedFetched = true
+				return &http.Response{StatusCode: 404, Body: io.NopCloser(strings.NewReader("not found"))}, nil
+			case "/download/203.torrent":
+				return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewReader(epubOnlyTorrent))}, nil
+			case "/download/204.torrent":
+				return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewReader(mixedTorrent))}, nil
+			default:
+				return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewBufferString(htmlPage))}, nil
+			}
+		}),
+	}
+
+	nyaaClient := nyaa.NewClient("https://mirror.example.test", "komabox-test/0.1", httpClient)
+	meta := metadata.SeriesMetadata{AniListID: 999, Title: "Sample Series"}
+	enricher := &fakeEnricher{
+		byTitle: map[string]metadata.SeriesMetadata{"sample series": meta},
+		byID:    map[int]metadata.SeriesMetadata{999: meta},
+	}
+	svc := NewService(st, nyaaClient, enricher)
+
+	browseRes, err := svc.Browse(context.Background(), BrowseRequest{Category: nyaa.CategoryEnglish, Sort: nyaa.SortSeeders, Page: 1})
+	if err != nil {
+		t.Fatalf("Browse failed: %v", err)
+	}
+	// Light Novel Only [EPUB] must be excluded, and Sample Series (EPUB) must not increment ReleaseCount.
+	if len(browseRes.Items) != 1 || browseRes.Items[0].ID != "al:999" || browseRes.Items[0].ReleaseCount != 2 {
+		t.Fatalf("expected only al:999 with ReleaseCount=2, got %+v", browseRes.Items)
+	}
+
+	releases, err := svc.GetReleases(context.Background(), "al:999", ReleasesOptions{UncachedPolicy: "p2p"})
+	if err != nil {
+		t.Fatalf("GetReleases failed: %v", err)
+	}
+	if epubTaggedFetched {
+		t.Fatalf("expected title-tagged (EPUB) torrent 201 to be skipped before metainfo fetch")
+	}
+	if len(releases) != 1 {
+		t.Fatalf("expected exactly 1 readable CBZ release, got %d: %+v", len(releases), releases)
+	}
+	if releases[0].Format != "cbz" || releases[0].InfoHash != "4444444444444444444444444444444444444444" {
+		t.Fatalf("unexpected release returned: %+v", releases[0])
+	}
+}

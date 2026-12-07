@@ -174,6 +174,42 @@ func TestParseTitle(t *testing.T) {
 			wantDig:    true,
 			wantBatch:  true,
 		},
+		{
+			name:       "epub bracket tag detected",
+			input:      "[NovelGroup] Sample Series Vol. 01-05 (Digital) [EPUB]",
+			wantSeries: "Sample Series",
+			wantGroup:  "NovelGroup",
+			wantVol:    "1",
+			wantVolEnd: "5",
+			wantFormat: "epub",
+			wantDig:    true,
+			wantBatch:  true,
+		},
+		{
+			name:       "pdf bracket tag detected",
+			input:      "[NovelGroup] Sample Series Vol. 01 (PDF)",
+			wantSeries: "Sample Series",
+			wantGroup:  "NovelGroup",
+			wantVol:    "1",
+			wantFormat: "pdf",
+		},
+		{
+			name:       "substring epub inside word not misdetected",
+			input:      "[ScanTeam] Sample Republic Vol. 01",
+			wantSeries: "Sample Republic",
+			wantGroup:  "ScanTeam",
+			wantVol:    "1",
+			wantFormat: "",
+		},
+		{
+			name:       "mixed cbz and epub tag prefers cbz",
+			input:      "[ScanTeam] Sample Series Vol. 01 (CBZ) (EPUB)",
+			wantSeries: "Sample Series",
+			wantGroup:  "ScanTeam",
+			wantVol:    "1",
+			wantFormat: "cbz",
+			wantArc:    true,
+		},
 	}
 
 	for _, tc := range tests {
@@ -208,5 +244,18 @@ func TestParseTitle(t *testing.T) {
 func TestNormalizeTitle(t *testing.T) {
 	if got := NormalizeTitle("[Group] Sample: Series! (2025)"); got != "sample series" {
 		t.Fatalf("NormalizeTitle = %q, want %q", got, "sample series")
+	}
+}
+
+func TestIsUnsupportedFormat(t *testing.T) {
+	for _, f := range []string{"epub", ".EPUB", "pdf", "7z", "azw3", "mobi"} {
+		if !IsUnsupportedFormat(f) {
+			t.Errorf("IsUnsupportedFormat(%q) = false, want true", f)
+		}
+	}
+	for _, f := range []string{"", "cbz", "cbr", "zip", "rar"} {
+		if IsUnsupportedFormat(f) {
+			t.Errorf("IsUnsupportedFormat(%q) = true, want false", f)
+		}
 	}
 }

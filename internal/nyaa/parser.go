@@ -17,6 +17,7 @@ var (
 	bareChapRangeRe = regexp.MustCompile(`(?:^|\s)(?:-\s*|#\s*)?(\d{1,4}(?:\.\d+)?)\s*[-–~]\s*(\d{1,4}(?:\.\d+)?)\s*$`)
 	bareChapterRe   = regexp.MustCompile(`(?:^|\s)(?:-\s*|#\s*)?(\d{1,4}(?:\.\d+)?)\s*$`)
 	yearTagRe       = regexp.MustCompile(`^(?:19|20)\d{2}(?:\s*[-–]\s*(?:19|20)\d{2})?$`)
+	versionFlagRe   = regexp.MustCompile(`(?i)^(?:f|v)\d+$`)
 	resolutionRe    = regexp.MustCompile(`(?i)^(?:\d{3,4}p|\d{3,4}x\d{3,4}|x\d{3,4}|h\.?26[45]|web-?dl)$`)
 	editionRe       = regexp.MustCompile(`(?i)\b((?:grimoire|deluxe|collector'?s?|special|limited|complete|omnibus|perfect|master|colossal|library|hardcover|full[\s-]+color|color)\s+edition|omnibus|kanzenban)\b`)
 	trailingSepRe   = regexp.MustCompile(`[\s\-–_~|:]+$`)
@@ -47,15 +48,7 @@ func ParseTitle(raw string) ReleaseMeta {
 		work = strings.TrimSpace(work[:loc[0]] + " " + work[loc[1]:])
 	}
 
-	// Extract group from the first meaningful bracketed tag.
-	for _, match := range bracketTagRe.FindAllStringSubmatch(work, -1) {
-		tag := strings.TrimSpace(match[1])
-		if tag == "" || isIgnoredTag(tag) {
-			continue
-		}
-		meta.Group = tag
-		break
-	}
+	meta.Group = extractGroup(work)
 
 	// Volume range / single volume.
 	if m := volumeRangeRe.FindStringSubmatchIndex(work); m != nil {
@@ -131,6 +124,37 @@ func IsImagePath(p string) bool {
 	default:
 		return false
 	}
+}
+
+func extractGroup(work string) string {
+	matches := bracketTagRe.FindAllStringSubmatchIndex(work, -1)
+	if len(matches) == 0 {
+		return ""
+	}
+
+	// Prefer a leading bracketed group before any title text (skipping leading ignored tags).
+	pos := 0
+	for _, m := range matches {
+		if strings.TrimSpace(work[pos:m[0]]) != "" {
+			break
+		}
+		tag := strings.TrimSpace(work[m[2]:m[3]])
+		if tag != "" && !isIgnoredTag(tag) {
+			return tag
+		}
+		pos = m[1]
+	}
+
+	// Otherwise use the last meaningful square or round bracketed tag.
+	for i := len(matches) - 1; i >= 0; i-- {
+		m := matches[i]
+		tag := strings.TrimSpace(work[m[2]:m[3]])
+		if tag == "" || isIgnoredTag(tag) {
+			continue
+		}
+		return tag
+	}
+	return ""
 }
 
 func extractSeriesTitle(work string) string {
@@ -284,14 +308,14 @@ func isKnownMediaExt(ext string) bool {
 }
 
 func isIgnoredTag(tag string) bool {
-	if yearTagRe.MatchString(tag) || resolutionRe.MatchString(tag) || editionRe.MatchString(tag) {
+	if yearTagRe.MatchString(tag) || versionFlagRe.MatchString(tag) || resolutionRe.MatchString(tag) || editionRe.MatchString(tag) {
 		return true
 	}
 	lower := strings.ToLower(strings.TrimSpace(tag))
 	switch lower {
 	case "digital", "cbz", "cbr", "zip", "rar", "7z", "pdf", "epub",
 		"eng", "english", "raw", "jpn", "japanese", "complete", "ongoing",
-		"hq", "lq", "rip", "web", "fixed", "v2", "v3", "batch":
+		"hq", "lq", "rip", "web", "fixed", "f", "c2c", "batch":
 		return true
 	default:
 		return strings.Contains(lower, "digital") || strings.Contains(lower, "cbz") || strings.Contains(lower, "cbr")

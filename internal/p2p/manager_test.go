@@ -368,3 +368,52 @@ func TestRestoreTorrentsPreservesStateAndSelection(t *testing.T) {
 		t.Fatalf("expected 2 live torrent files after restore, got %d", len(files))
 	}
 }
+
+func TestPartialSeedingAvailabilityScopedToSelectedFiles(t *testing.T) {
+	tmp := t.TempDir()
+	st, err := store.Open(filepath.Join(tmp, "p2p-partial.db"))
+	if err != nil {
+		t.Fatalf("Open store failed: %v", err)
+	}
+	defer st.Close()
+
+	cfg := config.Load()
+	cfg.TorrentDir = filepath.Join(tmp, "cache")
+
+	infoHash, rawMetainfo := makeTestBatchMetainfo()
+	ctx := context.Background()
+	_ = st.UpsertTorrents(ctx, []store.TorrentRecord{{
+		InfoHash:    infoHash,
+		Title:       "Sample Batch",
+		RawMetainfo: rawMetainfo,
+		Size:        96,
+	}})
+	_ = st.ReplaceTorrentFiles(ctx, infoHash, []store.TorrentFileRecord{
+		{InfoHash: infoHash, FileIndex: 0, Path: "Sample Batch/Vol 01.cbz", Size: 32, IsArchive: true},
+		{InfoHash: infoHash, FileIndex: 1, Path: "Sample Batch/Vol 02.cbz", Size: 64, IsArchive: true},
+	})
+	batchDir := filepath.Join(cfg.TorrentDir, "Sample Batch")
+	_ = os.MkdirAll(batchDir, 0o755)
+	_ = os.WriteFile(filepath.Join(batchDir, "Vol 01.cbz"), []byte("zip-bytes"), 0o644)
+
+	_ = st.UpsertP2PTorrent(ctx, store.P2PTorrentRecord{
+		InfoHash:      infoHash,
+		State:         "seeding",
+		StorageTier:   config.StorageTierCache,
+		StoragePath:   batchDir,
+		SelectedFiles: []int{0},
+	})
+
+	mgr, err := NewManager(cfg, st, Options{DisableNetwork: true})
+	if err != nil {
+		t.Fatalf("NewManager failed: %v", err)
+	}
+	defer mgr.Close()
+
+	if s0 := mgr.CheckReleaseAvailability(ctx, infoHash, 0, ""); s0.Availability != catalog.AvailLocal {
+		t.Fatalf("expected selected file 0 local, got %+v", s0)
+	}
+	if s1 := mgr.CheckReleaseAvailability(ctx, infoHash, 1, ""); s1.Availability != "" {
+		t.Fatalf("expected unselected missing file 1 empty availability, got %+v", s1)
+	}
+}

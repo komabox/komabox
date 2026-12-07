@@ -17,6 +17,8 @@ export interface TorrentGroup {
   availability: string;
   storageTier: string;
   downloadProgress?: number;
+  localCount: number;
+  totalCount: number;
   items: ReleaseItem[];
   hasHighlighted: boolean;
 }
@@ -29,9 +31,41 @@ const AVAILABILITY_RANK: Record<string, number> = {
   uncached: 1,
 };
 
+export type TorrentSortBy = "published" | "seeders" | "availability" | "size";
+
+export const TORRENT_SORT_OPTIONS: ReadonlyArray<{ value: TorrentSortBy; label: string }> = [
+  { value: "published", label: "Sort: Newest" },
+  { value: "seeders", label: "Sort: Seeders" },
+  { value: "availability", label: "Sort: Availability" },
+  { value: "size", label: "Sort: Size" },
+];
+
+export function TorrentSortSelect({
+  value,
+  onChange,
+}: {
+  value: TorrentSortBy;
+  onChange: (value: TorrentSortBy) => void;
+}) {
+  return (
+    <select
+      value={value}
+      onChange={(e) => onChange(e.target.value as TorrentSortBy)}
+      aria-label="Sort torrents"
+      className="rounded-md border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs text-slate-200 outline-none"
+    >
+      {TORRENT_SORT_OPTIONS.map((opt) => (
+        <option key={opt.value} value={opt.value}>
+          {opt.label}
+        </option>
+      ))}
+    </select>
+  );
+}
+
 export function groupReleasesByTorrent(
   releases: ReleaseItem[],
-  options?: { highlightedRelease?: string; sortBySeeders?: boolean },
+  options?: { highlightedRelease?: string; sortBy?: TorrentSortBy },
 ): TorrentGroup[] {
   const highlighted = options?.highlightedRelease || "";
   const map = new Map<string, TorrentGroup>();
@@ -54,6 +88,8 @@ export function groupReleasesByTorrent(
         availability: r.availability,
         storageTier: r.storageTier || "",
         downloadProgress: r.downloadProgress,
+        localCount: 0,
+        totalCount: 0,
         items: [],
         hasHighlighted: false,
       };
@@ -61,6 +97,10 @@ export function groupReleasesByTorrent(
     }
 
     g.items.push(r);
+    g.totalCount++;
+    if (r.availability === "local") {
+      g.localCount++;
+    }
     if (highlighted && r.releaseToken === highlighted) {
       g.hasHighlighted = true;
     }
@@ -87,11 +127,27 @@ export function groupReleasesByTorrent(
         : g.items.reduce((sum, item) => sum + (item.size || 0), 0),
   }));
 
-  if (options?.sortBySeeders) {
+  if (options?.sortBy) {
+    const sortBy = options.sortBy;
     groups.sort((a, b) => {
       if (a.hasHighlighted !== b.hasHighlighted) return a.hasHighlighted ? -1 : 1;
-      if (b.seeders !== a.seeders) return b.seeders - a.seeders;
-      return b.publishedAt - a.publishedAt;
+      switch (sortBy) {
+        case "seeders":
+          if (b.seeders !== a.seeders) return b.seeders - a.seeders;
+          return b.publishedAt - a.publishedAt;
+        case "availability": {
+          const rankDiff = (AVAILABILITY_RANK[b.availability] || 0) - (AVAILABILITY_RANK[a.availability] || 0);
+          if (rankDiff !== 0) return rankDiff;
+          return b.publishedAt - a.publishedAt;
+        }
+        case "size":
+          if (b.torrentSize !== a.torrentSize) return b.torrentSize - a.torrentSize;
+          return b.publishedAt - a.publishedAt;
+        case "published":
+        default:
+          if (b.publishedAt !== a.publishedAt) return b.publishedAt - a.publishedAt;
+          return b.seeders - a.seeders;
+      }
     });
   }
 
@@ -180,7 +236,11 @@ export function TorrentGroupsList({
                     className={`rounded-full border px-2 py-0.5 text-[11px] font-medium ${availabilityBadgeTone(g.availability)}`}
                   >
                     {g.availability}
-                    {pct !== null ? ` (${pct}%)` : ""}
+                    {g.availability === "local" && g.totalCount > 1 && g.localCount < g.totalCount
+                      ? ` (${g.localCount}/${g.totalCount})`
+                      : g.availability === "downloading" && pct !== null
+                        ? ` (${pct}%)`
+                        : ""}
                   </span>
                   {g.storageTier && (
                     <span

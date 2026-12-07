@@ -240,6 +240,36 @@ func TestBrowseGroupingAndLazyMultiVolumeExpansion(t *testing.T) {
 	if err != nil || len(hiddenWithLocal) != 2 {
 		t.Fatalf("expected local + debrid releases under hide policy, got %+v err=%v", hiddenWithLocal, err)
 	}
+
+	// Partial seeding batch torrent: only file 0 is local; sibling file 1 must fall back to p2p_seeded, never local.
+	_ = st.UpsertP2PTorrent(context.Background(), store.P2PTorrentRecord{
+		InfoHash:      "1111111111111111111111111111111111111111",
+		State:         "seeding",
+		StorageTier:   "cache",
+		SelectedFiles: []int{0},
+	})
+	svc.SetLocalChecker(&fakeLocalChecker{
+		states: map[fakeLocalKey]LocalReleaseState{
+			{hash: "1111111111111111111111111111111111111111", fileIndex: 0}: {
+				Availability: AvailLocal,
+				StorageTier:  "cache",
+				Progress:     1,
+			},
+		},
+	})
+	partialSeedingReleases, err := svc.GetReleases(context.Background(), "al:555", ReleasesOptions{UncachedPolicy: "p2p"})
+	if err != nil || len(partialSeedingReleases) != 3 {
+		t.Fatalf("unexpected partial seeding releases: %+v err=%v", partialSeedingReleases, err)
+	}
+	if partialSeedingReleases[0].Availability != AvailLocal || partialSeedingReleases[0].FileIndex != 0 {
+		t.Fatalf("expected file 0 local, got %+v", partialSeedingReleases[0])
+	}
+	if partialSeedingReleases[2].Availability != AvailP2PSeeded || partialSeedingReleases[2].FileIndex != 1 {
+		t.Fatalf("expected unselected file 1 to remain p2p_seeded, got %+v", partialSeedingReleases[2])
+	}
+	if partialSeedingReleases[2].StorageTier != "" {
+		t.Fatalf("expected unselected file 1 storageTier empty, got %q", partialSeedingReleases[2].StorageTier)
+	}
 }
 
 func TestBrowseInternalPaginationOf12(t *testing.T) {

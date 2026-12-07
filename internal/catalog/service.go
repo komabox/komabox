@@ -264,6 +264,7 @@ func (s *Service) GetReleases(ctx context.Context, seriesID string, opts Release
 		p2pState, _ := s.store.GetP2PTorrent(ctx, t.InfoHash)
 		isDebrid := debridCached[t.InfoHash]
 		avail, tier := classifyAvailability(t, p2pState, isDebrid)
+		fileFallbackAvail := classifyFallbackAvailability(t, isDebrid)
 
 		if policy == config.UncachedPolicyHide && p2pState == nil && !isDebrid {
 			continue
@@ -277,7 +278,7 @@ func (s *Service) GetReleases(ctx context.Context, seriesID string, opts Release
 				expanded = append(expanded, item)
 			}
 		} else {
-			expanded = s.expandFilesToReleases(ctx, t, files, avail, tier)
+			expanded = s.expandFilesToReleases(ctx, t, files, fileFallbackAvail, "")
 		}
 
 		for _, item := range expanded {
@@ -721,7 +722,11 @@ func (s *Service) expandFilesToReleases(ctx context.Context, t store.TorrentReco
 	for _, f := range files {
 		if f.IsArchive {
 			fileMeta := nyaa.ParseTitle(path.Base(f.Path))
-			group := firstNonEmpty(f.GroupName, fileMeta.Group, torrentMeta.Group)
+			var dirGroup string
+			if dir := path.Base(path.Dir(f.Path)); dir != "." && dir != "/" {
+				dirGroup = nyaa.ParseTitle(dir).Group
+			}
+			group := firstNonEmpty(fileMeta.Group, dirGroup, torrentMeta.Group, f.GroupName)
 			edition := firstNonEmpty(fileMeta.Edition, torrentMeta.Edition)
 			vol := firstNonEmpty(f.ParsedVolume, fileMeta.Volume)
 			chap := firstNonEmpty(f.ParsedChapter, fileMeta.Chapter)
@@ -896,17 +901,21 @@ func (s *Service) resolveReleaseAvailability(
 	return defaultAvail, defaultTier, 0
 }
 
+func classifyFallbackAvailability(t store.TorrentRecord, isDebridCached bool) string {
+	if isDebridCached {
+		return AvailDebridCached
+	}
+	if t.Seeders > 0 {
+		return AvailP2PSeeded
+	}
+	return AvailUncached
+}
+
 func classifyAvailability(t store.TorrentRecord, p2p *store.P2PTorrentRecord, isDebridCached bool) (string, string) {
 	if p2p != nil && (p2p.State == "seeding" || p2p.State == "completed" || p2p.External) {
 		return AvailLocal, p2p.StorageTier
 	}
-	if isDebridCached {
-		return AvailDebridCached, ""
-	}
-	if t.Seeders > 0 {
-		return AvailP2PSeeded, ""
-	}
-	return AvailUncached, ""
+	return classifyFallbackAvailability(t, isDebridCached), ""
 }
 
 func availabilityRank(avail string) int {

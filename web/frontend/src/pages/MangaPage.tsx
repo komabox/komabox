@@ -5,7 +5,9 @@ import { SeriesDetailCard } from "../components/SeriesDetailCard";
 import {
   groupReleasesByTorrent,
   TorrentGroupsList,
+  TorrentSortSelect,
   type TorrentGroup,
+  type TorrentSortBy,
 } from "../components/TorrentGroupsList";
 import { ApiError, getStoredToken } from "../lib/api";
 import type { HealthzResponse, ReleaseItem, ReleasesResponse, SeriesDetail } from "../types/api";
@@ -46,6 +48,7 @@ export function MangaPage() {
 
   const [categoryFilter, setCategoryFilter] = useState("");
   const [availabilityFilter, setAvailabilityFilter] = useState("");
+  const [sortBy, setSortBy] = useState<TorrentSortBy>("published");
 
   useEffect(() => {
     fetch("/healthz")
@@ -120,8 +123,8 @@ export function MangaPage() {
   }, [hasDownloading, loadSeries]);
 
   const torrentGroups = useMemo(
-    () => groupReleasesByTorrent(releases, { highlightedRelease, sortBySeeders: true }),
-    [releases, highlightedRelease],
+    () => groupReleasesByTorrent(releases, { highlightedRelease, sortBy }),
+    [releases, highlightedRelease, sortBy],
   );
 
   const filteredGroups = useMemo(() => {
@@ -248,6 +251,8 @@ export function MangaPage() {
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
+                    <TorrentSortSelect value={sortBy} onChange={setSortBy} />
+
                     <select
                       value={categoryFilter}
                       onChange={(e) => setCategoryFilter(e.target.value)}

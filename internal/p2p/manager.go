@@ -800,13 +800,6 @@ func (m *Manager) CheckReleaseAvailability(ctx context.Context, infoHash string,
 	if rec != nil && rec.StorageTier != "" {
 		tier = rec.StorageTier
 	}
-	if rec != nil && rec.External {
-		return catalog.LocalReleaseState{
-			Availability: catalog.AvailLocal,
-			StorageTier:  tier,
-			Progress:     1,
-		}
-	}
 
 	if m.client != nil {
 		for _, t := range m.client.Torrents() {
@@ -816,6 +809,13 @@ func (m *Manager) CheckReleaseAvailability(ctx context.Context, infoHash string,
 			select {
 			case <-t.GotInfo():
 			default:
+				if rec != nil && rec.External && isStoredReleaseLocal(ctx, m.store, rec, fileIndex, dirPrefix) {
+					return catalog.LocalReleaseState{
+						Availability: catalog.AvailLocal,
+						StorageTier:  tier,
+						Progress:     1,
+					}
+				}
 				if rec != nil && rec.State != "paused" {
 					return catalog.LocalReleaseState{
 						Availability: catalog.AvailDownloading,
@@ -854,14 +854,86 @@ func (m *Manager) CheckReleaseAvailability(ctx context.Context, infoHash string,
 		}
 	}
 
-	if rec != nil && (rec.State == "seeding" || rec.State == "completed") {
-		return catalog.LocalReleaseState{
-			Availability: catalog.AvailLocal,
-			StorageTier:  tier,
-			Progress:     1,
+	if rec != nil && (rec.External || rec.State == "seeding" || rec.State == "completed") {
+		if isStoredReleaseLocal(ctx, m.store, rec, fileIndex, dirPrefix) {
+			return catalog.LocalReleaseState{
+				Availability: catalog.AvailLocal,
+				StorageTier:  tier,
+				Progress:     1,
+			}
 		}
 	}
 	return catalog.LocalReleaseState{}
+}
+
+func isStoredReleaseLocal(ctx context.Context, st *store.Store, rec *store.P2PTorrentRecord, fileIndex int, dirPrefix string) bool {
+	if rec == nil {
+		return false
+	}
+	if len(rec.SelectedFiles) > 0 && dirPrefix == "" && fileIndex >= 0 {
+		selected := false
+		for _, idx := range rec.SelectedFiles {
+			if idx == fileIndex {
+				selected = true
+				break
+			}
+		}
+		if !selected {
+			return false
+		}
+	}
+	if rec.StoragePath != "" {
+		if _, err := os.Stat(rec.StoragePath); err == nil {
+			return localKnownPathExists(rec.StoragePath, fileIndex, dirPrefix, st, ctx, rec.InfoHash)
+		}
+	}
+	return true
+}
+
+func localKnownPathExists(storagePath string, fileIndex int, dirPrefix string, st *store.Store, ctx context.Context, hash string) bool {
+	info, err := os.Stat(storagePath)
+	if err != nil {
+		return false
+	}
+	if !info.IsDir() {
+		return info.Size() > 0 && fileIndex <= 0
+	}
+	if dirPrefix != "" {
+		candidate := filepath.Join(storagePath, filepath.FromSlash(dirPrefix))
+		if dirPrefix == "." {
+			candidate = storagePath
+		}
+		dirInfo, dirErr := os.Stat(candidate)
+		return dirErr == nil && dirInfo.IsDir()
+	}
+	if st == nil || fileIndex < 0 {
+		return true
+	}
+	files, err := st.GetTorrentFiles(ctx, hash)
+	if err != nil || len(files) == 0 {
+		return true
+	}
+	var targetRel string
+	for _, f := range files {
+		if f.FileIndex == fileIndex {
+			targetRel = f.Path
+			break
+		}
+	}
+	if targetRel == "" {
+		return false
+	}
+	target := filepath.Join(storagePath, filepath.FromSlash(targetRel))
+	if fileExistsNonEmpty(target) {
+		return true
+	}
+	alt := filepath.Join(filepath.Dir(storagePath), filepath.FromSlash(targetRel))
+	return fileExistsNonEmpty(alt)
+}
+
+func fileExistsNonEmpty(p string) bool {
+	st, err := os.Stat(p)
+	return err == nil && !st.IsDir() && st.Size() > 0
 }
 
 func matchingLooseDirFiles(t *torrent.Torrent, dirPrefix string) ([]*torrent.File, []int) {

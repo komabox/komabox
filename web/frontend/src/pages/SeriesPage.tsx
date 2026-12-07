@@ -2,7 +2,12 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { ArrowLeft, BookOpen, Link2, RefreshCw, Terminal } from "lucide-react";
 import { SeriesDetailCard } from "../components/SeriesDetailCard";
-import { groupReleasesByTorrent, TorrentGroupsList } from "../components/TorrentGroupsList";
+import {
+  groupReleasesByTorrent,
+  TorrentGroupsList,
+  TorrentSortSelect,
+  type TorrentSortBy,
+} from "../components/TorrentGroupsList";
 import { useApp } from "../context/AppContext";
 import { apiJSON } from "../lib/api";
 import type { ReleaseItem, ReleasesResponse, SeriesDetail } from "../types/api";
@@ -21,6 +26,7 @@ export function SeriesPage() {
   const [releases, setReleases] = useState<ReleaseItem[]>([]);
   const [loadingDetail, setLoadingDetail] = useState(true);
   const [loadingReleases, setLoadingReleases] = useState(true);
+  const [sortBy, setSortBy] = useState<TorrentSortBy>("published");
 
   const releasesEndpoint = useMemo(() => {
     const qs = new URLSearchParams();
@@ -77,7 +83,10 @@ export function SeriesPage() {
     [releases],
   );
 
-  const torrentGroups = useMemo(() => groupReleasesByTorrent(releases), [releases]);
+  const torrentGroups = useMemo(
+    () => groupReleasesByTorrent(releases, { sortBy }),
+    [releases, sortBy],
+  );
 
   useEffect(() => {
     if (!hasDownloading) return;
@@ -154,6 +163,7 @@ export function SeriesPage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <TorrentSortSelect value={sortBy} onChange={setSortBy} />
             <select
               value={uncached}
               onChange={(e) => updateFilter("uncached", e.target.value)}

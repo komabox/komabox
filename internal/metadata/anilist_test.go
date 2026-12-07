@@ -202,3 +202,70 @@ func TestAniListMatchPrefersMangaOverNovel(t *testing.T) {
 		t.Fatalf("expected MANGA 5002 to beat NOVEL 5001, got %+v score=%.3f", matched, score)
 	}
 }
+
+func TestAniListMatchPrefersMangaOverOneShot(t *testing.T) {
+	httpClient := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			body := `{
+  "data": {
+    "Page": {
+      "media": [
+        {
+          "id": 6001,
+          "status": "FINISHED",
+          "format": "ONE_SHOT",
+          "description": "Pilot one-shot entry.",
+          "genres": ["Romance"],
+          "synonyms": [],
+          "title": { "romaji": "Sample Series", "english": "Sample Series", "native": "" },
+          "coverImage": { "large": "https://img.example.test/oneshot.jpg" }
+        },
+        {
+          "id": 6002,
+          "status": "FINISHED",
+          "format": "MANGA",
+          "description": "Serialized manga entry.",
+          "genres": ["Romance"],
+          "synonyms": [],
+          "title": { "romaji": "Sample Series", "english": "Sample Series", "native": "" },
+          "coverImage": { "large": "https://img.example.test/manga.jpg" }
+        }
+      ]
+    }
+  }
+}`
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"application/json"}},
+				Body:       io.NopCloser(bytes.NewBufferString(body)),
+			}, nil
+		}),
+	}
+
+	client := NewAniListClient("https://graphql.example.test", "komabox-test/0.1", httpClient)
+	matched, score, err := client.MatchTitle(context.Background(), "Sample Series")
+	if err != nil {
+		t.Fatalf("MatchTitle failed: %v", err)
+	}
+	if matched.AniListID != 6002 || matched.Format != "MANGA" || score < 0.99 {
+		t.Fatalf("expected MANGA 6002 to beat ONE_SHOT 6001, got %+v score=%.3f", matched, score)
+	}
+}
+
+func TestAniListMatchOneShotCueAndFallback(t *testing.T) {
+	candidates := []SeriesMetadata{
+		{AniListID: 7001, Title: "Sample Series", Format: "MANGA"},
+		{AniListID: 7002, Title: "Sample Series", Format: "ONE_SHOT"},
+	}
+	matched, score := MatchBest("Sample Series (One-Shot)", candidates)
+	if matched.AniListID != 7002 || matched.Format != "ONE_SHOT" || score < 0.99 {
+		t.Fatalf("expected explicit one-shot cue to prefer ONE_SHOT 7002, got %+v score=%.3f", matched, score)
+	}
+
+	standalone, standaloneScore := MatchBest("Sample Series", []SeriesMetadata{
+		{AniListID: 7002, Title: "Sample Series", Format: "ONE_SHOT"},
+	})
+	if standalone.AniListID != 7002 || standaloneScore < DefaultMatchThreshold {
+		t.Fatalf("expected standalone ONE_SHOT to still clear threshold, got %+v score=%.3f", standalone, standaloneScore)
+	}
+}

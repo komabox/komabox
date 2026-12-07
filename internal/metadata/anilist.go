@@ -10,6 +10,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 
@@ -17,6 +18,8 @@ import (
 )
 
 const DefaultMatchThreshold = 0.72
+
+var oneShotCueRe = regexp.MustCompile(`(?i)(?:\bone[-\s]?shots?\b|読切|読み切り)`)
 
 // SeriesMetadata holds canonical manga series metadata returned by an enricher.
 type SeriesMetadata struct {
@@ -228,10 +231,12 @@ func MatchBest(rawTitle string, candidates []SeriesMetadata) (SeriesMetadata, fl
 		}
 	}
 
+	queryIsOneShot := oneShotCueRe.MatchString(rawTitle)
+
 	var best SeriesMetadata
 	var bestScore float64
 	for _, cand := range candidates {
-		score := scoreCandidate(normQuery, normSegments, cand)
+		score := scoreCandidate(normQuery, normSegments, queryIsOneShot, cand)
 		if score > bestScore {
 			bestScore = score
 			best = cand
@@ -240,7 +245,7 @@ func MatchBest(rawTitle string, candidates []SeriesMetadata) (SeriesMetadata, fl
 	return best, bestScore
 }
 
-func scoreCandidate(normQuery string, normSegments []string, cand SeriesMetadata) float64 {
+func scoreCandidate(normQuery string, normSegments []string, queryIsOneShot bool, cand SeriesMetadata) float64 {
 	allTitles := make([]string, 0, 1+len(cand.AltTitles))
 	if nt := nyaa.NormalizeTitle(cand.Title); nt != "" {
 		allTitles = append(allTitles, nt)
@@ -274,9 +279,14 @@ func scoreCandidate(normQuery string, normSegments []string, cand SeriesMetadata
 			}
 		}
 	}
-	// Prefer manga/one-shot entries over light novels (NOVEL) when titles collide.
-	if strings.EqualFold(strings.TrimSpace(cand.Format), "NOVEL") {
+	format := strings.TrimSpace(cand.Format)
+	// Prefer serialized MANGA over NOVEL and, unless explicitly requested, ONE_SHOT when titles collide.
+	if strings.EqualFold(format, "NOVEL") {
 		best *= 0.9
+	} else if queryIsOneShot && strings.EqualFold(format, "MANGA") {
+		best *= 0.95
+	} else if !queryIsOneShot && strings.EqualFold(format, "ONE_SHOT") {
+		best *= 0.95
 	}
 	return best
 }

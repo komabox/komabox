@@ -1,3 +1,5 @@
+import type { HealthzResponse } from "../types/api";
+
 const TOKEN_STORAGE_KEY = "komabox_token";
 
 type UnauthorizedListener = () => void;
@@ -107,4 +109,14 @@ export async function apiRaw(path: string, signal?: AbortSignal): Promise<RawRes
     cacheControl,
     bodyText: formatted,
   };
+}
+
+export async function fetchHealthz(): Promise<HealthzResponse | null> {
+  try {
+    const resp = await fetch("/healthz");
+    if (!resp.ok) return null;
+    return (await resp.json()) as HealthzResponse;
+  } catch {
+    return null;
+  }
 }

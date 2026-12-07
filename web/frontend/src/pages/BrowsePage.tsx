@@ -2,9 +2,9 @@ import { useEffect, useMemo, useState } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { ChevronLeft, ChevronRight, Search, Terminal } from "lucide-react";
 import { useApp } from "../context/AppContext";
-import { apiJSON } from "../lib/api";
-import { fmtDate } from "../lib/format";
-import type { BrowseResult } from "../types/api";
+import { apiJSON, fetchHealthz } from "../lib/api";
+import { fmtCategory, fmtDate } from "../lib/format";
+import type { BrowseResult, HealthzResponse } from "../types/api";
 
 export function BrowsePage() {
   const { notify } = useApp();
@@ -14,14 +14,15 @@ export function BrowsePage() {
   const currentRoute = `${location.pathname}${location.search}`;
 
   const q = searchParams.get("q") || "";
-  const category = searchParams.get("category") || "3_1";
-  const sort = searchParams.get("sort") || "seeders";
+  const category = searchParams.get("category") || "";
+  const sort = searchParams.get("sort") || "";
   const page = Math.max(1, Number(searchParams.get("page") || "1") || 1);
   const nocache = searchParams.get("nocache") === "1";
 
   const [queryInput, setQueryInput] = useState(q);
   const [directId, setDirectId] = useState("");
   const [result, setResult] = useState<BrowseResult | null>(null);
+  const [healthz, setHealthz] = useState<HealthzResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -29,8 +30,30 @@ export function BrowsePage() {
     setQueryInput(q);
   }, [q]);
 
+  useEffect(() => {
+    let cancelled = false;
+    void fetchHealthz().then((h) => {
+      if (!cancelled && h) setHealthz(h);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const defaultCategoryLabel = healthz?.defaultCategory
+    ? fmtCategory(healthz.defaultCategory)
+    : "";
+  const defaultOrderLabel =
+    healthz?.defaultBrowseOrder === "latest"
+      ? "Latest"
+      : healthz?.defaultBrowseOrder === "seeders"
+        ? "Seeders"
+        : "";
+
   const apiEndpoint = useMemo(() => {
-    const params = new URLSearchParams({ category, sort, page: String(page) });
+    const params = new URLSearchParams({ page: String(page) });
+    if (category) params.set("category", category);
+    if (sort) params.set("sort", sort);
     if (q.trim()) params.set("q", q.trim());
     if (nocache) params.set("nocache", "1");
     return q.trim()
@@ -124,8 +147,14 @@ export function BrowsePage() {
           <select
             value={category}
             onChange={(e) => updateParams({ category: e.target.value, page: "1" })}
+            aria-label="Category"
             className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-indigo-500"
           >
+            <option value="">
+              {defaultCategoryLabel
+                ? `Category: Server Default (${defaultCategoryLabel})`
+                : "Category: Server Default"}
+            </option>
             <option value="3_1">English Literature</option>
             <option value="3_0">All Literature</option>
             <option value="3_2">Non-English Literature</option>
@@ -134,8 +163,14 @@ export function BrowsePage() {
           <select
             value={sort}
             onChange={(e) => updateParams({ sort: e.target.value, page: "1" })}
+            aria-label="Sort"
             className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-indigo-500"
           >
+            <option value="">
+              {defaultOrderLabel
+                ? `Sort: Server Default (${defaultOrderLabel})`
+                : "Sort: Server Default"}
+            </option>
             <option value="seeders">Sort: Seeders</option>
             <option value="id">Sort: Latest</option>
             <option value="leechers">Sort: Leechers</option>

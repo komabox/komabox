@@ -102,13 +102,41 @@ class Komabox : HttpSource(), ConfigurableSource {
         return appendTokenParam("$baseUrl$raw")
     }
 
+    private fun categoryQueryValue(cat: String): String =
+        if (cat.isEmpty() || cat == DEFAULT_CATEGORY) "" else cat
+
+    private fun uncachedQueryValue(): String =
+        if (uncachedPolicy.isEmpty() || uncachedPolicy == DEFAULT_UNCACHED) "" else uncachedPolicy
+
+    private fun buildBrowseOrSearchUrl(
+        query: String,
+        cat: String,
+        sort: String,
+        page: Int,
+    ): String {
+        val params = ArrayList<String>(4)
+        if (query.isNotEmpty()) {
+            params.add("q=${URLEncoder.encode(query, "UTF-8")}")
+        }
+        val catVal = categoryQueryValue(cat)
+        if (catVal.isNotEmpty()) {
+            params.add("category=${encodeSegment(catVal)}")
+        }
+        if (sort.isNotEmpty()) {
+            params.add("sort=${encodeSegment(sort)}")
+        }
+        params.add("page=$page")
+        val path = if (query.isNotEmpty()) "/api/v1/search" else "/api/v1/browse"
+        return "$baseUrl$path?${params.joinToString("&")}"
+    }
+
     override suspend fun getPopularManga(page: Int): MangasPage =
-        client.newCall(GET("$baseUrl/api/v1/browse?category=$nyaaCategory&page=$page", headers))
+        client.newCall(GET(buildBrowseOrSearchUrl("", nyaaCategory, "", page), headers))
             .awaitSuccess()
             .use(::parseBrowsePage)
 
     override suspend fun getLatestUpdates(page: Int): MangasPage =
-        client.newCall(GET("$baseUrl/api/v1/browse?sort=latest&category=$nyaaCategory&page=$page", headers))
+        client.newCall(GET(buildBrowseOrSearchUrl("", nyaaCategory, "latest", page), headers))
             .awaitSuccess()
             .use(::parseBrowsePage)
 
@@ -127,14 +155,7 @@ class Komabox : HttpSource(), ConfigurableSource {
             }
         }
 
-        val sortParam = if (sort.isNotEmpty()) "&sort=$sort" else ""
-        val trimmed = query.trim()
-        val url = if (trimmed.isEmpty()) {
-            "$baseUrl/api/v1/browse?category=$cat&page=$page$sortParam"
-        } else {
-            val encoded = URLEncoder.encode(trimmed, "UTF-8")
-            "$baseUrl/api/v1/search?q=$encoded&category=$cat&page=$page$sortParam"
-        }
+        val url = buildBrowseOrSearchUrl(query.trim(), cat, sort, page)
         return client.newCall(GET(url, headers))
             .awaitSuccess()
             .use(::parseBrowsePage)
@@ -158,9 +179,13 @@ class Komabox : HttpSource(), ConfigurableSource {
         }
         val chaptersDeferred = if (fetchChapters) {
             async {
-                val policy = encodeSegment(uncachedPolicy)
-                val cat = encodeSegment(nyaaCategory)
-                client.newCall(GET("$baseUrl/api/v1/manga/$idSeg/releases?uncached=$policy&category=$cat", headers))
+                val params = ArrayList<String>(2)
+                val policy = uncachedQueryValue()
+                if (policy.isNotEmpty()) params.add("uncached=${encodeSegment(policy)}")
+                val cat = categoryQueryValue(nyaaCategory)
+                if (cat.isNotEmpty()) params.add("category=${encodeSegment(cat)}")
+                val qs = if (params.isNotEmpty()) "?${params.joinToString("&")}" else ""
+                client.newCall(GET("$baseUrl/api/v1/manga/$idSeg/releases$qs", headers))
                     .awaitSuccess()
                     .use { resp -> parseReleaseList(resp, idSeg) }
             }
@@ -221,7 +246,8 @@ class Komabox : HttpSource(), ConfigurableSource {
         val root = JSONObject(response.body.string())
         val arr = root.optJSONArray("releases") ?: JSONArray()
         val chapters = ArrayList<SChapter>(arr.length())
-        val policy = encodeSegment(uncachedPolicy)
+        val policy = uncachedQueryValue()
+        val policyPrefix = if (policy.isNotEmpty()) "uncached=${encodeSegment(policy)}&" else ""
 
         for (i in 0 until arr.length()) {
             val rel = arr.getJSONObject(i)
@@ -246,7 +272,7 @@ class Komabox : HttpSource(), ConfigurableSource {
 
             chapters.add(
                 SChapter.create().apply {
-                    url = "/api/v1/stream/${encodeSegment(tok)}/pages?uncached=$policy&series=$seriesSeg"
+                    url = "/api/v1/stream/${encodeSegment(tok)}/pages?${policyPrefix}series=$seriesSeg"
                     name = rel.optString("title").ifEmpty { rel.optString("torrentTitle") }
                     scanlator = metaParts.joinToString(" · ")
                     // Volume-only releases keep chapter_number = -1f so Vol. N never collides with Ch. N.
@@ -263,12 +289,13 @@ class Komabox : HttpSource(), ConfigurableSource {
         val root = JSONObject(response.body.string())
         val tok = root.optString("releaseToken")
         val arr = root.optJSONArray("pages") ?: JSONArray()
-        val policy = encodeSegment(uncachedPolicy)
+        val policy = uncachedQueryValue()
+        val policySuffix = if (policy.isNotEmpty()) "?uncached=${encodeSegment(policy)}" else ""
         val pages = ArrayList<Page>(arr.length())
         for (i in 0 until arr.length()) {
             val item = arr.getJSONObject(i)
             val idx = item.optInt("index", i)
-            pages.add(Page(idx, imageUrl = "$baseUrl/api/v1/stream/${encodeSegment(tok)}/pages/$idx?uncached=$policy"))
+            pages.add(Page(idx, imageUrl = "$baseUrl/api/v1/stream/${encodeSegment(tok)}/pages/$idx$policySuffix"))
         }
         return pages
     }
@@ -293,8 +320,8 @@ class Komabox : HttpSource(), ConfigurableSource {
         ListPreference(screen.context).apply {
             key = PREF_CATEGORY
             title = "Nyaa Category"
-            entries = arrayOf("All Literature", "English", "Non-English", "Raw")
-            entryValues = arrayOf("3_0", "3_1", "3_2", "3_3")
+            entries = arrayOf("Server Default", "All Literature", "English", "Non-English", "Raw")
+            entryValues = arrayOf("default", "3_0", "3_1", "3_2", "3_3")
             setDefaultValue(DEFAULT_CATEGORY)
             summary = "%s"
         }.let(screen::addPreference)
@@ -303,11 +330,12 @@ class Komabox : HttpSource(), ConfigurableSource {
             key = PREF_UNCACHED
             title = "Uncached Torrent Policy"
             entries = arrayOf(
+                "Server Default",
                 "P2P Fallback — Stream cached from Debrid; uncached via P2P",
                 "Debrid-Only — Queue uncached on Debrid; keep IP off P2P swarms",
                 "Hide Uncached — Only show cached or local releases",
             )
-            entryValues = arrayOf("p2p", "debrid", "hide")
+            entryValues = arrayOf("default", "p2p", "debrid", "hide")
             setDefaultValue(DEFAULT_UNCACHED)
             summary = "%s"
         }.let(screen::addPreference)
@@ -339,7 +367,7 @@ class Komabox : HttpSource(), ConfigurableSource {
         private const val PREF_UNCACHED = "komabox_uncached"
 
         private const val DEFAULT_BASE_URL = "http://10.0.2.2:8080"
-        private const val DEFAULT_CATEGORY = "3_1"
-        private const val DEFAULT_UNCACHED = "p2p"
+        private const val DEFAULT_CATEGORY = "default"
+        private const val DEFAULT_UNCACHED = "default"
     }
 }

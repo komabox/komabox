@@ -114,8 +114,12 @@ export class KomaboxExtension
   ): Promise<PagedResults<DiscoverSectionItem>> {
     const prefs = loadPrefs();
     const page = metadata?.page ?? 1;
+    const catParam =
+      prefs.category && prefs.category !== "default"
+        ? `&category=${encodeURIComponent(prefs.category)}`
+        : "";
     const data = await this.fetchJSON<ApiBrowseResponse>(
-      `/api/v1/browse?sort=${encodeURIComponent(section.id)}&category=${encodeURIComponent(prefs.category)}&page=${page}`,
+      `/api/v1/browse?sort=${encodeURIComponent(section.id)}${catParam}&page=${page}`,
     );
     const items: DiscoverSectionItem[] = (data.items ?? []).map((m) => ({
       type: "simpleCarouselItem",
@@ -174,9 +178,10 @@ export class KomaboxExtension
     const q = (query.title ?? "").trim();
 
     const sortParam = sort ? `&sort=${encodeURIComponent(sort)}` : "";
+    const catParam = cat && cat !== "default" ? `&category=${encodeURIComponent(cat)}` : "";
     const endpoint = q
-      ? `/api/v1/search?q=${encodeURIComponent(q)}&category=${encodeURIComponent(cat)}&page=${page}${sortParam}`
-      : `/api/v1/browse?category=${encodeURIComponent(cat)}&page=${page}${sortParam}`;
+      ? `/api/v1/search?q=${encodeURIComponent(q)}${catParam}&page=${page}${sortParam}`
+      : `/api/v1/browse?page=${page}${catParam}${sortParam}`;
 
     const data = await this.fetchJSON<ApiBrowseResponse>(endpoint);
     const items: SearchResultItem[] = (data.items ?? []).map((m) => ({
@@ -211,8 +216,16 @@ export class KomaboxExtension
 
   async getChapters(sourceManga: SourceManga): Promise<Chapter[]> {
     const prefs = loadPrefs();
+    const qs: string[] = [];
+    if (prefs.uncachedPolicy && prefs.uncachedPolicy !== "default") {
+      qs.push(`uncached=${encodeURIComponent(prefs.uncachedPolicy)}`);
+    }
+    if (prefs.category && prefs.category !== "default") {
+      qs.push(`category=${encodeURIComponent(prefs.category)}`);
+    }
+    const querySuffix = qs.length > 0 ? `?${qs.join("&")}` : "";
     const data = await this.fetchJSON<ApiReleasesResponse>(
-      `/api/v1/manga/${encodeURIComponent(sourceManga.mangaId)}/releases?uncached=${encodeURIComponent(prefs.uncachedPolicy)}&category=${encodeURIComponent(prefs.category)}`,
+      `/api/v1/manga/${encodeURIComponent(sourceManga.mangaId)}/releases${querySuffix}`,
     );
     return (data.releases ?? []).map((rel, idx) => {
       const badge =
@@ -245,13 +258,19 @@ export class KomaboxExtension
 
   async getChapterDetails(chapter: Chapter): Promise<ChapterDetails> {
     const prefs = loadPrefs();
+    const hasPolicy = Boolean(prefs.uncachedPolicy && prefs.uncachedPolicy !== "default");
+    const policyParam = hasPolicy ? `uncached=${encodeURIComponent(prefs.uncachedPolicy)}` : "";
+    const pagesQS = policyParam ? `?${policyParam}` : "";
     const data = await this.fetchJSON<ApiPagesResponse>(
-      `/api/v1/stream/${encodeURIComponent(chapter.chapterId)}/pages?uncached=${encodeURIComponent(prefs.uncachedPolicy)}`,
+      `/api/v1/stream/${encodeURIComponent(chapter.chapterId)}/pages${pagesQS}`,
     );
-    const tokenQ = prefs.apiToken ? `&token=${encodeURIComponent(prefs.apiToken)}` : "";
+    const pageParams = [
+      ...(policyParam ? [policyParam] : []),
+      ...(prefs.apiToken ? [`token=${encodeURIComponent(prefs.apiToken)}`] : []),
+    ];
+    const pageQS = pageParams.length > 0 ? `?${pageParams.join("&")}` : "";
     const pages = (data.pages ?? []).map(
-      (p) =>
-        `${prefs.serverUrl}/api/v1/stream/${encodeURIComponent(data.releaseToken)}/pages/${p.index}?uncached=${encodeURIComponent(prefs.uncachedPolicy)}${tokenQ}`,
+      (p) => `${prefs.serverUrl}/api/v1/stream/${encodeURIComponent(data.releaseToken)}/pages/${p.index}${pageQS}`,
     );
     return {
       id: chapter.chapterId,

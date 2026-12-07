@@ -18,6 +18,11 @@ const (
 	BrowseOrderSeeders = "seeders"
 	BrowseOrderLatest  = "latest"
 
+	CategoryAllLiterature = "3_0"
+	CategoryEnglish       = "3_1"
+	CategoryNonEnglish    = "3_2"
+	CategoryRaw           = "3_3"
+
 	StorageTierCache     = "cache"
 	StorageTierPermanent = "permanent"
 
@@ -42,6 +47,7 @@ type Config struct {
 	RequestTimeout           time.Duration
 	DefaultUncachedPolicy    string
 	DefaultBrowseOrder       string
+	DefaultCategory          string
 	P2PDiskQuotaBytes        int64
 	P2PSeedRatio             float64
 	P2PSeedMaxDuration       time.Duration
@@ -58,6 +64,7 @@ type RuntimeOverrides struct {
 	TorBoxAPIKey                *string  `json:"torboxApiKey,omitempty"`
 	DefaultUncachedPolicy       *string  `json:"defaultUncachedPolicy,omitempty"`
 	DefaultBrowseOrder          *string  `json:"defaultBrowseOrder,omitempty"`
+	DefaultCategory             *string  `json:"defaultCategory,omitempty"`
 	PermanentStorageDir         *string  `json:"permanentStorageDir,omitempty"`
 	P2PDiskQuotaBytes           *int64   `json:"p2pDiskQuotaBytes,omitempty"`
 	P2PSeedRatio                *float64 `json:"p2pSeedRatio,omitempty"`
@@ -104,6 +111,7 @@ func Load() Config {
 		RequestTimeout:        30 * time.Second,
 		DefaultUncachedPolicy: UncachedPolicyP2P,
 		DefaultBrowseOrder:    BrowseOrderSeeders,
+		DefaultCategory:       CategoryEnglish,
 		P2PDiskQuotaBytes:     defaultP2PQuotaBytes,
 		P2PSeedRatio:          1.0,
 		P2PSeedMaxDuration:    24 * time.Hour,
@@ -147,6 +155,9 @@ func (c Config) ApplySettings(settings map[string]json.RawMessage) Config {
 	}
 	if v, ok := decodeSetting[string](settings, "default_browse_order"); ok && v != "" {
 		c.DefaultBrowseOrder = NormalizeBrowseOrder(v)
+	}
+	if v, ok := decodeSetting[string](settings, "default_category"); ok && v != "" {
+		c.DefaultCategory = NormalizeCategory(v)
 	}
 	if v, ok := decodeSetting[string](settings, "permanent_storage_dir"); ok {
 		c.PermanentStorageDir = strings.TrimSpace(v)
@@ -197,6 +208,16 @@ func NormalizeBrowseOrder(raw string) string {
 		return BrowseOrderLatest
 	default:
 		return BrowseOrderSeeders
+	}
+}
+
+// NormalizeCategory canonicalizes the default Nyaa literature category, defaulting invalid values to "3_1" (English).
+func NormalizeCategory(raw string) string {
+	switch strings.TrimSpace(raw) {
+	case CategoryAllLiterature, CategoryEnglish, CategoryNonEnglish, CategoryRaw:
+		return strings.TrimSpace(raw)
+	default:
+		return CategoryEnglish
 	}
 }
 

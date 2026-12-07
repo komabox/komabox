@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/eridil3/komabox/internal/catalog"
@@ -350,17 +351,17 @@ func TestAdminAPIRepoHostAndWebUI(t *testing.T) {
 	}
 
 	// Admin settings hot-update.
-	putReq := httptest.NewRequest(http.MethodPut, "/admin/api/settings", bytes.NewBufferString(`{"nyaaUrl":"https://mirror2.example.test","defaultUncachedPolicy":"hide","defaultBrowseOrder":"latest","permanentStorageDir":"`+filepath.Join(tmp, "perm")+`"}`))
+	putReq := httptest.NewRequest(http.MethodPut, "/admin/api/settings", bytes.NewBufferString(`{"nyaaUrl":"https://mirror2.example.test","defaultUncachedPolicy":"hide","defaultBrowseOrder":"latest","defaultCategory":"3_3","permanentStorageDir":"`+filepath.Join(tmp, "perm")+`"}`))
 	rec = httptest.NewRecorder()
 	router.ServeHTTP(rec, putReq)
-	if rec.Code != http.StatusOK || !bytes.Contains(rec.Body.Bytes(), []byte("mirror2.example.test")) || !bytes.Contains(rec.Body.Bytes(), []byte(`"defaultBrowseOrder":"latest"`)) {
+	if rec.Code != http.StatusOK || !bytes.Contains(rec.Body.Bytes(), []byte("mirror2.example.test")) || !bytes.Contains(rec.Body.Bytes(), []byte(`"defaultBrowseOrder":"latest"`)) || !bytes.Contains(rec.Body.Bytes(), []byte(`"defaultCategory":"3_3"`)) {
 		t.Fatalf("unexpected settings update response: code=%d body=%s", rec.Code, rec.Body.String())
 	}
 
-	// /healthz reflects updated defaultBrowseOrder.
+	// /healthz reflects updated defaultBrowseOrder and defaultCategory.
 	rec = httptest.NewRecorder()
 	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
-	if rec.Code != http.StatusOK || !bytes.Contains(rec.Body.Bytes(), []byte(`"defaultBrowseOrder":"latest"`)) {
+	if rec.Code != http.StatusOK || !bytes.Contains(rec.Body.Bytes(), []byte(`"defaultBrowseOrder":"latest"`)) || !bytes.Contains(rec.Body.Bytes(), []byte(`"defaultCategory":"3_3"`)) {
 		t.Fatalf("unexpected healthz response: code=%d body=%s", rec.Code, rec.Body.String())
 	}
 
@@ -496,5 +497,110 @@ func TestReleasesDiscoverQueryParam(t *testing.T) {
 	}
 	if len(resp.Releases) != 2 {
 		t.Fatalf("expected 2 releases after discover, got %d: %+v", len(resp.Releases), resp.Releases)
+	}
+}
+
+func TestDefaultCategoryFallback(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "default-category.db"))
+	if err != nil {
+		t.Fatalf("Open store failed: %v", err)
+	}
+	defer st.Close()
+
+	if err := st.UpsertTorrents(context.Background(), []store.TorrentRecord{
+		{
+			InfoHash:    "1111111111111111111111111111111111111111",
+			NyaaID:      601,
+			Title:       "[GroupA] Sample Series Vol. 01 (CBZ)",
+			Category:    nyaa.CategoryEnglish,
+			Seeders:     20,
+			PublishedAt: 1700000100,
+		},
+		{
+			InfoHash:    "2222222222222222222222222222222222222222",
+			NyaaID:      602,
+			Title:       "[RawGroup] Sample Series Vol. 01",
+			Category:    nyaa.CategoryRaw,
+			Seeders:     30,
+			PublishedAt: 1700000200,
+		},
+	}); err != nil {
+		t.Fatalf("UpsertTorrents failed: %v", err)
+	}
+
+	const htmlPage = `<!doctype html><html><body>
+<table class="table torrent-list"><tbody>
+	<tr>
+		<td><a href="/?c=3_1"></a></td>
+		<td colspan="2"><a href="/view/601">[GroupA] Sample Series Vol. 01 (CBZ)</a></td>
+		<td><a href="/download/601.torrent">dl</a><a href="magnet:?xt=urn:btih:1111111111111111111111111111111111111111">m</a></td>
+		<td>40.0 MiB</td><td data-timestamp="1700000100">2023-11-14 22:15</td><td>20</td><td>1</td><td>40</td>
+	</tr>
+</tbody></table></body></html>`
+
+	var seenCats []string
+	httpClient := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			if strings.HasSuffix(r.URL.Path, ".torrent") {
+				return &http.Response{StatusCode: 404, Body: io.NopCloser(bytes.NewBufferString("missing"))}, nil
+			}
+			seenCats = append(seenCats, r.URL.Query().Get("c"))
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewBufferString(htmlPage))}, nil
+		}),
+	}
+	nyaaClient := nyaa.NewClient("https://mirror.example.test", "komabox-test/0.1", httpClient)
+	cat := catalog.NewService(st, nyaaClient, stubEnricher{})
+
+	cfg := config.Load()
+	cfg.NyaaURL = "https://mirror.example.test"
+	cfg.DefaultCategory = config.CategoryEnglish
+	router := NewRouter(cfg, st, cat, nil)
+
+	// Browse omitting category uses DefaultCategory (3_1); "default" hits the same cache or sends 3_1 when nocache=1.
+	for _, path := range []string{"/api/v1/browse?page=1", "/api/v1/browse?category=default&page=1&nocache=1", "/api/v1/browse?category=3_0&page=1"} {
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("expected 200 on %s, got %d body=%s", path, rec.Code, rec.Body.String())
+		}
+	}
+	if len(seenCats) != 3 || seenCats[0] != nyaa.CategoryEnglish || seenCats[1] != nyaa.CategoryEnglish || seenCats[2] != nyaa.CategoryAllLiterature {
+		t.Fatalf("unexpected upstream browse categories: %+v", seenCats)
+	}
+
+	// Releases omitting category defaults to DefaultCategory (3_1), excluding Raw (3_3).
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/manga/al:777/releases", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on releases default category, got %d body=%s", rec.Code, rec.Body.String())
+	}
+	var defaultRelResp struct {
+		Releases []struct {
+			Category string `json:"category"`
+		} `json:"releases"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &defaultRelResp); err != nil {
+		t.Fatalf("unmarshal default releases: %v", err)
+	}
+	if len(defaultRelResp.Releases) != 1 || defaultRelResp.Releases[0].Category != nyaa.CategoryEnglish {
+		t.Fatalf("expected only English release when category omitted, got %+v", defaultRelResp.Releases)
+	}
+
+	// Explicit category=3_0 overrides DefaultCategory and returns both English and Raw.
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/manga/al:777/releases?category=3_0", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on releases all category, got %d body=%s", rec.Code, rec.Body.String())
+	}
+	var allRelResp struct {
+		Releases []struct {
+			Category string `json:"category"`
+		} `json:"releases"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &allRelResp); err != nil {
+		t.Fatalf("unmarshal all releases: %v", err)
+	}
+	if len(allRelResp.Releases) != 2 {
+		t.Fatalf("expected 2 releases with explicit category=3_0, got %+v", allRelResp.Releases)
 	}
 }

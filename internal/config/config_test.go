@@ -30,6 +30,9 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.DefaultBrowseOrder != BrowseOrderSeeders {
 		t.Fatalf("expected default browse order %q, got %q", BrowseOrderSeeders, cfg.DefaultBrowseOrder)
 	}
+	if cfg.DefaultCategory != CategoryEnglish {
+		t.Fatalf("expected default category %q, got %q", CategoryEnglish, cfg.DefaultCategory)
+	}
 	if cfg.P2PDiskQuotaBytes != 20*1024*1024*1024 {
 		t.Fatalf("unexpected default quota: %d", cfg.P2PDiskQuotaBytes)
 	}
@@ -63,6 +66,7 @@ func TestLoadFromEnvAndApplySettings(t *testing.T) {
 		"api_token":                       json.RawMessage(`"should-not-override"`),
 		"default_uncached_policy":         json.RawMessage(`"hide"`),
 		"default_browse_order":            json.RawMessage(`"latest"`),
+		"default_category":                json.RawMessage(`"3_3"`),
 		"permanent_storage_dir":           json.RawMessage(`"/tmp/komabox-library"`),
 		"p2p_disk_quota_bytes":            json.RawMessage(`1073741824`),
 		"p2p_seed_ratio":                  json.RawMessage(`0.5`),
@@ -84,6 +88,12 @@ func TestLoadFromEnvAndApplySettings(t *testing.T) {
 	}
 	if merged.DefaultBrowseOrder != BrowseOrderLatest {
 		t.Fatalf("expected latest browse order, got %q", merged.DefaultBrowseOrder)
+	}
+	if merged.DefaultCategory != CategoryRaw {
+		t.Fatalf("expected raw default category, got %q", merged.DefaultCategory)
+	}
+	if got := NormalizeCategory("invalid"); got != CategoryEnglish {
+		t.Fatalf("expected invalid category to fall back to %q, got %q", CategoryEnglish, got)
 	}
 	if !merged.HasPermanentStorage() || merged.ActiveStorageTier() != StorageTierPermanent || merged.ActiveTorrentDir() != "/tmp/komabox-library" {
 		t.Fatalf("expected permanent storage active, got tier=%q dir=%q", merged.ActiveStorageTier(), merged.ActiveTorrentDir())

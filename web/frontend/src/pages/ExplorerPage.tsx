@@ -30,8 +30,8 @@ export function ExplorerPage() {
 
   const endpoint = (searchParams.get("endpoint") as EndpointKey) || "browse";
   const q = searchParams.get("q") || "";
-  const category = searchParams.get("category") ?? (endpoint === "browse" ? "3_1" : "");
-  const sort = searchParams.get("sort") || "seeders";
+  const category = searchParams.get("category") ?? "";
+  const sort = searchParams.get("sort") || "";
   const page = searchParams.get("page") || "1";
   const seriesId = searchParams.get("seriesId") || "";
   const uncached = searchParams.get("uncached") || "";
@@ -193,7 +193,7 @@ export function ExplorerPage() {
                   onChange={(e) => setParam("category", e.target.value)}
                   className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-indigo-500"
                 >
-                  <option value="">Default / Any</option>
+                  <option value="">Server Default</option>
                   <option value="3_1">English Literature</option>
                   <option value="3_0">All Literature</option>
                   <option value="3_2">Non-English Literature</option>
@@ -209,6 +209,7 @@ export function ExplorerPage() {
                   onChange={(e) => setParam("sort", e.target.value)}
                   className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-indigo-500"
                 >
+                  <option value="">Server Default</option>
                   <option value="seeders">seeders</option>
                   <option value="id">id (latest)</option>
                   <option value="leechers">leechers</option>

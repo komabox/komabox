@@ -21,28 +21,30 @@
         "type": "select",
         "key": "nyaa_category",
         "title": "Nyaa Category",
-        "values": ["3_0", "3_1", "3_2", "3_3"],
+        "values": ["default", "3_0", "3_1", "3_2", "3_3"],
         "titles": [
+          "Server Default",
           "All Literature",
           "English",
           "Non-English",
           "Raw"
         ],
-        "default": "3_1",
+        "default": "default",
         "refreshes": ["content", "listings"]
       },
       {
         "type": "select",
         "key": "uncached_policy",
         "title": "Uncached Torrent Policy",
-        "subtitle": "P2P fallback streams uncached torrents locally; Debrid-only queues on Debrid; Hide shows cached/local only",
-        "values": ["p2p", "debrid", "hide"],
+        "subtitle": "Server Default uses Admin Settings; P2P fallback streams locally; Debrid-only queues on Debrid; Hide shows cached/local only",
+        "values": ["default", "p2p", "debrid", "hide"],
         "titles": [
+          "Server Default",
           "P2P Fallback",
           "Debrid-Only",
           "Hide Uncached"
         ],
-        "default": "p2p",
+        "default": "default",
         "refreshes": ["content"]
       }
     ]

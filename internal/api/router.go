@@ -142,6 +142,7 @@ func (s *Server) handleHealthz(w http.ResponseWriter, r *http.Request) {
 		"storageTier":        cfg.ActiveStorageTier(),
 		"permanentStorage":   cfg.HasPermanentStorage(),
 		"defaultBrowseOrder": cfg.DefaultBrowseOrder,
+		"defaultCategory":    cfg.DefaultCategory,
 	})
 }
 
@@ -168,7 +169,11 @@ func (s *Server) requestCacheBypass(r *http.Request) bool {
 func (s *Server) serveBrowseOrSearch(w http.ResponseWriter, r *http.Request, query string) {
 	q := r.URL.Query()
 	page := parsePositiveInt(q.Get("page"), 1)
-	cat := nyaa.NormalizeCategory(q.Get("category"))
+	rawCat := strings.TrimSpace(q.Get("category"))
+	if rawCat == "" || strings.EqualFold(rawCat, "default") {
+		rawCat = s.getConfig().DefaultCategory
+	}
+	cat := nyaa.NormalizeCategory(rawCat)
 	rawSort := strings.TrimSpace(q.Get("sort"))
 	if rawSort == "" || strings.EqualFold(rawSort, "default") {
 		rawSort = s.getConfig().DefaultBrowseOrder
@@ -207,13 +212,19 @@ func (s *Server) handleGetReleases(w http.ResponseWriter, r *http.Request) {
 	cfg := s.getConfig()
 	seriesID := r.PathValue("seriesId")
 	q := r.URL.Query()
-	policy := q.Get("uncached")
-	if strings.TrimSpace(policy) == "" {
+	policy := strings.TrimSpace(q.Get("uncached"))
+	if policy == "" || strings.EqualFold(policy, "default") {
 		policy = cfg.DefaultUncachedPolicy
+	}
+	cat := strings.TrimSpace(q.Get("category"))
+	if cat == "" || strings.EqualFold(cat, "default") {
+		cat = cfg.DefaultCategory
+	} else {
+		cat = nyaa.NormalizeCategory(cat)
 	}
 	releases, err := s.catalog.GetReleases(r.Context(), seriesID, catalog.ReleasesOptions{
 		UncachedPolicy: policy,
-		Category:       q.Get("category"),
+		Category:       cat,
 		DiscoverSort:   q.Get("discover"),
 		BypassCache:    s.requestCacheBypass(r),
 	})

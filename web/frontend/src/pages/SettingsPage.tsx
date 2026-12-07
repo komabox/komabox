@@ -8,6 +8,7 @@ interface FormState {
   nyaaUrl: string;
   defaultUncachedPolicy: string;
   defaultBrowseOrder: string;
+  defaultCategory: string;
   permanentStorageDir: string;
   torboxApiKey: string;
   p2pDiskQuotaGiB: string;
@@ -25,6 +26,7 @@ function buildFormState(s: AdminSettings): FormState {
     nyaaUrl: s.nyaaUrl || "",
     defaultUncachedPolicy: s.defaultUncachedPolicy || "p2p",
     defaultBrowseOrder: s.defaultBrowseOrder || "seeders",
+    defaultCategory: s.defaultCategory || "3_1",
     permanentStorageDir: s.permanentStorageDir || "",
     torboxApiKey: "",
     p2pDiskQuotaGiB: ((s.p2pDiskQuotaBytes || 0) / (1024 * 1024 * 1024)).toFixed(1),
@@ -46,6 +48,7 @@ export function SettingsPage() {
     nyaaUrl: "",
     defaultUncachedPolicy: "p2p",
     defaultBrowseOrder: "seeders",
+    defaultCategory: "3_1",
     permanentStorageDir: "",
     torboxApiKey: "",
     p2pDiskQuotaGiB: "20.0",
@@ -90,6 +93,7 @@ export function SettingsPage() {
         nyaaUrl: form.nyaaUrl.trim(),
         defaultUncachedPolicy: form.defaultUncachedPolicy,
         defaultBrowseOrder: form.defaultBrowseOrder,
+        defaultCategory: form.defaultCategory,
         permanentStorageDir: form.permanentStorageDir.trim(),
         p2pDiskQuotaBytes: Math.round(Number(form.p2pDiskQuotaGiB || 20) * 1024 * 1024 * 1024),
         p2pSeedRatio: Number(form.p2pSeedRatio || 0),
@@ -216,6 +220,20 @@ export function SettingsPage() {
             >
               <option value="seeders">Popular First (Seeders)</option>
               <option value="latest">Latest First</option>
+            </select>
+          </label>
+
+          <label className="flex flex-col gap-1 text-xs text-slate-400">
+            Default Nyaa Category
+            <select
+              value={form.defaultCategory}
+              onChange={(e) => setForm({ ...form, defaultCategory: e.target.value })}
+              className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-indigo-500"
+            >
+              <option value="3_1">English</option>
+              <option value="3_0">All Literature</option>
+              <option value="3_2">Non-English</option>
+              <option value="3_3">Raw</option>
             </select>
           </label>
 

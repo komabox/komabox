@@ -123,27 +123,31 @@ fn api_token() -> String {
 }
 
 fn nyaa_category() -> String {
-	pref_string("nyaa_category", "3_1")
+	pref_string("nyaa_category", "default")
 }
 
 fn uncached_policy() -> String {
-	pref_string("uncached_policy", "p2p")
+	pref_string("uncached_policy", "default")
 }
 
 fn build_browse_url(base: &str, query: &str, cat: &str, sort: &str, page: i32) -> String {
-	let sort_param = if sort.is_empty() {
-		String::new()
-	} else {
-		format!("&sort={sort}")
-	};
-	if query.is_empty() {
-		format!("{base}/api/v1/browse?category={cat}&page={page}{sort_param}")
+	let mut url = if query.is_empty() {
+		format!("{base}/api/v1/browse?page={page}")
 	} else {
 		format!(
-			"{base}/api/v1/search?q={}&category={cat}&page={page}{sort_param}",
+			"{base}/api/v1/search?q={}&page={page}",
 			encode_uri_component(query)
 		)
+	};
+	if !cat.is_empty() && cat != "default" {
+		url.push_str("&category=");
+		url.push_str(&encode_uri_component(cat));
 	}
+	if !sort.is_empty() {
+		url.push_str("&sort=");
+		url.push_str(&encode_uri_component(sort));
+	}
+	url
 }
 
 fn authorized_get(url: &str) -> Result<Request> {
@@ -278,11 +282,19 @@ impl Source for Komabox {
 		if needs_chapters {
 			let policy = uncached_policy();
 			let cat = nyaa_category();
-			let url = format!(
-				"{base}/api/v1/manga/{key_enc}/releases?uncached={}&category={}",
-				encode_uri_component(&policy),
-				encode_uri_component(&cat)
-			);
+			let mut params: Vec<String> = Vec::new();
+			if !policy.is_empty() && policy != "default" {
+				params.push(format!("uncached={}", encode_uri_component(&policy)));
+			}
+			if !cat.is_empty() && cat != "default" {
+				params.push(format!("category={}", encode_uri_component(&cat)));
+			}
+			let qs = if params.is_empty() {
+				String::new()
+			} else {
+				format!("?{}", params.join("&"))
+			};
+			let url = format!("{base}/api/v1/manga/{key_enc}/releases{qs}");
 			let resp: ApiReleasesResponse = authorized_get(&url)?.json_owned()?;
 			let chapters = resp
 				.releases
@@ -350,10 +362,15 @@ impl Source for Komabox {
 	fn get_page_list(&self, _manga: Manga, chapter: Chapter) -> Result<Vec<Page>> {
 		let base = base_url();
 		let policy = uncached_policy();
+		let has_policy = !policy.is_empty() && policy != "default";
+		let policy_query = if has_policy {
+			format!("?uncached={}", encode_uri_component(&policy))
+		} else {
+			String::new()
+		};
 		let url = format!(
-			"{base}/api/v1/stream/{}/pages?uncached={}",
+			"{base}/api/v1/stream/{}/pages{policy_query}",
 			encode_uri_component(&chapter.key),
-			encode_uri_component(&policy)
 		);
 		let resp: ApiPagesResponse = authorized_get(&url)?.json_owned()?;
 		let token = api_token();
@@ -363,13 +380,10 @@ impl Source for Komabox {
 			.pages
 			.into_iter()
 			.map(|p| {
-				let mut img_url = format!(
-					"{base}/api/v1/stream/{tok_enc}/pages/{}?uncached={}",
-					p.index,
-					encode_uri_component(&policy)
-				);
+				let mut img_url = format!("{base}/api/v1/stream/{tok_enc}/pages/{}{policy_query}", p.index);
 				if !token.is_empty() {
-					img_url.push_str("&token=");
+					img_url.push(if has_policy { '&' } else { '?' });
+					img_url.push_str("token=");
 					img_url.push_str(&encode_uri_component(&token));
 				}
 				Page {

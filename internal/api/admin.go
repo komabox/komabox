@@ -306,6 +306,7 @@ func (s *Server) handleAdminGetSettings(w http.ResponseWriter, _ *http.Request) 
 		"nyaaUrl":                     cfg.NyaaURL,
 		"defaultUncachedPolicy":       cfg.DefaultUncachedPolicy,
 		"defaultBrowseOrder":          cfg.DefaultBrowseOrder,
+		"defaultCategory":             cfg.DefaultCategory,
 		"permanentStorageDir":         cfg.PermanentStorageDir,
 		"p2pDiskQuotaBytes":           cfg.P2PDiskQuotaBytes,
 		"p2pSeedRatio":                cfg.P2PSeedRatio,
@@ -348,6 +349,12 @@ func (s *Server) handleAdminUpdateSettings(w http.ResponseWriter, r *http.Reques
 	}
 	if body.DefaultBrowseOrder != nil {
 		if err := save("default_browse_order", config.NormalizeBrowseOrder(*body.DefaultBrowseOrder)); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
+	if body.DefaultCategory != nil {
+		if err := save("default_category", config.NormalizeCategory(*body.DefaultCategory)); err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
@@ -438,6 +445,7 @@ func (s *Server) handleAdminUpdateSettings(w http.ResponseWriter, r *http.Reques
 		"nyaaUrl", updatedCfg.NyaaURL,
 		"defaultUncachedPolicy", updatedCfg.DefaultUncachedPolicy,
 		"defaultBrowseOrder", updatedCfg.DefaultBrowseOrder,
+		"defaultCategory", updatedCfg.DefaultCategory,
 		"storageTier", updatedCfg.ActiveStorageTier(),
 		"debridEnabled", updatedCfg.TorBoxAPIKey != "",
 		"cacheBypass", updatedCfg.CacheBypass,

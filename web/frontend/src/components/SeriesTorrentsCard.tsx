@@ -1,6 +1,8 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { RefreshCw, Search } from "lucide-react";
-import type { HealthzResponse, ReleaseItem } from "../types/api";
+import { fetchHealthz } from "../lib/api";
+import { fmtCategory } from "../lib/format";
+import type { ReleaseItem } from "../types/api";
 import {
   TorrentGroupsList,
   TorrentSortSelect,
@@ -52,24 +54,26 @@ export function SeriesTorrentsCard({
   extraControls,
 }: SeriesTorrentsCardProps) {
   const [nyaaBaseUrl, setNyaaBaseUrl] = useState("https://nyaa.si");
+  const [defaultCategory, setDefaultCategory] = useState("");
   const [discoverSort, setDiscoverSort] = useState<DiscoverSort>("seeders");
 
   useEffect(() => {
     let cancelled = false;
-    fetch("/healthz")
-      .then((r) => (r.ok ? r.json() : null))
-      .then((h: HealthzResponse | null) => {
-        if (!cancelled && h?.nyaaUrl) {
-          setNyaaBaseUrl(h.nyaaUrl.replace(/\/+$/, ""));
-        }
-      })
-      .catch(() => {
-        // Keep the default when /healthz is unreachable.
-      });
+    void fetchHealthz().then((h) => {
+      if (cancelled || !h) return;
+      if (h.nyaaUrl) {
+        setNyaaBaseUrl(h.nyaaUrl.replace(/\/+$/, ""));
+      }
+      if (h.defaultCategory) {
+        setDefaultCategory(h.defaultCategory);
+      }
+    });
     return () => {
       cancelled = true;
     };
   }, []);
+
+  const defaultCategoryLabel = defaultCategory ? fmtCategory(defaultCategory) : "";
 
   return (
     <div className="rounded-xl border border-slate-800 bg-slate-900/80 p-4">
@@ -105,7 +109,12 @@ export function SeriesTorrentsCard({
             aria-label="Filter by category"
             className="rounded-md border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs text-slate-200 outline-none"
           >
-            <option value="">Category: All</option>
+            <option value="">
+              {defaultCategoryLabel
+                ? `Category: Server Default (${defaultCategoryLabel})`
+                : "Category: Server Default"}
+            </option>
+            <option value="3_0">All Literature</option>
             <option value="3_1">English</option>
             <option value="3_2">Non-English</option>
             <option value="3_3">Raw</option>

@@ -7,8 +7,8 @@ import {
 } from "@paperback/types";
 
 export const DEFAULT_SERVER_URL = "http://localhost:8080";
-export const DEFAULT_CATEGORY = "3_1";
-export const DEFAULT_UNCACHED_POLICY = "p2p";
+export const DEFAULT_CATEGORY = "default";
+export const DEFAULT_UNCACHED_POLICY = "default";
 
 export interface KomaboxPrefs {
   serverUrl: string;
@@ -47,6 +47,7 @@ export class KomaboxSettingsForm extends Form {
           minItemCount: 1,
           maxItemCount: 1,
           options: [
+            { id: "default", title: "Server Default" },
             { id: "3_0", title: "All Literature" },
             { id: "3_1", title: "English" },
             { id: "3_2", title: "Non-English" },
@@ -56,11 +57,12 @@ export class KomaboxSettingsForm extends Form {
         }),
         SelectRow("uncachedPolicy", {
           title: "Uncached Torrent Policy",
-          subtitle: "P2P fallback streams locally; Debrid-only queues on Debrid; Hide shows cached/local only",
+          subtitle: "Server Default uses Admin Settings; P2P fallback streams locally; Debrid-only queues on Debrid; Hide shows cached/local only",
           value: [prefs.uncachedPolicy],
           minItemCount: 1,
           maxItemCount: 1,
           options: [
+            { id: "default", title: "Server Default" },
             { id: "p2p", title: "P2P Fallback" },
             { id: "debrid", title: "Debrid-Only" },
             { id: "hide", title: "Hide Uncached" },

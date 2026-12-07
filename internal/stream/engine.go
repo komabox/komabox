@@ -285,8 +285,8 @@ func (e *Engine) resolveArchive(ctx context.Context, releaseToken, uncachedOverr
 
 	cfg := e.getConfig()
 	policy := cfg.DefaultUncachedPolicy
-	if strings.TrimSpace(uncachedOverride) != "" {
-		policy = config.NormalizeUncachedPolicy(uncachedOverride)
+	if trimmed := strings.TrimSpace(uncachedOverride); trimmed != "" && !strings.EqualFold(trimmed, "default") {
+		policy = config.NormalizeUncachedPolicy(trimmed)
 	}
 
 	torrentTitle, displayTitle, filePath, rawMetainfo := e.resolveMeta(ctx, payload)

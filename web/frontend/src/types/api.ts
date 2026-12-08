@@ -223,6 +223,7 @@ export interface AdminSettings {
   hideUncachedTorrents: boolean;
   dedupVolumes: boolean;
   hideChapters: boolean;
+  torboxEnabled: boolean;
   hasTorboxApiKey: boolean;
   torboxApiKeyMasked: string;
   hasAdminKey: boolean;

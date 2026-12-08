@@ -11,6 +11,7 @@ import { MappingsPage } from "./pages/MappingsPage";
 import { MangaPage, MangaReleaseRedirectPage } from "./pages/MangaPage";
 import { ReaderPage } from "./pages/ReaderPage";
 import { SeriesPage } from "./pages/SeriesPage";
+import { ServicesPage } from "./pages/ServicesPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { StoragePage } from "./pages/StoragePage";
 
@@ -27,6 +28,7 @@ function AdminRoutes() {
           <Route path="/explorer" element={<ExplorerPage />} />
           <Route path="/mappings" element={<MappingsPage />} />
           <Route path="/storage" element={<StoragePage />} />
+          <Route path="/services" element={<ServicesPage />} />
           <Route path="/settings" element={<SettingsPage />} />
           <Route path="*" element={<Navigate to="/downloads" replace />} />
         </Route>

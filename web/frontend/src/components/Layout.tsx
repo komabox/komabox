@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
 import {
   BookOpen,
+  Cloud,
   Compass,
   Download,
   HardDrive,
@@ -24,6 +25,7 @@ const navItems = [
   { to: "/explorer", label: "API Explorer", icon: Terminal },
   { to: "/mappings", label: "Catalog & Mappings", icon: Link2 },
   { to: "/storage", label: "Storage & Cache", icon: HardDrive },
+  { to: "/services", label: "Services", icon: Cloud },
   { to: "/settings", label: "Settings & Extensions", icon: Settings },
 ];
 

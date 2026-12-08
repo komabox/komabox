@@ -70,7 +70,7 @@ func main() {
 	nyaaClient := nyaa.NewClient(cfg.NyaaURL, cfg.UserAgent, httpClient)
 	anilistClient := metadata.NewAniListClient(cfg.AniListURL, cfg.UserAgent, httpClient)
 
-	torboxClient := debrid.NewTorBoxClient(cfg.TorBoxURL, cfg.TorBoxAPIKey, cfg.UserAgent, httpClient)
+	torboxClient := debrid.NewTorBoxClient(cfg.TorBoxURL, cfg.ActiveTorBoxAPIKey(), cfg.UserAgent, httpClient)
 	debridMgr := debrid.NewManager(torboxClient, st)
 
 	p2pMgr, err := p2p.NewManager(cfg, st, p2p.Options{})

@@ -12,7 +12,6 @@ interface FormState {
   defaultUncachedPolicy: string;
   defaultBrowseOrder: string;
   defaultCategory: string;
-  torboxApiKey: string;
   storageLimitGiB: string;
   debridCacheLimitGiB: string;
   p2pSeedRatio: string;
@@ -31,7 +30,6 @@ function buildFormState(s: AdminSettings): FormState {
     defaultUncachedPolicy: s.defaultUncachedPolicy || "p2p",
     defaultBrowseOrder: s.defaultBrowseOrder || "seeders",
     defaultCategory: s.defaultCategory || "3_1",
-    torboxApiKey: "",
     storageLimitGiB: ((s.storageLimitBytes || 0) / (1024 * 1024 * 1024)).toFixed(1),
     debridCacheLimitGiB: ((s.debridCacheLimitBytes || 0) / (1024 * 1024 * 1024)).toFixed(1),
     p2pSeedRatio: String(s.p2pSeedRatio ?? 1),
@@ -67,7 +65,6 @@ export function SettingsPage() {
     defaultUncachedPolicy: "p2p",
     defaultBrowseOrder: "seeders",
     defaultCategory: "3_1",
-    torboxApiKey: "",
     storageLimitGiB: "0.0",
     debridCacheLimitGiB: "5.0",
     p2pSeedRatio: "1",
@@ -126,7 +123,6 @@ export function SettingsPage() {
         dedupVolumes: form.dedupVolumes,
         hideChapters: form.hideChapters,
       };
-      if (form.torboxApiKey.trim()) payload.torboxApiKey = form.torboxApiKey.trim();
 
       await apiJSON("/admin/api/settings", {
         method: "PUT",
@@ -260,21 +256,6 @@ export function SettingsPage() {
               <option value="3_2">Non-English</option>
               <option value="3_3">Raw</option>
             </select>
-          </label>
-
-          <label className="flex flex-col gap-1 text-xs text-slate-400">
-            TorBox API Key (blank to keep current)
-            <input
-              type="password"
-              value={form.torboxApiKey}
-              onChange={(e) => setForm({ ...form, torboxApiKey: e.target.value })}
-              placeholder={
-                meta?.hasTorboxApiKey
-                  ? `Configured (${meta.torboxApiKeyMasked})`
-                  : "Optional TorBox API Key"
-              }
-              className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-indigo-500"
-            />
           </label>
 
           <label className="flex flex-col gap-1 text-xs text-slate-400">

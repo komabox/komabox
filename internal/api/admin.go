@@ -367,6 +367,7 @@ func (s *Server) handleAdminGetSettings(w http.ResponseWriter, _ *http.Request) 
 		"hideUncachedTorrents":  cfg.HideUncachedTorrents,
 		"dedupVolumes":          cfg.DedupVolumes,
 		"hideChapters":          cfg.HideChapters,
+		"torboxEnabled":         cfg.TorBoxEnabled,
 		"hasTorboxApiKey":       cfg.TorBoxAPIKey != "",
 		"torboxApiKeyMasked":    maskSecret(cfg.TorBoxAPIKey),
 		"hasAdminKey":           cfg.AdminKey != "",
@@ -412,6 +413,12 @@ func (s *Server) handleAdminUpdateSettings(w http.ResponseWriter, r *http.Reques
 	}
 	if body.TorBoxAPIKey != nil {
 		if err := save("torbox_api_key", strings.TrimSpace(*body.TorBoxAPIKey)); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
+	if body.TorBoxEnabled != nil {
+		if err := save("torbox_enabled", *body.TorBoxEnabled); err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
@@ -498,7 +505,7 @@ func (s *Server) handleAdminUpdateSettings(w http.ResponseWriter, r *http.Reques
 		s.nyaa.SetBaseURL(updatedCfg.NyaaURL)
 	}
 	if s.debrid != nil {
-		s.debrid.SetClient(debrid.NewTorBoxClient(updatedCfg.TorBoxURL, updatedCfg.TorBoxAPIKey, updatedCfg.UserAgent, s.http))
+		s.debrid.SetClient(debrid.NewTorBoxClient(updatedCfg.TorBoxURL, updatedCfg.ActiveTorBoxAPIKey(), updatedCfg.UserAgent, s.http))
 	}
 	if s.p2p != nil {
 		s.p2p.UpdateConfig(updatedCfg)
@@ -523,7 +530,7 @@ func (s *Server) handleAdminUpdateSettings(w http.ResponseWriter, r *http.Reques
 		"defaultCategory", updatedCfg.DefaultCategory,
 		"storageLimitBytes", updatedCfg.StorageLimitBytes,
 		"debridCacheLimitBytes", updatedCfg.DebridCacheLimitBytes,
-		"debridEnabled", updatedCfg.TorBoxAPIKey != "",
+		"debridEnabled", updatedCfg.ActiveTorBoxAPIKey() != "",
 		"cacheBypass", updatedCfg.CacheBypass,
 		"hideUncachedTorrents", updatedCfg.HideUncachedTorrents,
 		"dedupVolumes", updatedCfg.DedupVolumes,

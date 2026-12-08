@@ -42,6 +42,7 @@ type Config struct {
 	AniListURL            string
 	TorBoxURL             string
 	TorBoxAPIKey          string
+	TorBoxEnabled         bool
 	UserAgent             string
 	RequestTimeout        time.Duration
 	DefaultUncachedPolicy string
@@ -63,6 +64,7 @@ type Config struct {
 type RuntimeOverrides struct {
 	NyaaURL               *string  `json:"nyaaUrl,omitempty"`
 	TorBoxAPIKey          *string  `json:"torboxApiKey,omitempty"`
+	TorBoxEnabled         *bool    `json:"torboxEnabled,omitempty"`
 	DefaultUncachedPolicy *string  `json:"defaultUncachedPolicy,omitempty"`
 	DefaultBrowseOrder    *string  `json:"defaultBrowseOrder,omitempty"`
 	DefaultCategory       *string  `json:"defaultCategory,omitempty"`
@@ -108,6 +110,7 @@ func Load() Config {
 		NyaaURL:               "",
 		AniListURL:            "https://graphql.anilist.co",
 		TorBoxURL:             "https://api.torbox.app",
+		TorBoxEnabled:         true,
 		UserAgent:             "komabox/0.1",
 		RequestTimeout:        30 * time.Second,
 		DefaultUncachedPolicy: UncachedPolicyP2P,
@@ -121,6 +124,14 @@ func Load() Config {
 		DedupVolumes:          true,
 		HideChapters:          true,
 	}
+}
+
+// ActiveTorBoxAPIKey returns the TorBox API key only when TorBox is enabled.
+func (c Config) ActiveTorBoxAPIKey() string {
+	if !c.TorBoxEnabled {
+		return ""
+	}
+	return c.TorBoxAPIKey
 }
 
 // DebridCacheDir returns the internal directory under DataDir used for temporary Debrid archive caching.
@@ -142,6 +153,9 @@ func (c Config) ApplySettings(settings map[string]json.RawMessage) Config {
 	}
 	if v, ok := decodeSetting[string](settings, "torbox_api_key"); ok {
 		c.TorBoxAPIKey = strings.TrimSpace(v)
+	}
+	if v, ok := decodeSetting[bool](settings, "torbox_enabled"); ok {
+		c.TorBoxEnabled = v
 	}
 	if v, ok := decodeSetting[string](settings, "default_uncached_policy"); ok && v != "" {
 		c.DefaultUncachedPolicy = NormalizeUncachedPolicy(v)

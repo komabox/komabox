@@ -15,7 +15,7 @@ import {
 } from "lucide-react";
 import { useApp } from "../context/AppContext";
 import { apiJSON } from "../lib/api";
-import { fmtRate, streamPageUrl } from "../lib/format";
+import { fmtRate, fmtTransferState, streamPageUrl } from "../lib/format";
 import type { PagesResult } from "../types/api";
 
 type ReaderMode = "single" | "strip";
@@ -290,7 +290,7 @@ export function ReaderPage() {
                       {result.provider}
                     </span>
                   )}
-                  {result.state && <span>{result.state}</span>}
+                  {result.state && <span>{fmtTransferState(result.state)}</span>}
                   <span>• {result.pageCount} pages</span>
                 </>
               )}
@@ -339,7 +339,7 @@ export function ReaderPage() {
                 Transfer in progress — live PNG placeholder active
               </div>
               <div className="text-xs text-amber-200/80">
-                Provider: {result.provider || "-"} • State: {result.state || "buffering"} • {pct}% •{" "}
+                Provider: {result.provider || "-"} • State: {fmtTransferState(result.state || "buffering")} • {pct}% •{" "}
                 {fmtRate(result.speedBps)} • Peers {result.peers || 0} (Seeds {result.seeders || 0})
               </div>
             </div>

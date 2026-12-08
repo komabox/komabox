@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Search } from "lucide-react";
 import { useApp } from "../context/AppContext";
+import { fmtSeriesStatus } from "../lib/format";
 import { apiJSON } from "../lib/api";
 import type { AniListResult, MappingItem } from "../types/api";
 
@@ -173,7 +174,7 @@ export function MappingsPage() {
                 <div className="min-w-0 flex-1">
                   <div className="truncate text-xs font-semibold text-slate-100">{m.title}</div>
                   <div className="text-[11px] text-slate-400">
-                    ID #{m.anilistId} • {m.status}
+                    ID #{m.anilistId} • {fmtSeriesStatus(m.status)}
                   </div>
                   <button
                     type="button"

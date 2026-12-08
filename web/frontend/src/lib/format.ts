@@ -150,6 +150,88 @@ export function streamPageUrl(
   return `/api/v1/stream/${encodeURIComponent(releaseToken)}/pages/${pageIndex}${qs ? `?${qs}` : ""}`;
 }
 
+export const ANILIST_LOGO_URL = "https://anilist.co/img/icons/icon.svg";
+
+function humanizeLabel(raw?: string): string {
+  const s = (raw || "").trim();
+  if (!s) return "";
+  return s
+    .replace(/[_-]+/g, " ")
+    .replace(/\s+/g, " ")
+    .split(" ")
+    .map((word) => (word ? word[0].toUpperCase() + word.slice(1).toLowerCase() : ""))
+    .join(" ");
+}
+
+export function fmtAvailability(avail: string): string {
+  switch (avail) {
+    case "local":
+      return "Local";
+    case "debrid_cached":
+      return "Debrid";
+    case "downloading":
+      return "Downloading";
+    case "p2p_seeded":
+      return "P2P Seeded";
+    case "uncached":
+      return "Unseeded";
+    default:
+      return humanizeLabel(avail);
+  }
+}
+
+export function fmtTransferState(state?: string): string {
+  const s = (state || "").trim();
+  if (!s) return "";
+  switch (s.toLowerCase()) {
+    case "cached":
+      return "Cached";
+    case "downloading":
+      return "Downloading";
+    case "seeding":
+      return "Seeding";
+    case "uploading":
+      return "Uploading";
+    case "completed":
+      return "Completed";
+    case "paused":
+      return "Paused";
+    case "missing":
+      return "Missing";
+    case "idle":
+      return "Idle";
+    case "stopped":
+      return "Stopped";
+    case "buffering":
+      return "Buffering";
+    case "metadl":
+      return "Fetching Metadata";
+    case "checkingresumedata":
+      return "Checking";
+    default:
+      return humanizeLabel(s);
+  }
+}
+
+export function fmtSeriesStatus(status?: string): string {
+  const s = (status || "").trim();
+  if (!s) return "";
+  switch (s.toUpperCase()) {
+    case "FINISHED":
+      return "Finished";
+    case "RELEASING":
+      return "Releasing";
+    case "NOT_YET_RELEASED":
+      return "Not Yet Released";
+    case "CANCELLED":
+      return "Cancelled";
+    case "HIATUS":
+      return "Hiatus";
+    default:
+      return humanizeLabel(s);
+  }
+}
+
 export function availabilityBadgeTone(avail: string): string {
   switch (avail) {
     case "local":

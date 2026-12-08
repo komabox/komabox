@@ -14,7 +14,7 @@ import {
 } from "lucide-react";
 import { useApp } from "../context/AppContext";
 import { apiJSON } from "../lib/api";
-import { fmtBytes, fmtRate } from "../lib/format";
+import { fmtBytes, fmtRate, fmtTransferState } from "../lib/format";
 import type { DownloadsResponse, P2PDownload } from "../types/api";
 
 type PollSetting = "auto" | "2000" | "5000" | "10000" | "off";
@@ -370,7 +370,7 @@ export function DownloadsPage() {
                               : "bg-slate-800 text-slate-300"
                           }`}
                         >
-                          {t.missing ? "missing" : t.state}
+                          {fmtTransferState(t.missing ? "missing" : t.state)}
                         </span>
                       </div>
                     </div>
@@ -585,7 +585,7 @@ export function DownloadsPage() {
                           : "bg-sky-500/20 text-sky-300"
                       }`}
                     >
-                      {d.state} ({pct}%)
+                      {fmtTransferState(d.state)} ({pct}%)
                     </span>
                   </div>
                   <div className="mt-1 text-xs text-slate-400">

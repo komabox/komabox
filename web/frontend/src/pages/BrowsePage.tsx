@@ -6,7 +6,7 @@ import { Link, useLocation, useNavigate, useSearchParams } from "react-router-do
 import { ChevronLeft, ChevronRight, Search, Terminal } from "lucide-react";
 import { useApp } from "../context/AppContext";
 import { apiJSON, fetchHealthz } from "../lib/api";
-import { fmtCategory, fmtDate } from "../lib/format";
+import { ANILIST_LOGO_URL, fmtCategory, fmtDate } from "../lib/format";
 import type { BrowseResult, HealthzResponse } from "../types/api";
 
 export function BrowsePage() {
@@ -314,13 +314,22 @@ export function BrowsePage() {
                     </div>
                   )}
                   <span
-                    className={`absolute left-2 top-2 rounded-full px-2 py-0.5 text-[10px] font-medium backdrop-blur ${
+                    className={`absolute left-2 top-2 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium backdrop-blur ${
                       item.matched
-                        ? "bg-emerald-950/80 text-emerald-300 ring-1 ring-emerald-500/40"
+                        ? "bg-[#152232]/90 text-sky-300 ring-1 ring-[#02A9FF]/40"
                         : "bg-amber-950/80 text-amber-300 ring-1 ring-amber-500/40"
                     }`}
                   >
-                    {item.matched ? item.id : "Indexer Fallback"}
+                    {item.matched && item.id.startsWith("al:") ? (
+                      <>
+                        <img src={ANILIST_LOGO_URL} alt="AniList" className="h-3 w-3" />
+                        {item.id.slice(3)}
+                      </>
+                    ) : item.matched ? (
+                      item.id
+                    ) : (
+                      "Indexer Fallback"
+                    )}
                   </span>
                 </div>
 

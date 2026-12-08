@@ -3,7 +3,7 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronDown, ChevronUp, ExternalLink } from "lucide-react";
-import { availabilityBadgeTone, fmtBytes, fmtCategory, fmtDate } from "../lib/format";
+import { availabilityBadgeTone, fmtAvailability, fmtBytes, fmtCategory, fmtDate } from "../lib/format";
 import type { ReleaseItem } from "../types/api";
 
 export interface TorrentGroup {
@@ -233,7 +233,7 @@ export function TorrentGroupsList({
                   <span
                     className={`rounded-full border px-2 py-0.5 text-[11px] font-medium ${availabilityBadgeTone(g.availability)}`}
                   >
-                    {g.availability}
+                    {fmtAvailability(g.availability)}
                     {g.availability === "local" && g.totalCount > 1 && g.localCount < g.totalCount
                       ? ` (${g.localCount}/${g.totalCount})`
                       : g.availability === "downloading" && pct !== null
@@ -256,11 +256,11 @@ export function TorrentGroupsList({
                   <span className="text-sky-300">Leech {g.leechers}</span>
                   <span>Done {g.completed}</span>
                   <span>Published: {fmtDate(g.publishedAt)}</span>
-                  {g.nyaaId > 0 && <span>Indexer #{g.nyaaId}</span>}
+                  {g.nyaaId > 0 && <span className="hidden sm:inline">Indexer #{g.nyaaId}</span>}
                 </div>
 
                 {g.infoHash && (
-                  <div className="break-all font-mono text-[11px] text-slate-400">
+                  <div className="hidden break-all font-mono text-[11px] text-slate-400 sm:block">
                     InfoHash: {g.infoHash}
                   </div>
                 )}
@@ -342,7 +342,7 @@ export function TorrentGroupsList({
                             <span
                               className={`rounded-full border px-2 py-0.5 text-[10px] font-medium ${availabilityBadgeTone(item.availability)}`}
                             >
-                              {item.availability}
+                              {fmtAvailability(item.availability)}
                               {itemPct !== null ? ` (${itemPct}%)` : ""}
                             </span>
                             {item.edition && (

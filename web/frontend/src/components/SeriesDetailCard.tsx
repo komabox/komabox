@@ -1,8 +1,9 @@
 // Copyright 2026 The Komabox Authors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { ExternalLink } from "lucide-react";
-import { cleanDescription } from "../lib/format";
+import { useEffect, useRef, useState } from "react";
+import { ChevronDown, ChevronUp, ExternalLink } from "lucide-react";
+import { ANILIST_LOGO_URL, cleanDescription, fmtSeriesStatus } from "../lib/format";
 import type { SeriesDetail } from "../types/api";
 import { FormattedDescription } from "./FormattedDescription";
 
@@ -18,6 +19,30 @@ export function SeriesDetailCard({
   showAdminBadges = false,
 }: SeriesDetailCardProps) {
   const desc = cleanDescription(detail?.description);
+  const [descExpanded, setDescExpanded] = useState(false);
+  const [descOverflows, setDescOverflows] = useState(false);
+  const descRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    setDescExpanded(false);
+  }, [detail?.id, desc]);
+
+  useEffect(() => {
+    const el = descRef.current;
+    if (!el || !desc) {
+      setDescOverflows(false);
+      return;
+    }
+    const measure = () => {
+      setDescOverflows(el.scrollHeight > 104);
+    };
+    measure();
+    if (typeof ResizeObserver !== "undefined") {
+      const ro = new ResizeObserver(measure);
+      ro.observe(el);
+      return () => ro.disconnect();
+    }
+  }, [desc]);
 
   return (
     <section className="rounded-xl border border-slate-800 bg-slate-900/80 p-4 sm:p-5">
@@ -52,25 +77,22 @@ export function SeriesDetailCard({
                   target="_blank"
                   rel="noreferrer"
                   title="Open on AniList"
-                  className="inline-flex items-center gap-1 rounded-full bg-indigo-500/20 px-2.5 py-0.5 font-mono text-xs text-indigo-300 hover:bg-indigo-500/30"
+                  className="inline-flex items-center gap-1.5 rounded-full border border-[#02A9FF]/30 bg-[#152232] px-2.5 py-0.5 font-mono text-xs text-sky-300 hover:border-[#02A9FF]/60 hover:bg-[#1b2c42]"
                 >
-                  {detail.id}
-                  <ExternalLink className="h-3 w-3" />
+                  <img src={ANILIST_LOGO_URL} alt="AniList" className="h-3.5 w-3.5" />
+                  {detail.anilistId}
+                  <ExternalLink className="h-3 w-3 text-[#02A9FF]" />
                 </a>
               ) : (
                 <span className="rounded-full bg-indigo-500/20 px-2.5 py-0.5 font-mono text-xs text-indigo-300">
                   {detail.id}
                 </span>
               )}
-              <span
-                className={`rounded-full px-2.5 py-0.5 text-xs ${
-                  detail.matched
-                    ? "bg-emerald-500/20 text-emerald-300"
-                    : "bg-amber-500/20 text-amber-300"
-                }`}
-              >
-                {detail.matched ? "AniList Matched" : "Indexer Fallback"}
-              </span>
+              {!detail.matched && (
+                <span className="rounded-full bg-amber-500/20 px-2.5 py-0.5 text-xs text-amber-300">
+                  Indexer Fallback
+                </span>
+              )}
               {showAdminBadges && detail.manualOverride && (
                 <span className="rounded-full bg-sky-500/20 px-2.5 py-0.5 text-xs text-sky-300">
                   Manual Override
@@ -78,7 +100,7 @@ export function SeriesDetailCard({
               )}
               {detail.status && (
                 <span className="rounded-full bg-slate-800 px-2.5 py-0.5 text-xs text-slate-300">
-                  {detail.status}
+                  {fmtSeriesStatus(detail.status)}
                 </span>
               )}
               {showAdminBadges && detail.normalizedKey && (
@@ -102,7 +124,34 @@ export function SeriesDetailCard({
             )}
 
             {desc ? (
-              <FormattedDescription text={desc} />
+              <div>
+                <div
+                  ref={descRef}
+                  className={`relative ${!descExpanded ? "max-h-24 overflow-hidden" : ""}`}
+                >
+                  <FormattedDescription text={desc} />
+                  {!descExpanded && descOverflows && (
+                    <div className="pointer-events-none absolute inset-x-0 bottom-0 h-10 bg-gradient-to-t from-slate-900 to-transparent" />
+                  )}
+                </div>
+                {descOverflows && (
+                  <button
+                    type="button"
+                    onClick={() => setDescExpanded((v) => !v)}
+                    className="mt-1.5 inline-flex items-center gap-1 text-xs font-medium text-indigo-400 hover:text-indigo-300"
+                  >
+                    {descExpanded ? (
+                      <>
+                        Show less <ChevronUp className="h-3.5 w-3.5" />
+                      </>
+                    ) : (
+                      <>
+                        Show more <ChevronDown className="h-3.5 w-3.5" />
+                      </>
+                    )}
+                  </button>
+                )}
+              </div>
             ) : (
               <p className="text-xs text-slate-500">No description available.</p>
             )}

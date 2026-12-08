@@ -116,11 +116,20 @@ func (s *Server) handleAdminDownloads(w http.ResponseWriter, r *http.Request) {
 	var debTorrents []debrid.UserTorrent
 	var debErr string
 	if s.debrid != nil && s.debrid.Enabled() {
-		items, err := s.debrid.ListUserTorrents(r.Context())
+		initiated, err := s.store.ListDebridDownloadHashes(r.Context())
 		if err != nil {
 			debErr = err.Error()
-		} else {
-			debTorrents = items
+		} else if len(initiated) > 0 {
+			items, err := s.debrid.ListUserTorrents(r.Context())
+			if err != nil {
+				debErr = err.Error()
+			} else {
+				for _, item := range items {
+					if _, ok := initiated[strings.ToLower(strings.TrimSpace(item.Hash))]; ok {
+						debTorrents = append(debTorrents, item)
+					}
+				}
+			}
 		}
 	}
 

@@ -888,3 +888,90 @@ func TestAdminServicesEndpoints(t *testing.T) {
 		t.Fatalf("expected 404 for unknown provider, got %d", rec.Code)
 	}
 }
+
+type stubAdminDebridClient struct {
+	torrents  []debrid.UserTorrent
+	listCalls int
+}
+
+func (s *stubAdminDebridClient) Name() string  { return "torbox" }
+func (s *stubAdminDebridClient) Enabled() bool { return true }
+func (s *stubAdminDebridClient) CheckCached(_ context.Context, _ []string) (map[string]debrid.CachedTorrent, error) {
+	return nil, nil
+}
+func (s *stubAdminDebridClient) ListUserTorrents(_ context.Context) ([]debrid.UserTorrent, error) {
+	s.listCalls++
+	return append([]debrid.UserTorrent(nil), s.torrents...), nil
+}
+func (s *stubAdminDebridClient) ResolveOrQueueFile(_ context.Context, _, _, _ string, _ bool) (debrid.ResolveResult, error) {
+	return debrid.ResolveResult{}, nil
+}
+
+func TestAdminDownloadsFiltersDebridToInitiatedItems(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "downloads-debrid.db"))
+	if err != nil {
+		t.Fatalf("Open store failed: %v", err)
+	}
+	defer st.Close()
+
+	hInitiated := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	hExternal1 := "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	hExternal2 := "cccccccccccccccccccccccccccccccccccccccc"
+
+	stubClient := &stubAdminDebridClient{
+		torrents: []debrid.UserTorrent{
+			{ID: 1, Hash: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", Name: "Sample Series Vol. 1", Ready: true, Progress: 1, State: "cached"},
+			{ID: 2, Hash: hExternal1, Name: "External Archive A", Ready: true, Progress: 1, State: "cached"},
+			{ID: 3, Hash: hExternal2, Name: "External Archive B", Ready: false, Progress: 0.5, State: "downloading"},
+		},
+	}
+
+	router := NewRouterWithDeps(Dependencies{
+		Config: config.Load(),
+		Store:  st,
+		Debrid: debrid.NewManager(stubClient, st),
+	})
+
+	// 1. With no server-initiated debrid downloads, returns empty list and avoids querying provider.
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/admin/api/downloads", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on GET /admin/api/downloads, got %d body=%s", rec.Code, rec.Body.String())
+	}
+	var resp struct {
+		Debrid      []debrid.UserTorrent `json:"debrid"`
+		DebridError string               `json:"debridError"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("unmarshal downloads: %v", err)
+	}
+	if len(resp.Debrid) != 0 || resp.DebridError != "" {
+		t.Fatalf("expected empty debrid list with no error, got %+v err=%q", resp.Debrid, resp.DebridError)
+	}
+	if stubClient.listCalls != 0 {
+		t.Fatalf("expected 0 provider calls when no debrid items initiated, got %d", stubClient.listCalls)
+	}
+
+	// 2. After recording one initiated hash, only that item is returned (case-insensitive hash match).
+	if err := st.RecordDebridDownload(context.Background(), hInitiated, time.Now().UTC()); err != nil {
+		t.Fatalf("RecordDebridDownload failed: %v", err)
+	}
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/admin/api/downloads", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on GET /admin/api/downloads, got %d body=%s", rec.Code, rec.Body.String())
+	}
+	resp = struct {
+		Debrid      []debrid.UserTorrent `json:"debrid"`
+		DebridError string               `json:"debridError"`
+	}{}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("unmarshal downloads: %v", err)
+	}
+	if len(resp.Debrid) != 1 || resp.Debrid[0].ID != 1 {
+		t.Fatalf("expected only initiated torrent ID=1, got %+v", resp.Debrid)
+	}
+	if stubClient.listCalls != 1 {
+		t.Fatalf("expected 1 provider call, got %d", stubClient.listCalls)
+	}
+}

@@ -942,6 +942,27 @@ ON CONFLICT(info_hash) DO NOTHING
 	return err
 }
 
+// ListDebridDownloadHashes returns the set of lowercase infohashes initiated via Debrid by this server.
+func (s *Store) ListDebridDownloadHashes(ctx context.Context) (map[string]struct{}, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT info_hash FROM debrid_downloads`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := make(map[string]struct{})
+	for rows.Next() {
+		var hash string
+		if err := rows.Scan(&hash); err != nil {
+			return nil, err
+		}
+		if h := strings.ToLower(strings.TrimSpace(hash)); h != "" {
+			out[h] = struct{}{}
+		}
+	}
+	return out, rows.Err()
+}
+
 // ListRecentDownloadTorrents returns torrents that have been downloaded/cached via P2P (excluding missing)
 // or triggered via Debrid, ordered newest added_at first.
 func (s *Store) ListRecentDownloadTorrents(ctx context.Context) ([]TorrentRecord, error) {

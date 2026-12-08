@@ -447,6 +447,17 @@ func TestRecentDownloadTorrentsOrderingAndAddedAt(t *testing.T) {
 		t.Fatalf("RecordDebridDownload second call failed: %v", err)
 	}
 
+	debridHashes, err := s.ListDebridDownloadHashes(ctx)
+	if err != nil {
+		t.Fatalf("ListDebridDownloadHashes failed: %v", err)
+	}
+	if len(debridHashes) != 1 {
+		t.Fatalf("expected 1 debrid download hash, got %+v", debridHashes)
+	}
+	if _, ok := debridHashes[hDebrid]; !ok {
+		t.Fatalf("expected %s in debrid download hashes, got %+v", hDebrid, debridHashes)
+	}
+
 	// Insert newest P2P torrent without explicit AddedAt (falls back to LastAccessed=300).
 	if err := s.UpsertP2PTorrent(ctx, P2PTorrentRecord{
 		InfoHash:     hP2PNew,

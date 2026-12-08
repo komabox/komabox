@@ -121,7 +121,7 @@ export function StoragePage() {
             </div>
           </div>
           <div className="rounded-lg border border-slate-800 bg-slate-950/70 p-3">
-            <div className="text-[11px] text-slate-400">Debrid Cache</div>
+            <div className="text-[11px] text-slate-400">Debrid Cache (For .cbr &amp; .rar)</div>
             <div className="mt-1 text-sm font-semibold text-slate-100">
               {fmtBytes(storage?.debridBytes || 0)} /{" "}
               {(overview?.debridCacheLimitBytes || 0) > 0

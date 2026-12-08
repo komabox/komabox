@@ -314,6 +314,37 @@ func (m *Manager) OpenRelease(
 	return m.trackArchive(infoHash, arc), st, err
 }
 
+// TryOpenLocalRelease opens a release directly from local storage only if it is already
+// complete on disk, without adding torrents, modifying selected_files, or starting P2P downloads.
+func (m *Manager) TryOpenLocalRelease(
+	ctx context.Context,
+	infoHash string,
+	fileIndex int,
+	dirPrefix string,
+) (archive.PageArchive, bool) {
+	if m == nil {
+		return nil, false
+	}
+	hash := strings.ToLower(strings.TrimSpace(infoHash))
+	if hash == "" {
+		return nil, false
+	}
+	dbCtx := context.WithoutCancel(ctx)
+	if m.CheckReleaseAvailability(dbCtx, hash, fileIndex, dirPrefix).Availability != catalog.AvailLocal {
+		return nil, false
+	}
+	rec, err := m.store.GetP2PTorrent(dbCtx, hash)
+	if err != nil || rec == nil || rec.StoragePath == "" {
+		return nil, false
+	}
+	arc, ok := openFromKnownPath(rec.StoragePath, fileIndex, dirPrefix, m.store, dbCtx, hash)
+	if !ok || arc == nil {
+		return nil, false
+	}
+	_ = m.touchAccess(dbCtx, rec)
+	return m.trackArchive(hash, arc), true
+}
+
 // TryOpenRelease starts and prioritizes the transfer without waiting for network metadata or missing pieces.
 // If the archive is not already locally readable/streamable, it returns ErrTransferInProgress immediately.
 func (m *Manager) TryOpenRelease(

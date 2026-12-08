@@ -284,7 +284,7 @@ export function SettingsPage() {
               className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-indigo-500"
             />
             <span className="text-[11px] text-slate-500">
-              Internal RAR cache under data/debrid; re-downloadable.
+              For .cbr and .rar downloads under data/debrid (.cbz/.zip stream in memory); re-downloadable.
             </span>
           </label>
 

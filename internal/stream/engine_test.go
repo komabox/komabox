@@ -11,6 +11,7 @@ import (
 	"image/png"
 	"io"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -244,5 +245,177 @@ func TestStreamEngineDebridRangeAndP2PPlaceholder(t *testing.T) {
 	_ = phBlankRC.Close()
 	if _, err := png.Decode(bytes.NewReader(phBlankBytes)); err != nil {
 		t.Fatalf("invalid blank PNG: %v", err)
+	}
+}
+
+type stubStreamDebridClient struct {
+	cached       map[string]debrid.CachedTorrent
+	cdnURL       string
+	resolveCalls int
+}
+
+func (s *stubStreamDebridClient) Name() string  { return "stub" }
+func (s *stubStreamDebridClient) Enabled() bool { return true }
+func (s *stubStreamDebridClient) CheckCached(_ context.Context, hashes []string) (map[string]debrid.CachedTorrent, error) {
+	out := make(map[string]debrid.CachedTorrent)
+	for _, h := range hashes {
+		if item, ok := s.cached[h]; ok {
+			out[h] = item
+		}
+	}
+	return out, nil
+}
+func (s *stubStreamDebridClient) ListUserTorrents(_ context.Context) ([]debrid.UserTorrent, error) {
+	return nil, nil
+}
+func (s *stubStreamDebridClient) ResolveOrQueueFile(_ context.Context, _, _, _ string, _ bool) (debrid.ResolveResult, error) {
+	s.resolveCalls++
+	return debrid.ResolveResult{
+		Provider: "stub",
+		Ready:    true,
+		URL:      s.cdnURL,
+		State:    "cached",
+		Progress: 1.0,
+	}, nil
+}
+
+func TestBatchTorrentLocalV1DoesNotTriggerP2PForDebridV2(t *testing.T) {
+	tmp := t.TempDir()
+	st, err := store.Open(filepath.Join(tmp, "batch-debrid.db"))
+	if err != nil {
+		t.Fatalf("Open store failed: %v", err)
+	}
+	defer st.Close()
+
+	cfg := config.Load()
+	cfg.DataDir = tmp
+	cfg.TorrentDir = filepath.Join(tmp, "torrents")
+
+	p2pMgr, err := p2p.NewManager(cfg, st, p2p.Options{DisableNetwork: true})
+	if err != nil {
+		t.Fatalf("NewManager failed: %v", err)
+	}
+	defer p2pMgr.Close()
+
+	ctx := context.Background()
+	batchHash := "4444444444444444444444444444444444444444"
+	batchDir := filepath.Join(cfg.TorrentDir, "Sample Series Vol 01-02")
+	if err := os.MkdirAll(batchDir, 0o755); err != nil {
+		t.Fatalf("mkdir batchDir failed: %v", err)
+	}
+
+	v1Bytes := buildZIPBytes(t, map[string][]byte{
+		"001.jpg": []byte("v1-page-1"),
+		"002.png": []byte("v1-page-2"),
+	})
+	v2Bytes := buildZIPBytes(t, map[string][]byte{
+		"001.jpg": []byte("v2-page-1"),
+		"002.png": []byte("v2-page-2"),
+	})
+	v1Path := filepath.Join(batchDir, "v01.cbz")
+	if err := os.WriteFile(v1Path, v1Bytes, 0o644); err != nil {
+		t.Fatalf("write v01.cbz failed: %v", err)
+	}
+
+	// Store batch torrent files: file 0 (v01.cbz) is on disk, file 1 (v02.cbz) is NOT on disk.
+	if err := st.UpsertTorrents(ctx, []store.TorrentRecord{{
+		InfoHash: batchHash,
+		NyaaID:   901,
+		Title:    "Sample Series Vol. 01-02",
+	}}); err != nil {
+		t.Fatalf("UpsertTorrents failed: %v", err)
+	}
+	if err := st.ReplaceTorrentFiles(ctx, batchHash, []store.TorrentFileRecord{
+		{InfoHash: batchHash, FileIndex: 0, Path: "Sample Series Vol 01-02/v01.cbz", Size: int64(len(v1Bytes)), IsArchive: true},
+		{InfoHash: batchHash, FileIndex: 1, Path: "Sample Series Vol 01-02/v02.cbz", Size: int64(len(v2Bytes)), IsArchive: true},
+	}); err != nil {
+		t.Fatalf("ReplaceTorrentFiles failed: %v", err)
+	}
+	if err := st.UpsertP2PTorrent(ctx, store.P2PTorrentRecord{
+		InfoHash:      batchHash,
+		State:         "seeding",
+		StoragePath:   batchDir,
+		SelectedFiles: []int{0},
+		BytesDone:     int64(len(v1Bytes)),
+	}); err != nil {
+		t.Fatalf("UpsertP2PTorrent failed: %v", err)
+	}
+
+	// Configure Debrid client that serves v02.cbz via HTTP Range CDN.
+	httpClient := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			if r.URL.Host == "cdn.example.test" {
+				if r.Method == http.MethodHead {
+					return &http.Response{
+						StatusCode:    http.StatusOK,
+						ContentLength: int64(len(v2Bytes)),
+						Header:        http.Header{"Accept-Ranges": []string{"bytes"}},
+						Body:          io.NopCloser(bytes.NewReader(nil)),
+					}, nil
+				}
+				rng := strings.TrimPrefix(r.Header.Get("Range"), "bytes=")
+				parts := strings.SplitN(rng, "-", 2)
+				start, _ := strconv.Atoi(parts[0])
+				end, _ := strconv.Atoi(parts[1])
+				if end >= len(v2Bytes) {
+					end = len(v2Bytes) - 1
+				}
+				slice := v2Bytes[start : end+1]
+				return &http.Response{
+					StatusCode:    http.StatusPartialContent,
+					ContentLength: int64(len(slice)),
+					Header: http.Header{
+						"Content-Range": []string{fmt.Sprintf("bytes %d-%d/%d", start, end, len(v2Bytes))},
+					},
+					Body: io.NopCloser(bytes.NewReader(slice)),
+				}, nil
+			}
+			return &http.Response{StatusCode: http.StatusNotFound, Body: io.NopCloser(bytes.NewBufferString("not found"))}, nil
+		}),
+	}
+	debClient := &stubStreamDebridClient{
+		cached: map[string]debrid.CachedTorrent{
+			batchHash: {Hash: batchHash, Name: "Sample Series Vol. 01-02"},
+		},
+		cdnURL: "https://cdn.example.test/v02.cbz",
+	}
+	debMgr := debrid.NewManager(debClient, st)
+
+	eng := NewEngine(cfg, st, debMgr, p2pMgr, httpClient)
+	defer eng.Close()
+
+	// 1. Opening local v1 resolves from local disk without hitting Debrid.
+	tokV1, _ := catalog.EncodeReleaseToken(catalog.ReleaseTokenPayload{
+		InfoHash:  batchHash,
+		FileIndex: 0,
+		Torrent:   "Sample Series Vol. 01-02",
+	})
+	resV1, err := eng.GetPages(ctx, tokV1, "p2p")
+	if err != nil || !resV1.Ready || resV1.PageCount != 2 {
+		t.Fatalf("expected v1 ready from local storage, got %+v err=%v", resV1, err)
+	}
+	if debClient.resolveCalls != 0 {
+		t.Fatalf("expected v1 to serve locally without calling Debrid, got resolveCalls=%d", debClient.resolveCalls)
+	}
+
+	// 2. Opening v2 (not on disk) resolves via Debrid without adding file 1 to P2P selected_files.
+	tokV2, _ := catalog.EncodeReleaseToken(catalog.ReleaseTokenPayload{
+		InfoHash:  batchHash,
+		FileIndex: 1,
+		Torrent:   "Sample Series Vol. 01-02",
+	})
+	resV2, err := eng.GetPages(ctx, tokV2, "p2p")
+	if err != nil || !resV2.Ready || resV2.PageCount != 2 {
+		t.Fatalf("expected v2 ready from Debrid, got %+v err=%v", resV2, err)
+	}
+	if debClient.resolveCalls != 1 {
+		t.Fatalf("expected v2 to resolve via Debrid, got resolveCalls=%d", debClient.resolveCalls)
+	}
+	rec, err := st.GetP2PTorrent(ctx, batchHash)
+	if err != nil || rec == nil {
+		t.Fatalf("GetP2PTorrent failed: %v", err)
+	}
+	if len(rec.SelectedFiles) != 1 || rec.SelectedFiles[0] != 0 {
+		t.Fatalf("expected P2P selected_files to remain [0] (no P2P download triggered for v2), got %+v", rec.SelectedFiles)
 	}
 }

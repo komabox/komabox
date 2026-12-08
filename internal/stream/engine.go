@@ -309,9 +309,9 @@ func (e *Engine) resolveArchive(ctx context.Context, releaseToken, uncachedOverr
 		p2pRec, _ = e.store.GetP2PTorrent(ctx, payload.InfoHash)
 	}
 
-	// 1. Check local storage via P2P manager without blocking if already present/streamable.
+	// 1. Check local storage without mutating P2P state or starting downloads if not already complete on disk.
 	if e.p2p != nil && p2pRec != nil && p2pRec.StoragePath != "" {
-		if arc, _, openErr := e.p2p.TryOpenRelease(ctx, payload.InfoHash, "", rawMetainfo, payload.FileIndex, payload.DirPrefix); openErr == nil && arc != nil {
+		if arc, ok := e.p2p.TryOpenLocalRelease(ctx, payload.InfoHash, payload.FileIndex, payload.DirPrefix); ok && arc != nil {
 			slog.Info("stream resolved from local storage", "infoHash", payload.InfoHash, "fileIndex", payload.FileIndex)
 			e.archives.Put(canonicalToken, arc)
 			return resolvedArchive{

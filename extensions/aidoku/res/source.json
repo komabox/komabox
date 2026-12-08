@@ -9,20 +9,16 @@
   },
   "listings": [
     {
-      "id": "default",
-      "name": "Home"
-    },
-    {
-      "id": "recent",
-      "name": "Recently Added"
+      "id": "seeders",
+      "name": "Popular (Seeders)"
     },
     {
       "id": "latest",
       "name": "Latest"
     },
     {
-      "id": "seeders",
-      "name": "Popular (Seeders)"
+      "id": "recent",
+      "name": "Recently Added"
     },
     {
       "id": "leechers",

@@ -83,6 +83,7 @@ type SeriesSummary struct {
 	ReleaseCount int      `json:"releaseCount"`
 	MaxSeeders   int      `json:"maxSeeders"`
 	LatestAt     int64    `json:"latestAt"`
+	LatestTitle  string   `json:"latestTitle,omitempty"`
 }
 
 // SeriesDetail represents full canonical or fallback metadata for a series.

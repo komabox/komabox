@@ -6,10 +6,11 @@
 use aidoku::{
 	alloc::{vec, String, Vec},
 	helpers::uri::encode_uri_component,
-	imports::{defaults::defaults_get, net::Request},
+	imports::{defaults::defaults_get, net::Request, std::send_partial_result},
 	prelude::*,
-	Chapter, ContentRating, FilterValue, Listing, ListingProvider, Manga, MangaPageResult,
-	MangaStatus, Page, PageContent, Result, Source, Viewer,
+	Chapter, ContentRating, FilterValue, Home, HomeComponent, HomeComponentValue, HomeLayout,
+	HomePartialResult, Link, Listing, ListingProvider, Manga, MangaPageResult, MangaStatus,
+	MangaWithChapter, Page, PageContent, Result, Source, Viewer,
 };
 use serde::Deserialize;
 
@@ -27,6 +28,10 @@ struct ApiSeriesSummary {
 	status: String,
 	#[serde(default)]
 	genres: Vec<String>,
+	#[serde(default)]
+	latest_at: i64,
+	#[serde(default)]
+	latest_title: String,
 }
 
 #[derive(Deserialize)]
@@ -43,6 +48,10 @@ struct ApiSeriesDetail {
 	status: String,
 	#[serde(default)]
 	genres: Vec<String>,
+	#[serde(default)]
+	latest_at: i64,
+	#[serde(default)]
+	latest_title: String,
 }
 
 #[derive(Deserialize)]
@@ -204,6 +213,24 @@ fn summary_to_manga(m: ApiSeriesSummary, base: &str) -> Manga {
 		content_rating: ContentRating::Safe,
 		viewer: Viewer::RightToLeft,
 		..Default::default()
+	}
+}
+
+fn summary_to_link(m: ApiSeriesSummary, base: &str) -> Link {
+	Link::from(summary_to_manga(m, base))
+}
+
+fn summary_to_manga_with_chapter(m: ApiSeriesSummary, base: &str) -> MangaWithChapter {
+	let date_uploaded = (m.latest_at > 0).then_some(m.latest_at);
+	let title = (!m.latest_title.is_empty()).then(|| m.latest_title.clone());
+	let manga = summary_to_manga(m, base);
+	MangaWithChapter {
+		manga,
+		chapter: Chapter {
+			title,
+			date_uploaded,
+			..Default::default()
+		},
 	}
 }
 
@@ -399,6 +426,136 @@ impl Source for Komabox {
 	}
 }
 
+impl Home for Komabox {
+	fn get_home(&self) -> Result<HomeLayout> {
+		send_partial_result(&HomePartialResult::Layout(HomeLayout {
+			components: vec![
+				HomeComponent {
+					title: Some(String::from("Popular")),
+					subtitle: None,
+					value: HomeComponentValue::empty_scroller(),
+				},
+				HomeComponent {
+					title: Some(String::from("Latest")),
+					subtitle: None,
+					value: HomeComponentValue::empty_manga_chapter_list(),
+				},
+				HomeComponent {
+					title: Some(String::from("Recently Added")),
+					subtitle: None,
+					value: HomeComponentValue::empty_scroller(),
+				},
+			],
+		}));
+
+		let base = base_url();
+		let cat = nyaa_category();
+		let popular_url = build_browse_url(&base, "", &cat, "seeders", 1);
+		let latest_url = build_browse_url(&base, "", &cat, "latest", 1);
+		let recent_url = build_browse_url(&base, "", &cat, "recent", 1);
+
+		let mut responses = Request::send_all([
+			authorized_get(&popular_url)?,
+			authorized_get(&latest_url)?,
+			authorized_get(&recent_url)?,
+		])
+		.into_iter();
+
+		let popular_res = responses.next();
+		let latest_res = responses.next();
+		let recent_res = responses.next();
+
+		let mut first_err = None;
+		let mut parse_items =
+			|resp: Option<core::result::Result<aidoku::imports::net::Response, aidoku::imports::net::RequestError>>| -> Vec<ApiSeriesSummary> {
+				match resp {
+					Some(Ok(r)) => match r.get_json_owned::<ApiBrowseResponse>() {
+						Ok(body) => body.items,
+						Err(err) => {
+							if first_err.is_none() {
+								first_err = Some(err);
+							}
+							Vec::new()
+						}
+					},
+					Some(Err(err)) => {
+						if first_err.is_none() {
+							first_err = Some(err.into());
+						}
+						Vec::new()
+					}
+					None => Vec::new(),
+				}
+			};
+
+		let popular_entries: Vec<Link> = parse_items(popular_res)
+			.into_iter()
+			.map(|m| summary_to_link(m, &base))
+			.collect();
+		let latest_entries: Vec<MangaWithChapter> = parse_items(latest_res)
+			.into_iter()
+			.map(|m| summary_to_manga_with_chapter(m, &base))
+			.collect();
+		let recent_entries: Vec<Link> = parse_items(recent_res)
+			.into_iter()
+			.map(|m| summary_to_link(m, &base))
+			.collect();
+
+		let mut components = Vec::new();
+		if !popular_entries.is_empty() {
+			components.push(HomeComponent {
+				title: Some(String::from("Popular")),
+				subtitle: None,
+				value: HomeComponentValue::Scroller {
+					entries: popular_entries,
+					listing: Some(Listing {
+						id: String::from("seeders"),
+						name: String::from("Popular (Seeders)"),
+						..Default::default()
+					}),
+				},
+			});
+		}
+		if !latest_entries.is_empty() {
+			components.push(HomeComponent {
+				title: Some(String::from("Latest")),
+				subtitle: None,
+				value: HomeComponentValue::MangaChapterList {
+					page_size: Some(3),
+					entries: latest_entries,
+					listing: Some(Listing {
+						id: String::from("latest"),
+						name: String::from("Latest"),
+						..Default::default()
+					}),
+				},
+			});
+		}
+		if !recent_entries.is_empty() {
+			components.push(HomeComponent {
+				title: Some(String::from("Recently Added")),
+				subtitle: None,
+				value: HomeComponentValue::Scroller {
+					entries: recent_entries,
+					listing: Some(Listing {
+						id: String::from("recent"),
+						name: String::from("Recently Added"),
+						..Default::default()
+					}),
+				},
+			});
+		}
+
+		if components.is_empty() {
+			if let Some(err) = first_err {
+				return Err(err);
+			}
+		}
+
+		Ok(HomeLayout { components })
+	}
+}
+
 impl ListingProvider for Komabox {
 	fn get_manga_list(&self, listing: Listing, page: i32) -> Result<MangaPageResult> {
 		let base = base_url();
@@ -421,4 +578,4 @@ impl ListingProvider for Komabox {
 	}
 }
 
-register_source!(Komabox, ListingProvider);
+register_source!(Komabox, Home, ListingProvider);

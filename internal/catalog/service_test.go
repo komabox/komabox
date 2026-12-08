@@ -935,7 +935,7 @@ func TestBrowseRecentDownloads(t *testing.T) {
 	torrents = append(torrents, store.TorrentRecord{
 		InfoHash: dupHash,
 		NyaaID:   4099,
-		Title:    "[GroupA] Synthetic Series 14 Vol. 02 (CBZ)",
+		Title:    "[GroupA] Synthetic Series 14 Vol. 01-05 (CBZ)",
 		Category: nyaa.CategoryEnglish,
 	})
 	if err := st.UpsertTorrents(ctx, torrents); err != nil {
@@ -976,8 +976,8 @@ func TestBrowseRecentDownloads(t *testing.T) {
 		t.Fatalf("unexpected page 1 result: source=%q hasNext=%v len=%d", p1.Source, p1.HasNextPage, len(p1.Items))
 	}
 	// Newest first: Series 14 (t=200), then Series 13 (t=130) .. Series 3 (t=30).
-	if p1.Items[0].Title != "Synthetic Series 14" || p1.Items[1].Title != "Synthetic Series 13" {
-		t.Fatalf("unexpected page 1 ordering: [0]=%q [1]=%q", p1.Items[0].Title, p1.Items[1].Title)
+	if p1.Items[0].Title != "Synthetic Series 14" || p1.Items[0].LatestTitle != "Vol. 1-5" || p1.Items[1].Title != "Synthetic Series 13" {
+		t.Fatalf("unexpected page 1 ordering: [0]=%+v [1]=%+v", p1.Items[0], p1.Items[1])
 	}
 
 	// Page 2 should have Series 2 (t=20) and Series 1 (t=10), without duplicating Series 14 (t=5).

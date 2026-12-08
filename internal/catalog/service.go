@@ -148,6 +148,9 @@ func (s *Service) groupParsedTorrents(ctx context.Context, window []parsedTorren
 		}
 		if rec.PublishedAt > summary.LatestAt {
 			summary.LatestAt = rec.PublishedAt
+			summary.LatestTitle = formatSummaryLatestTitle(pt.meta)
+		} else if summary.LatestTitle == "" {
+			summary.LatestTitle = formatSummaryLatestTitle(pt.meta)
 		}
 	}
 
@@ -156,6 +159,21 @@ func (s *Service) groupParsedTorrents(ctx context.Context, window []parsedTorren
 		items = append(items, *grouped[k])
 	}
 	return items, orderedKeys
+}
+
+func formatSummaryLatestTitle(meta nyaa.ReleaseMeta) string {
+	switch {
+	case meta.Chapter != "" && meta.ChapterEnd != "":
+		return "Ch. " + meta.Chapter + "-" + meta.ChapterEnd
+	case meta.Chapter != "":
+		return "Ch. " + meta.Chapter
+	case meta.Volume != "" && meta.VolumeEnd != "":
+		return "Vol. " + meta.Volume + "-" + meta.VolumeEnd
+	case meta.Volume != "":
+		return "Vol. " + meta.Volume
+	default:
+		return ""
+	}
 }
 
 func (s *Service) browseRecent(ctx context.Context, q string, targetPage int) (BrowseResult, error) {

@@ -19,7 +19,8 @@ docker compose up --build -d
 
 `.env` only holds bootstrap settings (`KOMABOX_PORT`, optional `KOMABOX_ADMIN_KEY`, optional `KOMABOX_API_TOKEN`, optional non-Docker `KOMABOX_TORRENT_DIR`, and Docker `PUID`/`PGID`). Runtime settings (TorBox API key, Nyaa mirror, storage limits, P2P limits, Home browse order, etc.) are configured in the Web Admin Dashboard under **Settings & Extensions**.
 
-The host-visible torrent library is `./torrents` (mounted at `/torrents`). Set `PUID`/`PGID` in `.env` to your `id -u` / `id -g` so downloaded files are owned by your host user; the `komabox-init` service applies ownership before Komabox starts.
+> [!NOTE]
+> In Linux, you may run into permission issue for the torrent directory if you want to access it. If so, set `PUID`/`PGID` in `.env` (default `65532`) to your host `id -u` / `id -g` and ensure `./torrents` and `komabox_data` are owned by the same UID.
 
 Build extension repositories on demand (optionally set `EXTENSION_DEFAULT_URL` in `.env` first to pre-fill your Komabox Server URL in the built extensions):
 
@@ -122,7 +123,7 @@ rm -rf data/       # SQLite DB, bolt piece-completion DB, and Debrid cache
 rm -rf torrents/   # only if you want to delete the torrent library
 ```
 
-You do **not** need `PUID`/`PGID` or the Docker init service for local runs.
+You do **not** need the Docker `chown` step for local runs.
 
 ### 5. Tests and build
 

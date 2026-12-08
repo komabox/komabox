@@ -4,21 +4,6 @@ include:
   - deploy/compose.paperback.yml
 
 services:
-  # Host-visible torrent library: create it on first `up`, then hand it to the app UID/GID.
-  komabox-init:
-    image: alpine:3.20
-    user: "0:0"
-    command:
-      - sh
-      - -c
-      - |
-        mkdir -p /data /torrents
-        chown -R "${PUID:-65532}:${PGID:-65532}" /data /torrents
-    volumes:
-      - komabox_data:/data
-      - ./torrents:/torrents
-    restart: "no"
-
   komabox:
     build:
       context: .
@@ -27,9 +12,6 @@ services:
     container_name: komabox
     restart: unless-stopped
     user: "${PUID:-65532}:${PGID:-65532}"
-    depends_on:
-      komabox-init:
-        condition: service_completed_successfully
     ports:
       - "${KOMABOX_PORT:-8080}:8080"
     env_file:

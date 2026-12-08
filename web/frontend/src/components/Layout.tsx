@@ -22,12 +22,20 @@ import { fmtDuration } from "../lib/format";
 const navItems = [
   { to: "/downloads", label: "Downloads & Queue", icon: Download },
   { to: "/browse", label: "Browse & Search", icon: Compass },
-  { to: "/explorer", label: "API Explorer", icon: Terminal },
-  { to: "/mappings", label: "Catalog & Mappings", icon: Link2 },
-  { to: "/storage", label: "Storage & Cache", icon: HardDrive },
   { to: "/services", label: "Services", icon: Cloud },
-  { to: "/settings", label: "Settings & Extensions", icon: Settings },
+  { to: "/storage", label: "Storage & Cache", icon: HardDrive },
+  { to: "/mappings", label: "Catalog & Mappings", icon: Link2 },
+  { to: "/explorer", label: "API Explorer", icon: Terminal },
 ];
+
+const settingsItem = { to: "/settings", label: "Settings & Extensions", icon: Settings };
+
+const navLinkClass = ({ isActive }: { isActive: boolean }) =>
+  `flex items-center gap-2.5 rounded-lg border px-3 py-2 text-sm transition-colors ${
+    isActive
+      ? "border-indigo-500/40 bg-indigo-500/15 font-semibold text-white"
+      : "border-transparent text-slate-400 hover:bg-slate-800/70 hover:text-slate-100"
+  }`;
 
 export function Layout() {
   const { overview, overviewUpdatedAt, overviewError, authRequired, openTokenModal } = useApp();
@@ -89,13 +97,7 @@ export function Layout() {
               key={item.to}
               to={item.to}
               onClick={() => setMobileOpen(false)}
-              className={({ isActive }) =>
-                `flex items-center gap-2.5 rounded-lg border px-3 py-2 text-sm transition-colors ${
-                  isActive
-                    ? "border-indigo-500/40 bg-indigo-500/15 font-semibold text-white"
-                    : "border-transparent text-slate-400 hover:bg-slate-800/70 hover:text-slate-100"
-                }`
-              }
+              className={navLinkClass}
             >
               <Icon className="h-4 w-4 shrink-0" />
               <span>{item.label}</span>
@@ -105,6 +107,14 @@ export function Layout() {
       </nav>
 
       <div className="mt-auto space-y-2.5 border-t border-slate-800 pt-3">
+        <NavLink
+          to={settingsItem.to}
+          onClick={() => setMobileOpen(false)}
+          className={navLinkClass}
+        >
+          <settingsItem.icon className="h-4 w-4 shrink-0" />
+          <span>{settingsItem.label}</span>
+        </NavLink>
         {overview && (
           <div className="space-y-1 px-1 text-[11px] text-slate-400">
             <div className="flex items-center justify-between">

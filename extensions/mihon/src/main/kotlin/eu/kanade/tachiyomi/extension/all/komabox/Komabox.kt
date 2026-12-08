@@ -306,7 +306,7 @@ class Komabox : HttpSource(), ConfigurableSource {
     override fun setupPreferenceScreen(screen: PreferenceScreen) {
         EditTextPreference(screen.context).apply {
             key = PREF_BASE_URL
-            title = "Komabox Server URL"
+            title = "Server URL"
             summary = "Base URL of your Komabox instance (e.g. http://192.168.1.10:8080)"
             setDefaultValue(DEFAULT_BASE_URL)
             dialogTitle = "Server URL"
@@ -314,7 +314,7 @@ class Komabox : HttpSource(), ConfigurableSource {
 
         EditTextPreference(screen.context).apply {
             key = PREF_API_TOKEN
-            title = "API Token (Optional)"
+            title = "API Token"
             summary = "Bearer token if KOMABOX_API_TOKEN is enabled on the server"
             setDefaultValue("")
             dialogTitle = "API Token"

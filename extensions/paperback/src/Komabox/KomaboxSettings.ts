@@ -35,7 +35,7 @@ export class KomaboxSettingsForm extends Form {
     return [
       Section("server", [
         InputRow("serverUrl", {
-          title: "Komabox Server URL",
+          title: "Server URL",
           value: prefs.serverUrl,
           onValueChange: Application.Selector(this as KomaboxSettingsForm, "onServerUrlChange"),
         }),

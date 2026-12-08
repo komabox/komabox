@@ -25,9 +25,7 @@ services:
       KOMABOX_REPO_DIR: "/repo"
     volumes:
       - komabox_data:/data
-      # Uncomment to self-host locally built extension repos (see deploy/compose.*.yml).
-      # When left commented, the dashboard shows the public GitHub Pages URLs instead.
-      # - ./repo:/repo:ro
+      - ./repo:/repo:ro
       - ./torrents:/torrents
 
 volumes:

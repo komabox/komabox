@@ -6,15 +6,15 @@
       {
         "type": "text",
         "key": "server_url",
-        "title": "Komabox Server URL",
+        "title": "Server URL",
         "placeholder": "http://localhost:8080",
         "default": "http://localhost:8080"
       },
       {
         "type": "text",
         "key": "api_token",
-        "title": "API Token (Optional)",
-        "placeholder": "Leave blank if auth is disabled",
+        "title": "API Token",
+        "placeholder": "Leave blank if auth disabled",
         "default": ""
       },
       {

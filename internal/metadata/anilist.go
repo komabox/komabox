@@ -17,7 +17,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/eridil3/komabox/internal/nyaa"
+	"github.com/komabox/komabox/internal/nyaa"
 )
 
 const DefaultMatchThreshold = 0.72

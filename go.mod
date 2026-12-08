@@ -1,4 +1,4 @@
-module github.com/eridil3/komabox
+module github.com/komabox/komabox
 
 go 1.27.0
 

@@ -8,13 +8,15 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
-	"github.com/eridil3/komabox/internal/config"
-	"github.com/eridil3/komabox/internal/debrid"
-	"github.com/eridil3/komabox/internal/p2p"
-	"github.com/eridil3/komabox/internal/store"
+	"github.com/komabox/komabox/internal/config"
+	"github.com/komabox/komabox/internal/debrid"
+	"github.com/komabox/komabox/internal/p2p"
+	"github.com/komabox/komabox/internal/store"
 )
 
 type downloadView struct {
@@ -52,12 +54,38 @@ func (s *Server) handleAdminOverview(w http.ResponseWriter, r *http.Request) {
 		"storage":               usage,
 		"debridProvider":        s.debridProviderName(),
 		"stats":                 stats,
-		"repos": map[string]string{
-			"mihon":     baseURL + "/repo/mihon/index.min.json",
-			"aidoku":    baseURL + "/repo/aidoku/index.json",
-			"paperback": baseURL + "/repo/paperback/versioning.json",
-		},
+		"repos":                 repoURLs(cfg.RepoDir, baseURL),
 	})
+}
+
+const publicRepoBaseURL = "https://komabox.github.io/komabox"
+
+// repoIndexFiles maps each client to its repo index file name.
+var repoIndexFiles = map[string]string{
+	"mihon":     "index.min.json",
+	"aidoku":    "index.json",
+	"paperback": "versioning.json",
+}
+
+// repoURLs returns the repository URL for each client. A client uses the
+// locally hosted /repo/... URL only when its index file exists in repoDir;
+// otherwise it falls back to the public GitHub Pages URL.
+func repoURLs(repoDir, baseURL string) map[string]string {
+	out := make(map[string]string, len(repoIndexFiles))
+	for client, file := range repoIndexFiles {
+		local := false
+		if repoDir != "" {
+			if st, err := os.Stat(filepath.Join(repoDir, client, file)); err == nil && !st.IsDir() {
+				local = true
+			}
+		}
+		if local {
+			out[client] = baseURL + "/repo/" + client + "/" + file
+		} else {
+			out[client] = publicRepoBaseURL + "/" + client + "/" + file
+		}
+	}
+	return out
 }
 
 func (s *Server) handleAdminDownloads(w http.ResponseWriter, r *http.Request) {

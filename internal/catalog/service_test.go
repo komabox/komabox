@@ -14,9 +14,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/eridil3/komabox/internal/metadata"
-	"github.com/eridil3/komabox/internal/nyaa"
-	"github.com/eridil3/komabox/internal/store"
+	"github.com/komabox/komabox/internal/metadata"
+	"github.com/komabox/komabox/internal/nyaa"
+	"github.com/komabox/komabox/internal/store"
 )
 
 type roundTripFunc func(*http.Request) (*http.Response, error)

@@ -13,7 +13,7 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/eridil3/komabox/internal/nyaa"
+	"github.com/komabox/komabox/internal/nyaa"
 )
 
 // PageArchive abstracts ordered manga page access over any archive or folder source.

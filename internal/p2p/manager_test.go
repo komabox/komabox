@@ -17,9 +17,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/eridil3/komabox/internal/catalog"
-	"github.com/eridil3/komabox/internal/config"
-	"github.com/eridil3/komabox/internal/store"
+	"github.com/komabox/komabox/internal/catalog"
+	"github.com/komabox/komabox/internal/config"
+	"github.com/komabox/komabox/internal/store"
 )
 
 func writeSampleCBZ(t *testing.T, dst string) {

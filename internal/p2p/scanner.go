@@ -12,8 +12,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/eridil3/komabox/internal/nyaa"
-	"github.com/eridil3/komabox/internal/store"
+	"github.com/komabox/komabox/internal/nyaa"
+	"github.com/komabox/komabox/internal/store"
 )
 
 // ScanResult summarizes a scan/adopt/prune pass over TorrentDir.

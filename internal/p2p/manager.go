@@ -23,11 +23,11 @@ import (
 	"github.com/anacrolix/torrent/storage"
 	"golang.org/x/time/rate"
 
-	"github.com/eridil3/komabox/internal/archive"
-	"github.com/eridil3/komabox/internal/catalog"
-	"github.com/eridil3/komabox/internal/config"
-	"github.com/eridil3/komabox/internal/nyaa"
-	"github.com/eridil3/komabox/internal/store"
+	"github.com/komabox/komabox/internal/archive"
+	"github.com/komabox/komabox/internal/catalog"
+	"github.com/komabox/komabox/internal/config"
+	"github.com/komabox/komabox/internal/nyaa"
+	"github.com/komabox/komabox/internal/store"
 )
 
 // ErrTransferInProgress indicates the torrent is actively downloading and not yet readable within the grace window.

@@ -20,14 +20,14 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/eridil3/komabox/internal/archive"
-	"github.com/eridil3/komabox/internal/catalog"
-	"github.com/eridil3/komabox/internal/config"
-	"github.com/eridil3/komabox/internal/debrid"
-	"github.com/eridil3/komabox/internal/nyaa"
-	"github.com/eridil3/komabox/internal/p2p"
-	"github.com/eridil3/komabox/internal/placeholder"
-	"github.com/eridil3/komabox/internal/store"
+	"github.com/komabox/komabox/internal/archive"
+	"github.com/komabox/komabox/internal/catalog"
+	"github.com/komabox/komabox/internal/config"
+	"github.com/komabox/komabox/internal/debrid"
+	"github.com/komabox/komabox/internal/nyaa"
+	"github.com/komabox/komabox/internal/p2p"
+	"github.com/komabox/komabox/internal/placeholder"
+	"github.com/komabox/komabox/internal/store"
 )
 
 const (

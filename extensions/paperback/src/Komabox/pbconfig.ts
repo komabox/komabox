@@ -22,7 +22,7 @@ export default {
   developers: [
     {
       name: "Komabox",
-      website: "https://github.com/eridil3/komabox",
+      website: "https://github.com/komabox/komabox",
     },
   ],
 } satisfies SourceInfo;

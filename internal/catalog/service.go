@@ -13,10 +13,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/eridil3/komabox/internal/config"
-	"github.com/eridil3/komabox/internal/metadata"
-	"github.com/eridil3/komabox/internal/nyaa"
-	"github.com/eridil3/komabox/internal/store"
+	"github.com/komabox/komabox/internal/config"
+	"github.com/komabox/komabox/internal/metadata"
+	"github.com/komabox/komabox/internal/nyaa"
+	"github.com/komabox/komabox/internal/store"
 )
 
 const (

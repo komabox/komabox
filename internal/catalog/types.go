@@ -13,7 +13,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/eridil3/komabox/internal/nyaa"
+	"github.com/komabox/komabox/internal/nyaa"
 )
 
 // Availability ranking states for releases.

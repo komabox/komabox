@@ -14,7 +14,7 @@ import (
 
 	"github.com/anacrolix/torrent"
 
-	"github.com/eridil3/komabox/internal/archive"
+	"github.com/komabox/komabox/internal/archive"
 )
 
 const (

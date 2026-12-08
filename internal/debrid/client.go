@@ -12,8 +12,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/eridil3/komabox/internal/config"
-	"github.com/eridil3/komabox/internal/store"
+	"github.com/komabox/komabox/internal/config"
+	"github.com/komabox/komabox/internal/store"
 )
 
 const debridCacheTTL = 15 * time.Minute

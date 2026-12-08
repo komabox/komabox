@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Guidance for coding agents working in the **Komabox** repository (`github.com/eridil3/komabox`).
+Guidance for coding agents working in the **Komabox** repository (`github.com/komabox/komabox`).
 
 ## Architecture Overview
 

@@ -12,7 +12,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/eridil3/komabox/internal/store"
+	"github.com/komabox/komabox/internal/store"
 )
 
 type roundTripFunc func(*http.Request) (*http.Response, error)

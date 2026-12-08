@@ -15,14 +15,14 @@ import (
 	"sync"
 	"time"
 
-	"github.com/eridil3/komabox/internal/catalog"
-	"github.com/eridil3/komabox/internal/config"
-	"github.com/eridil3/komabox/internal/debrid"
-	"github.com/eridil3/komabox/internal/metadata"
-	"github.com/eridil3/komabox/internal/nyaa"
-	"github.com/eridil3/komabox/internal/p2p"
-	"github.com/eridil3/komabox/internal/store"
-	"github.com/eridil3/komabox/internal/stream"
+	"github.com/komabox/komabox/internal/catalog"
+	"github.com/komabox/komabox/internal/config"
+	"github.com/komabox/komabox/internal/debrid"
+	"github.com/komabox/komabox/internal/metadata"
+	"github.com/komabox/komabox/internal/nyaa"
+	"github.com/komabox/komabox/internal/p2p"
+	"github.com/komabox/komabox/internal/store"
+	"github.com/komabox/komabox/internal/stream"
 )
 
 // Dependencies bundles all backend services exposed by the HTTP router.

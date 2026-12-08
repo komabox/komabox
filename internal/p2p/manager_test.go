@@ -716,3 +716,105 @@ func TestStorageUsageMeasuresDiskAndUntracked(t *testing.T) {
 		t.Fatalf("unexpected storage usage: %+v", usage)
 	}
 }
+
+func TestEventDrivenMaintenanceScheduling(t *testing.T) {
+	tmp := t.TempDir()
+	st, err := store.Open(filepath.Join(tmp, "p2p-maint.db"))
+	if err != nil {
+		t.Fatalf("Open store failed: %v", err)
+	}
+	defer st.Close()
+
+	cfg := config.Load()
+	cfg.TorrentDir = filepath.Join(tmp, "torrents")
+	cfg.DataDir = filepath.Join(tmp, "data")
+	cfg.P2PSeedRatio = 0
+	cfg.P2PSeedMaxDuration = 1 * time.Second
+
+	mgr, err := NewManager(cfg, st, Options{DisableNetwork: true})
+	if err != nil {
+		t.Fatalf("NewManager failed: %v", err)
+	}
+	defer mgr.Close()
+
+	ctx := context.Background()
+
+	// Idle manager with no loaded torrents schedules no timer.
+	if delay, hasNext := mgr.syncActiveTorrents(ctx); hasNext {
+		t.Fatalf("expected no timer when idle, got delay=%v", delay)
+	}
+
+	// Build a single-file torrent with a valid piece hash and add it as downloading (payload not on disk yet).
+	payload := bytes.Repeat([]byte("m"), 64)
+	pieceSum := sha1.Sum(payload)
+	infoDict := "d" +
+		"6:lengthi64e" +
+		"4:name" + bencodeTestStr("Sample Maintenance.cbz") +
+		"12:piece lengthi64e" +
+		"6:pieces" + bencodeTestStr(string(pieceSum[:])) +
+		"e"
+	rawMetainfo := []byte("d4:info" + infoDict + "e")
+	infoSum := sha1.Sum([]byte(infoDict))
+	infoHash := hex.EncodeToString(infoSum[:])
+
+	if _, err := mgr.addOrGetTorrent(ctx, infoHash, "", rawMetainfo); err != nil {
+		t.Fatalf("addOrGetTorrent failed: %v", err)
+	}
+	if delay, hasNext := mgr.syncActiveTorrents(ctx); !hasNext || delay != activeMaintenanceInterval {
+		t.Fatalf("expected activeMaintenanceInterval for downloading torrent, got delay=%v hasNext=%v", delay, hasNext)
+	}
+
+	// Pausing the torrent stops scheduling timers.
+	if err := mgr.PauseTorrent(ctx, infoHash); err != nil {
+		t.Fatalf("PauseTorrent failed: %v", err)
+	}
+	if delay, hasNext := mgr.syncActiveTorrents(ctx); hasNext {
+		t.Fatalf("expected no timer when torrent is paused, got delay=%v", delay)
+	}
+
+	// Write payload on disk, verify data, and resume so it enters seeding with a 1s max duration.
+	if err := os.WriteFile(filepath.Join(cfg.TorrentDir, "Sample Maintenance.cbz"), payload, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, tor := range mgr.client.Torrents() {
+		if err := tor.VerifyDataContext(ctx); err != nil {
+			t.Fatalf("VerifyDataContext failed: %v", err)
+		}
+	}
+	if err := mgr.ResumeTorrent(ctx, infoHash); err != nil {
+		t.Fatalf("ResumeTorrent failed: %v", err)
+	}
+
+	// With ratio=0 and maxDur=1s, syncActiveTorrents should schedule a one-shot timer <= 1s (not 30s).
+	delay, hasNext := mgr.syncActiveTorrents(ctx)
+	if !hasNext || delay > 2*time.Second {
+		t.Fatalf("expected one-shot seed duration timer <= 2s, got delay=%v hasNext=%v", delay, hasNext)
+	}
+
+	// RunMaintenance should wake on the scheduled deadline and transition the torrent to completed.
+	runCtx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		mgr.RunMaintenance(runCtx)
+		close(done)
+	}()
+
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		rec, _ := st.GetP2PTorrent(ctx, infoHash)
+		if rec != nil && rec.State == "completed" {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	cancel()
+	<-done
+
+	rec, err := st.GetP2PTorrent(ctx, infoHash)
+	if err != nil || rec == nil || rec.State != "completed" {
+		t.Fatalf("expected torrent to transition to completed after seed duration, got rec=%+v err=%v", rec, err)
+	}
+	if delay, hasNext := mgr.syncActiveTorrents(ctx); hasNext {
+		t.Fatalf("expected no timer after torrent completed, got delay=%v", delay)
+	}
+}

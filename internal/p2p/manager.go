@@ -91,6 +91,7 @@ type Manager struct {
 	pending     map[string][]pendingSelection
 	infoWaiters map[string]bool
 	readers     map[string]int
+	wakeCh      chan struct{}
 
 	usageMu     sync.Mutex
 	cachedUsage StorageUsage
@@ -123,6 +124,7 @@ func (m *Manager) UpdateConfig(cfg config.Config) {
 			down.SetBurst(256 * 1024)
 		}
 	}
+	m.notifyMaintenance()
 }
 
 // SetSelectedFiles updates which files inside a multi-file torrent are actively downloaded.
@@ -149,6 +151,7 @@ func (m *Manager) SetSelectedFiles(ctx context.Context, infoHash string, selecte
 		return err
 	}
 	m.invalidateUsageCache()
+	m.notifyMaintenance()
 	return nil
 }
 
@@ -241,6 +244,7 @@ func NewManager(cfg config.Config, st *store.Store, opts Options) (*Manager, err
 		downLimiter:     downLimiter,
 		samples:         make(map[string]rateSample),
 		readers:         make(map[string]int),
+		wakeCh:          make(chan struct{}, 1),
 	}, nil
 }
 
@@ -276,6 +280,7 @@ func (m *Manager) RestoreTorrents(ctx context.Context) error {
 			t.DisallowDataUpload()
 		}
 	}
+	m.notifyMaintenance()
 	return nil
 }
 
@@ -592,6 +597,7 @@ func (m *Manager) addOrGetTorrent(ctx context.Context, infoHash, magnet string, 
 			}
 		}
 	}
+	m.notifyMaintenance()
 	return t, nil
 }
 
@@ -908,26 +914,111 @@ func (m *Manager) readerCount(infoHash string) int {
 	return m.readers[strings.ToLower(strings.TrimSpace(infoHash))]
 }
 
-// RunMaintenance periodically syncs P2P progress, enforces seeding limits, and enforces storage limits.
-func (m *Manager) RunMaintenance(ctx context.Context) {
-	ticker := time.NewTicker(30 * time.Second)
-	defer ticker.Stop()
+const activeMaintenanceInterval = 30 * time.Second
 
+func (m *Manager) notifyMaintenance() {
+	if m == nil || m.wakeCh == nil {
+		return
+	}
+	select {
+	case m.wakeCh <- struct{}{}:
+	default:
+	}
+}
+
+// NotifyDebridCacheWrite invalidates the usage cache and enforces DebridCacheLimitBytes
+// immediately after a new internal Debrid cache file is written.
+func (m *Manager) NotifyDebridCacheWrite() {
+	if m == nil {
+		return
+	}
+	m.invalidateUsageCache()
+	_ = m.EnforceDebridCacheLimit(context.Background())
+}
+
+// RunMaintenance reacts to active P2P transfers and policy changes, scheduling
+// checks only while torrents are downloading or subject to seeding limits.
+// When idle (no active downloads or pending seeding limits), no timer runs.
+func (m *Manager) RunMaintenance(ctx context.Context) {
+	if m == nil {
+		return
+	}
+	var timer *time.Timer
+	stopTimer := func() {
+		if timer == nil {
+			return
+		}
+		if !timer.Stop() {
+			select {
+			case <-timer.C:
+			default:
+			}
+		}
+		timer = nil
+	}
+	defer stopTimer()
+
+	runOnce := func() {
+		stopTimer()
+		if delay, ok := m.syncActiveTorrents(ctx); ok {
+			timer = time.NewTimer(delay)
+		}
+	}
+
+	runOnce()
 	for {
+		var timerC <-chan time.Time
+		if timer != nil {
+			timerC = timer.C
+		}
 		select {
 		case <-ctx.Done():
 			return
-		case <-ticker.C:
-			m.SyncAndEnforcePolicies(ctx)
+		case <-m.wakeCh:
+			runOnce()
+		case <-timerC:
+			timer = nil
+			runOnce()
 		}
 	}
 }
 
-// SyncAndEnforcePolicies updates P2P metrics in SQLite, enforces seeding limits, and evicts LRU entries.
+// SyncAndEnforcePolicies updates active P2P metrics in SQLite, enforces seeding limits, and enforces storage/debrid quotas.
 func (m *Manager) SyncAndEnforcePolicies(ctx context.Context) {
-	_, _ = m.PruneMissing(ctx)
+	_, _ = m.syncActiveTorrents(ctx)
+	_ = m.EnforceStorageLimit(ctx)
+	_ = m.EnforceDebridCacheLimit(ctx)
+}
+
+// syncActiveTorrents reconciles loaded torrents with SQLite and seeding policies,
+// writing only changed rows and returning the next scheduled check delay (if any).
+func (m *Manager) syncActiveTorrents(ctx context.Context) (time.Duration, bool) {
+	if m == nil || m.client == nil || m.store == nil {
+		return 0, false
+	}
+	m.mu.Lock()
+	maxRatio := m.cfg.P2PSeedRatio
+	maxDur := m.cfg.P2PSeedMaxDuration
+	m.mu.Unlock()
+
 	now := time.Now().UTC()
 	baseDir := m.torrentDir()
+
+	var (
+		nextDelay   time.Duration
+		hasNext     bool
+		storageGrew bool
+	)
+	scheduleAfter := func(d time.Duration) {
+		if d < 100*time.Millisecond {
+			d = 100 * time.Millisecond
+		}
+		if !hasNext || d < nextDelay {
+			nextDelay = d
+			hasNext = true
+		}
+	}
+
 	for _, t := range m.client.Torrents() {
 		hash := t.InfoHash().HexString()
 		rec, _ := m.store.GetP2PTorrent(ctx, hash)
@@ -974,9 +1065,6 @@ func (m *Manager) SyncAndEnforcePolicies(ctx context.Context) {
 
 		// Enforce unified seeding limits.
 		if state == "seeding" {
-			maxRatio := m.cfg.P2PSeedRatio
-			maxDur := m.cfg.P2PSeedMaxDuration
-
 			ratioExceeded := maxRatio > 0 && bytesDone > 0 && float64(bytesUp)/float64(bytesDone) >= maxRatio
 			durExceeded := maxDur > 0 && completedAt > 0 && now.Unix()-completedAt >= int64(maxDur.Seconds())
 			if ratioExceeded || durExceeded {
@@ -988,23 +1076,52 @@ func (m *Manager) SyncAndEnforcePolicies(ctx context.Context) {
 			}
 		}
 
-		_ = m.store.UpsertP2PTorrent(ctx, store.P2PTorrentRecord{
-			InfoHash:      hash,
-			State:         state,
-			StoragePath:   storagePath,
-			External:      external,
-			SelectedFiles: selected,
-			BytesDone:     bytesDone,
-			BytesUploaded: bytesUp,
-			Pinned:        pinned,
-			LastAccessed:  lastAccessedOrZero(rec),
-			CompletedAt:   completedAt,
-		})
+		if (rec == nil && bytesDone > 0) ||
+			(rec != nil && bytesDone > rec.BytesDone) ||
+			(prevState == "downloading" && (state == "seeding" || state == "completed")) {
+			storageGrew = true
+		}
+
+		changed := rec == nil ||
+			rec.State != state ||
+			rec.StoragePath != storagePath ||
+			rec.BytesDone != bytesDone ||
+			rec.BytesUploaded != bytesUp ||
+			rec.CompletedAt != completedAt
+		if changed {
+			_ = m.store.UpsertP2PTorrent(ctx, store.P2PTorrentRecord{
+				InfoHash:      hash,
+				State:         state,
+				StoragePath:   storagePath,
+				External:      external,
+				SelectedFiles: selected,
+				BytesDone:     bytesDone,
+				BytesUploaded: bytesUp,
+				Pinned:        pinned,
+				LastAccessed:  lastAccessedOrZero(rec),
+				CompletedAt:   completedAt,
+			})
+		}
+
+		switch state {
+		case "downloading":
+			scheduleAfter(activeMaintenanceInterval)
+		case "seeding":
+			if maxRatio > 0 {
+				scheduleAfter(activeMaintenanceInterval)
+			}
+			if maxDur > 0 && completedAt > 0 {
+				deadline := time.Unix(completedAt, 0).Add(maxDur)
+				scheduleAfter(deadline.Sub(now))
+			}
+		}
 	}
 
-	_ = m.EnforceStorageLimit(ctx)
-	_ = m.EnforceDebridCacheLimit(ctx)
-	_, _ = m.computeStorageUsage(ctx)
+	if storageGrew {
+		m.invalidateUsageCache()
+		_ = m.EnforceStorageLimit(ctx)
+	}
+	return nextDelay, hasNext
 }
 
 // StorageUsage reports actual on-disk usage for the managed torrent library and Debrid cache.
@@ -1723,6 +1840,7 @@ func (m *Manager) SetPinned(ctx context.Context, infoHash string, pinned bool) e
 		return err
 	}
 	m.invalidateUsageCache()
+	m.notifyMaintenance()
 	return nil
 }
 
@@ -1815,7 +1933,11 @@ func (m *Manager) ResumeTorrent(ctx context.Context, infoHash string) error {
 	if liveTorrent != nil && torrentRootExistsOnDisk(rec.StoragePath) && selectedFilesComplete(liveTorrent, rec.SelectedFiles) {
 		rec.State = "seeding"
 	}
-	return m.store.UpsertP2PTorrent(ctx, *rec)
+	err = m.store.UpsertP2PTorrent(ctx, *rec)
+	if err == nil {
+		m.notifyMaintenance()
+	}
+	return err
 }
 
 // RemoveTorrent drops a torrent from the BitTorrent client and store. When deleteFiles is set,

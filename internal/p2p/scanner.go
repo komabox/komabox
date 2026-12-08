@@ -248,6 +248,9 @@ func (m *Manager) ScanStorage(ctx context.Context) (ScanResult, error) {
 	}
 
 	m.invalidateUsageCache()
+	if res.AdoptedEntries > 0 {
+		m.notifyMaintenance()
+	}
 	return res, nil
 }
 

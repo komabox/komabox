@@ -442,6 +442,9 @@ func (e *Engine) openDebridURL(ctx context.Context, infoHash, filePath, cdnURL s
 			if dlErr := archive.DownloadToFile(ctx, e.http, cdnURL, dst); dlErr != nil {
 				return nil, fmt.Errorf("download debrid rar archive: %w", dlErr)
 			}
+			if e.p2p != nil {
+				e.p2p.NotifyDebridCacheWrite()
+			}
 		}
 		return archive.OpenRAR(dst)
 	}

@@ -15,7 +15,6 @@ export interface TorrentGroup {
   completed: number;
   publishedAt: number;
   availability: string;
-  storageTier: string;
   downloadProgress?: number;
   localCount: number;
   totalCount: number;
@@ -86,7 +85,6 @@ export function groupReleasesByTorrent(
         completed: r.completed,
         publishedAt: r.publishedAt,
         availability: r.availability,
-        storageTier: r.storageTier || "",
         downloadProgress: r.downloadProgress,
         localCount: 0,
         totalCount: 0,
@@ -113,9 +111,6 @@ export function groupReleasesByTorrent(
       (g.downloadProgress === undefined || r.downloadProgress > g.downloadProgress)
     ) {
       g.downloadProgress = r.downloadProgress;
-    }
-    if (!g.storageTier && r.storageTier) {
-      g.storageTier = r.storageTier;
     }
   }
 
@@ -242,17 +237,6 @@ export function TorrentGroupsList({
                         ? ` (${pct}%)`
                         : ""}
                   </span>
-                  {g.storageTier && (
-                    <span
-                      className={`rounded-full px-2 py-0.5 text-[11px] ${
-                        g.storageTier === "permanent"
-                          ? "bg-emerald-500/20 text-emerald-300"
-                          : "bg-amber-500/20 text-amber-300"
-                      }`}
-                    >
-                      {g.storageTier}
-                    </span>
-                  )}
                   {g.category && (
                     <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[11px] text-slate-300">
                       {fmtCategory(g.category)}

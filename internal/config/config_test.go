@@ -10,7 +10,7 @@ import (
 func TestLoadDefaults(t *testing.T) {
 	t.Setenv("KOMABOX_ADDR", "")
 	t.Setenv("KOMABOX_DATA_DIR", "")
-	t.Setenv("KOMABOX_PERMANENT_DIR", "")
+	t.Setenv("KOMABOX_TORRENT_DIR", "")
 	t.Setenv("KOMABOX_ADMIN_KEY", "")
 	t.Setenv("KOMABOX_API_TOKEN", "")
 
@@ -20,6 +20,12 @@ func TestLoadDefaults(t *testing.T) {
 	}
 	if cfg.DBPath != filepath.Join("./data", "komabox.db") {
 		t.Fatalf("expected default DBPath, got %q", cfg.DBPath)
+	}
+	if cfg.TorrentDir != "./torrents" {
+		t.Fatalf("expected default TorrentDir ./torrents, got %q", cfg.TorrentDir)
+	}
+	if cfg.DebridCacheDir() != filepath.Join("./data", "debrid") {
+		t.Fatalf("expected default DebridCacheDir, got %q", cfg.DebridCacheDir())
 	}
 	if cfg.NyaaURL != "https://nyaa.si" || cfg.AniListURL != "https://graphql.anilist.co" || cfg.TorBoxURL != "https://api.torbox.app" {
 		t.Fatalf("unexpected default provider URLs: nyaa=%q anilist=%q torbox=%q", cfg.NyaaURL, cfg.AniListURL, cfg.TorBoxURL)
@@ -33,23 +39,26 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.DefaultCategory != CategoryEnglish {
 		t.Fatalf("expected default category %q, got %q", CategoryEnglish, cfg.DefaultCategory)
 	}
-	if cfg.P2PDiskQuotaBytes != 20*1024*1024*1024 {
-		t.Fatalf("unexpected default quota: %d", cfg.P2PDiskQuotaBytes)
+	if cfg.StorageLimitBytes != 0 {
+		t.Fatalf("expected unlimited default storage limit, got %d", cfg.StorageLimitBytes)
 	}
-	if cfg.HasPermanentStorage() || cfg.ActiveStorageTier() != StorageTierCache || cfg.ActiveTorrentDir() != cfg.TorrentDir {
-		t.Fatalf("expected cache tier by default, got tier=%q dir=%q", cfg.ActiveStorageTier(), cfg.ActiveTorrentDir())
+	if cfg.DebridCacheLimitBytes != 5*1024*1024*1024 {
+		t.Fatalf("unexpected default debrid cache limit: %d", cfg.DebridCacheLimitBytes)
 	}
 }
 
 func TestLoadFromEnvAndApplySettings(t *testing.T) {
 	t.Setenv("KOMABOX_DATA_DIR", "/tmp/komabox-test")
+	t.Setenv("KOMABOX_TORRENT_DIR", "/tmp/komabox-torrents")
 	t.Setenv("KOMABOX_ADMIN_KEY", "admin-secret")
 	t.Setenv("KOMABOX_API_TOKEN", "secret-token")
-	t.Setenv("KOMABOX_PERMANENT_DIR", "")
 
 	cfg := Load()
 	if cfg.DBPath != "/tmp/komabox-test/komabox.db" {
 		t.Fatalf("unexpected DBPath: %q", cfg.DBPath)
+	}
+	if cfg.TorrentDir != "/tmp/komabox-torrents" {
+		t.Fatalf("unexpected TorrentDir: %q", cfg.TorrentDir)
 	}
 	if cfg.AdminKey != "admin-secret" {
 		t.Fatalf("expected AdminKey from env, got %q", cfg.AdminKey)
@@ -62,19 +71,17 @@ func TestLoadFromEnvAndApplySettings(t *testing.T) {
 	}
 
 	settings := map[string]json.RawMessage{
-		"nyaa_url":                        json.RawMessage(`"https://mirror.example.net/"`),
-		"api_token":                       json.RawMessage(`"should-not-override"`),
-		"default_uncached_policy":         json.RawMessage(`"hide"`),
-		"default_browse_order":            json.RawMessage(`"latest"`),
-		"default_category":                json.RawMessage(`"3_3"`),
-		"permanent_storage_dir":           json.RawMessage(`"/tmp/komabox-library"`),
-		"p2p_disk_quota_bytes":            json.RawMessage(`1073741824`),
-		"p2p_seed_ratio":                  json.RawMessage(`0.5`),
-		"p2p_seed_max_duration_sec":       json.RawMessage(`3600`),
-		"permanent_seed_ratio":            json.RawMessage(`2.5`),
-		"permanent_seed_max_duration_sec": json.RawMessage(`86400`),
-		"p2p_max_upload_bps":              json.RawMessage(`1048576`),
-		"cache_bypass":                    json.RawMessage(`true`),
+		"nyaa_url":                  json.RawMessage(`"https://mirror.example.net/"`),
+		"api_token":                 json.RawMessage(`"should-not-override"`),
+		"default_uncached_policy":   json.RawMessage(`"hide"`),
+		"default_browse_order":      json.RawMessage(`"latest"`),
+		"default_category":          json.RawMessage(`"3_3"`),
+		"storage_limit_bytes":       json.RawMessage(`1073741824`),
+		"debrid_cache_limit_bytes":  json.RawMessage(`2147483648`),
+		"p2p_seed_ratio":            json.RawMessage(`0.5`),
+		"p2p_seed_max_duration_sec": json.RawMessage(`3600`),
+		"p2p_max_upload_bps":        json.RawMessage(`1048576`),
+		"cache_bypass":              json.RawMessage(`true`),
 	}
 	merged := cfg.ApplySettings(settings)
 	if merged.APIToken != "secret-token" {
@@ -95,11 +102,11 @@ func TestLoadFromEnvAndApplySettings(t *testing.T) {
 	if got := NormalizeCategory("invalid"); got != CategoryEnglish {
 		t.Fatalf("expected invalid category to fall back to %q, got %q", CategoryEnglish, got)
 	}
-	if !merged.HasPermanentStorage() || merged.ActiveStorageTier() != StorageTierPermanent || merged.ActiveTorrentDir() != "/tmp/komabox-library" {
-		t.Fatalf("expected permanent storage active, got tier=%q dir=%q", merged.ActiveStorageTier(), merged.ActiveTorrentDir())
+	if merged.StorageLimitBytes != 1073741824 {
+		t.Fatalf("unexpected storage limit: %d", merged.StorageLimitBytes)
 	}
-	if merged.P2PDiskQuotaBytes != 1073741824 {
-		t.Fatalf("unexpected quota: %d", merged.P2PDiskQuotaBytes)
+	if merged.DebridCacheLimitBytes != 2147483648 {
+		t.Fatalf("unexpected debrid cache limit: %d", merged.DebridCacheLimitBytes)
 	}
 	if merged.P2PSeedRatio != 0.5 || merged.P2PSeedMaxDuration != time.Hour || merged.P2PMaxUploadBps != 1048576 {
 		t.Fatalf("unexpected P2P settings: %+v", merged)
@@ -107,7 +114,10 @@ func TestLoadFromEnvAndApplySettings(t *testing.T) {
 	if !merged.CacheBypass {
 		t.Fatalf("expected CacheBypass true after ApplySettings")
 	}
-	if merged.PermanentSeedRatio != 2.5 || merged.PermanentSeedMaxDuration != 24*time.Hour {
-		t.Fatalf("unexpected permanent seed settings: ratio=%v dur=%v", merged.PermanentSeedRatio, merged.PermanentSeedMaxDuration)
+	zeroQuota := merged.ApplySettings(map[string]json.RawMessage{
+		"storage_limit_bytes": json.RawMessage(`0`),
+	})
+	if zeroQuota.StorageLimitBytes != 0 {
+		t.Fatalf("expected zero storage limit to disable auto-eviction, got %d", zeroQuota.StorageLimitBytes)
 	}
 }

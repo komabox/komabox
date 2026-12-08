@@ -43,7 +43,6 @@ type DebridChecker interface {
 // LocalReleaseState describes the live local or in-progress P2P state for a single release.
 type LocalReleaseState struct {
 	Availability string
-	StorageTier  string
 	Progress     float64
 }
 
@@ -109,30 +108,29 @@ type ReleasesOptions struct {
 
 // ReleaseItem represents a single readable volume, chapter, or loose-image directory inside a torrent.
 type ReleaseItem struct {
-	ReleaseToken  string  `json:"releaseToken"`
-	NyaaID        int64   `json:"nyaaId"`
-	InfoHash      string  `json:"infoHash"`
-	FileIndex     int     `json:"fileIndex"`
-	FilePath      string  `json:"filePath,omitempty"`
-	SeriesTitle   string  `json:"seriesTitle,omitempty"`
-	Title         string  `json:"title"`
-	TorrentTitle  string  `json:"torrentTitle"`
-	Group         string  `json:"group,omitempty"`
-	Edition       string  `json:"edition,omitempty"`
-	Volume        string  `json:"volume,omitempty"`
-	Chapter       string  `json:"chapter,omitempty"`
-	VolumeNumber  float64 `json:"volumeNumber"`
-	ChapterNumber float64 `json:"chapterNumber"`
+	ReleaseToken     string  `json:"releaseToken"`
+	NyaaID           int64   `json:"nyaaId"`
+	InfoHash         string  `json:"infoHash"`
+	FileIndex        int     `json:"fileIndex"`
+	FilePath         string  `json:"filePath,omitempty"`
+	SeriesTitle      string  `json:"seriesTitle,omitempty"`
+	Title            string  `json:"title"`
+	TorrentTitle     string  `json:"torrentTitle"`
+	Group            string  `json:"group,omitempty"`
+	Edition          string  `json:"edition,omitempty"`
+	Volume           string  `json:"volume,omitempty"`
+	Chapter          string  `json:"chapter,omitempty"`
+	VolumeNumber     float64 `json:"volumeNumber"`
+	ChapterNumber    float64 `json:"chapterNumber"`
 	Category         string  `json:"category"`
 	Size             int64   `json:"size"`
 	TorrentSize      int64   `json:"torrentSize,omitempty"`
 	Seeders          int     `json:"seeders"`
-	Leechers      int     `json:"leechers"`
-	Completed     int     `json:"completed"`
+	Leechers         int     `json:"leechers"`
+	Completed        int     `json:"completed"`
 	PublishedAt      int64   `json:"publishedAt"`
 	Availability     string  `json:"availability"`
 	DownloadProgress float64 `json:"downloadProgress,omitempty"`
-	StorageTier      string  `json:"storageTier,omitempty"`
 	Format           string  `json:"format,omitempty"`
 }
 

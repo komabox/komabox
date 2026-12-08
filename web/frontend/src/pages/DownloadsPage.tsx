@@ -159,7 +159,7 @@ export function DownloadsPage() {
         method: "POST",
         body: JSON.stringify({ pinned: !t.pinned }),
       });
-      notify(!t.pinned ? "Pinned in cache" : "Unpinned", "success");
+      notify(!t.pinned ? "Pinned" : "Unpinned", "success");
       await fetchDownloads(true);
     } catch (err) {
       notify(err instanceof Error ? err.message : "Failed to update pin", "error");
@@ -168,21 +168,31 @@ export function DownloadsPage() {
     }
   };
 
+  const redownload = async (t: P2PDownload) => {
+    setBusyHash(t.infoHash);
+    try {
+      await apiJSON(`/admin/api/downloads/${t.infoHash}/resume`, { method: "POST" });
+      notify("Re-download started", "success");
+      await fetchDownloads(true);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Failed to start re-download", "error");
+    } finally {
+      setBusyHash(null);
+    }
+  };
+
   const removeTorrent = async (t: P2PDownload) => {
-    const isCache = t.storageTier === "cache";
     const ok = await confirm({
       title: "Remove Torrent",
-      message: isCache
-        ? `Remove "${t.name || t.infoHash}" and delete its cached files from disk?`
-        : `Untrack permanent torrent "${t.name || t.infoHash}"? (Files in permanent storage are never deleted.)`,
-      confirmLabel: isCache ? "Remove & Delete Cache" : "Untrack Torrent",
+      message: `Remove "${t.name || t.infoHash}" and delete its files from the torrent directory? This cannot be undone.`,
+      confirmLabel: "Remove & Delete Files",
       danger: true,
     });
     if (!ok) return;
 
     setBusyHash(t.infoHash);
     try {
-      await apiJSON(`/admin/api/downloads/${t.infoHash}?deleteFiles=${isCache}`, {
+      await apiJSON(`/admin/api/downloads/${t.infoHash}?deleteFiles=true`, {
         method: "DELETE",
       });
       notify("Torrent removed", "success");
@@ -340,32 +350,40 @@ export function DownloadsPage() {
                         {t.name || t.infoHash}
                       </div>
                       <div className="mt-1.5 flex flex-wrap gap-1.5">
-                        <span
-                          className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
-                            t.storageTier === "permanent"
-                              ? "bg-emerald-500/20 text-emerald-300"
-                              : "bg-amber-500/20 text-amber-300"
-                          }`}
-                        >
-                          {t.storageTier}
-                        </span>
                         {t.external && (
                           <span className="rounded-full bg-indigo-500/20 px-2 py-0.5 text-[11px] text-indigo-300">
-                            external
+                            adopted
                           </span>
                         )}
                         {t.pinned && (
-                          <span className="rounded-full bg-slate-700 px-2 py-0.5 text-[11px] text-slate-200">
+                          <span className="rounded-full bg-emerald-500/20 px-2 py-0.5 text-[11px] text-emerald-300">
                             pinned
                           </span>
                         )}
-                        <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[11px] text-slate-300">
-                          {t.state}
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[11px] ${
+                            t.missing
+                              ? "bg-red-500/20 text-red-300"
+                              : "bg-slate-800 text-slate-300"
+                          }`}
+                        >
+                          {t.missing ? "missing" : t.state}
                         </span>
                       </div>
                     </div>
 
                     <div className="flex flex-wrap gap-1.5">
+                      {t.missing && (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => void redownload(t)}
+                          className="inline-flex items-center gap-1 rounded-md border border-sky-500/40 bg-sky-500/15 px-2.5 py-1 text-xs text-sky-300 hover:bg-sky-500/25 disabled:opacity-50"
+                        >
+                          <RefreshCw className="h-3 w-3" /> Re-download
+                        </button>
+                      )}
+
                       <button
                         type="button"
                         disabled={isBusy}
@@ -383,24 +401,22 @@ export function DownloadsPage() {
                         )}
                       </button>
 
-                      {t.storageTier === "cache" && (
-                        <button
-                          type="button"
-                          disabled={isBusy}
-                          onClick={() => void togglePin(t)}
-                          className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs text-slate-200 hover:border-slate-500 disabled:opacity-50"
-                        >
-                          {t.pinned ? (
-                            <>
-                              <PinOff className="h-3 w-3" /> Unpin
-                            </>
-                          ) : (
-                            <>
-                              <Pin className="h-3 w-3" /> Pin
-                            </>
-                          )}
-                        </button>
-                      )}
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => void togglePin(t)}
+                        className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs text-slate-200 hover:border-slate-500 disabled:opacity-50"
+                      >
+                        {t.pinned ? (
+                          <>
+                            <PinOff className="h-3 w-3" /> Unpin
+                          </>
+                        ) : (
+                          <>
+                            <Pin className="h-3 w-3" /> Pin
+                          </>
+                        )}
+                      </button>
 
                       <button
                         type="button"

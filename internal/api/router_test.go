@@ -193,17 +193,17 @@ func TestAPIRoutesAndAuth(t *testing.T) {
 	}
 }
 
-func TestStreamRoutesWithPermanentStorage(t *testing.T) {
+func TestStreamRoutesWithAdoptedStorage(t *testing.T) {
 	tmp := t.TempDir()
-	permDir := filepath.Join(tmp, "library")
-	_ = os.MkdirAll(permDir, 0o755)
+	torrentDir := filepath.Join(tmp, "torrents")
+	_ = os.MkdirAll(torrentDir, 0o755)
 
 	var zbuf bytes.Buffer
 	zw := zip.NewWriter(&zbuf)
 	w, _ := zw.Create("01.jpg")
 	_, _ = w.Write([]byte("sample-jpg-bytes"))
 	_ = zw.Close()
-	_ = os.WriteFile(filepath.Join(permDir, "Sample Series Vol. 01.cbz"), zbuf.Bytes(), 0o644)
+	_ = os.WriteFile(filepath.Join(torrentDir, "Sample Series Vol. 01.cbz"), zbuf.Bytes(), 0o644)
 
 	st, err := store.Open(filepath.Join(tmp, "api-stream.db"))
 	if err != nil {
@@ -212,8 +212,8 @@ func TestStreamRoutesWithPermanentStorage(t *testing.T) {
 	defer st.Close()
 
 	cfg := config.Load()
-	cfg.TorrentDir = filepath.Join(tmp, "cache")
-	cfg.PermanentStorageDir = permDir
+	cfg.TorrentDir = torrentDir
+	cfg.DataDir = filepath.Join(tmp, "data")
 
 	p2pMgr, err := p2p.NewManager(cfg, st, p2p.Options{DisableNetwork: true})
 	if err != nil {
@@ -221,7 +221,7 @@ func TestStreamRoutesWithPermanentStorage(t *testing.T) {
 	}
 	defer p2pMgr.Close()
 
-	if _, err := p2pMgr.ScanPermanentStorage(context.Background()); err != nil {
+	if _, err := p2pMgr.ScanStorage(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	statuses, err := p2pMgr.ListStatus(context.Background())
@@ -300,6 +300,7 @@ func TestAdminAPIRepoHostAndWebUI(t *testing.T) {
 
 	cfg := config.Load()
 	cfg.TorrentDir = filepath.Join(tmp, "cache")
+	cfg.DataDir = filepath.Join(tmp, "data")
 	cfg.RepoDir = filepath.Join(tmp, "repo")
 
 	p2pMgr, err := p2p.NewManager(cfg, st, p2p.Options{DisableNetwork: true})
@@ -351,7 +352,7 @@ func TestAdminAPIRepoHostAndWebUI(t *testing.T) {
 	}
 
 	// Admin settings hot-update.
-	putReq := httptest.NewRequest(http.MethodPut, "/admin/api/settings", bytes.NewBufferString(`{"nyaaUrl":"https://mirror2.example.test","defaultUncachedPolicy":"hide","defaultBrowseOrder":"latest","defaultCategory":"3_3","permanentStorageDir":"`+filepath.Join(tmp, "perm")+`"}`))
+	putReq := httptest.NewRequest(http.MethodPut, "/admin/api/settings", bytes.NewBufferString(`{"nyaaUrl":"https://mirror2.example.test","defaultUncachedPolicy":"hide","defaultBrowseOrder":"latest","defaultCategory":"3_3","storageLimitBytes":0,"debridCacheLimitBytes":0}`))
 	rec = httptest.NewRecorder()
 	router.ServeHTTP(rec, putReq)
 	if rec.Code != http.StatusOK || !bytes.Contains(rec.Body.Bytes(), []byte("mirror2.example.test")) || !bytes.Contains(rec.Body.Bytes(), []byte(`"defaultBrowseOrder":"latest"`)) || !bytes.Contains(rec.Body.Bytes(), []byte(`"defaultCategory":"3_3"`)) {
@@ -376,7 +377,7 @@ func TestAdminAPIRepoHostAndWebUI(t *testing.T) {
 	// Admin overview.
 	rec = httptest.NewRecorder()
 	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/admin/api/overview", nil))
-	if rec.Code != http.StatusOK || !bytes.Contains(rec.Body.Bytes(), []byte(`"permanentStorage":true`)) {
+	if rec.Code != http.StatusOK || !bytes.Contains(rec.Body.Bytes(), []byte(`"storageLimitBytes":0`)) || !bytes.Contains(rec.Body.Bytes(), []byte(`"storage":`)) {
 		t.Fatalf("unexpected overview response: code=%d body=%s", rec.Code, rec.Body.String())
 	}
 }

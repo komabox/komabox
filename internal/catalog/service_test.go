@@ -204,20 +204,17 @@ func TestBrowseGroupingAndLazyMultiVolumeExpansion(t *testing.T) {
 
 	// Verify per-file local & downloading overrides on a multi-file torrent.
 	_ = st.UpsertP2PTorrent(context.Background(), store.P2PTorrentRecord{
-		InfoHash:    "1111111111111111111111111111111111111111",
-		State:       "downloading",
-		StorageTier: "cache",
+		InfoHash: "1111111111111111111111111111111111111111",
+		State:    "downloading",
 	})
 	svc.SetLocalChecker(&fakeLocalChecker{
 		states: map[fakeLocalKey]LocalReleaseState{
 			{hash: "1111111111111111111111111111111111111111", fileIndex: 0}: {
 				Availability: AvailLocal,
-				StorageTier:  "cache",
 				Progress:     1,
 			},
 			{hash: "1111111111111111111111111111111111111111", fileIndex: 1}: {
 				Availability: AvailDownloading,
-				StorageTier:  "cache",
 				Progress:     0.45,
 			},
 		},
@@ -247,14 +244,12 @@ func TestBrowseGroupingAndLazyMultiVolumeExpansion(t *testing.T) {
 	_ = st.UpsertP2PTorrent(context.Background(), store.P2PTorrentRecord{
 		InfoHash:      "1111111111111111111111111111111111111111",
 		State:         "seeding",
-		StorageTier:   "cache",
 		SelectedFiles: []int{0},
 	})
 	svc.SetLocalChecker(&fakeLocalChecker{
 		states: map[fakeLocalKey]LocalReleaseState{
 			{hash: "1111111111111111111111111111111111111111", fileIndex: 0}: {
 				Availability: AvailLocal,
-				StorageTier:  "cache",
 				Progress:     1,
 			},
 		},
@@ -266,8 +261,8 @@ func TestBrowseGroupingAndLazyMultiVolumeExpansion(t *testing.T) {
 	if partialSeedingReleases[0].Availability != AvailDebridCached {
 		t.Fatalf("expected chapter release first, got %+v", partialSeedingReleases[0])
 	}
-	if partialSeedingReleases[1].Availability != AvailP2PSeeded || partialSeedingReleases[1].FileIndex != 1 || partialSeedingReleases[1].StorageTier != "" {
-		t.Fatalf("expected unselected file 1 to remain p2p_seeded with empty tier, got %+v", partialSeedingReleases[1])
+	if partialSeedingReleases[1].Availability != AvailP2PSeeded || partialSeedingReleases[1].FileIndex != 1 {
+		t.Fatalf("expected unselected file 1 to remain p2p_seeded, got %+v", partialSeedingReleases[1])
 	}
 	if partialSeedingReleases[2].Availability != AvailLocal || partialSeedingReleases[2].FileIndex != 0 {
 		t.Fatalf("expected file 0 local, got %+v", partialSeedingReleases[2])

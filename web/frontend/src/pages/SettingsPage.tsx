@@ -9,13 +9,11 @@ interface FormState {
   defaultUncachedPolicy: string;
   defaultBrowseOrder: string;
   defaultCategory: string;
-  permanentStorageDir: string;
   torboxApiKey: string;
-  p2pDiskQuotaGiB: string;
+  storageLimitGiB: string;
+  debridCacheLimitGiB: string;
   p2pSeedRatio: string;
   p2pSeedMaxHours: string;
-  permanentSeedRatio: string;
-  permanentSeedMaxHours: string;
   p2pMaxUploadKiB: string;
   p2pMaxDownloadKiB: string;
   cacheBypass: boolean;
@@ -27,13 +25,11 @@ function buildFormState(s: AdminSettings): FormState {
     defaultUncachedPolicy: s.defaultUncachedPolicy || "p2p",
     defaultBrowseOrder: s.defaultBrowseOrder || "seeders",
     defaultCategory: s.defaultCategory || "3_1",
-    permanentStorageDir: s.permanentStorageDir || "",
     torboxApiKey: "",
-    p2pDiskQuotaGiB: ((s.p2pDiskQuotaBytes || 0) / (1024 * 1024 * 1024)).toFixed(1),
+    storageLimitGiB: ((s.storageLimitBytes || 0) / (1024 * 1024 * 1024)).toFixed(1),
+    debridCacheLimitGiB: ((s.debridCacheLimitBytes || 0) / (1024 * 1024 * 1024)).toFixed(1),
     p2pSeedRatio: String(s.p2pSeedRatio ?? 1),
     p2pSeedMaxHours: String(Math.round((s.p2pSeedMaxDurationSec || 0) / 3600)),
-    permanentSeedRatio: String(s.permanentSeedRatio ?? 0),
-    permanentSeedMaxHours: String(Math.round((s.permanentSeedMaxDurationSec || 0) / 3600)),
     p2pMaxUploadKiB: String(Math.round((s.p2pMaxUploadBps || 0) / 1024)),
     p2pMaxDownloadKiB: String(Math.round((s.p2pMaxDownloadBps || 0) / 1024)),
     cacheBypass: Boolean(s.cacheBypass),
@@ -49,13 +45,11 @@ export function SettingsPage() {
     defaultUncachedPolicy: "p2p",
     defaultBrowseOrder: "seeders",
     defaultCategory: "3_1",
-    permanentStorageDir: "",
     torboxApiKey: "",
-    p2pDiskQuotaGiB: "20.0",
+    storageLimitGiB: "0.0",
+    debridCacheLimitGiB: "5.0",
     p2pSeedRatio: "1",
     p2pSeedMaxHours: "0",
-    permanentSeedRatio: "0",
-    permanentSeedMaxHours: "0",
     p2pMaxUploadKiB: "0",
     p2pMaxDownloadKiB: "0",
     cacheBypass: false,
@@ -94,12 +88,12 @@ export function SettingsPage() {
         defaultUncachedPolicy: form.defaultUncachedPolicy,
         defaultBrowseOrder: form.defaultBrowseOrder,
         defaultCategory: form.defaultCategory,
-        permanentStorageDir: form.permanentStorageDir.trim(),
-        p2pDiskQuotaBytes: Math.round(Number(form.p2pDiskQuotaGiB || 20) * 1024 * 1024 * 1024),
+        storageLimitBytes: Math.round(Number(form.storageLimitGiB || 0) * 1024 * 1024 * 1024),
+        debridCacheLimitBytes: Math.round(
+          Number(form.debridCacheLimitGiB || 0) * 1024 * 1024 * 1024,
+        ),
         p2pSeedRatio: Number(form.p2pSeedRatio || 0),
         p2pSeedMaxDurationSec: Math.round(Number(form.p2pSeedMaxHours || 0) * 3600),
-        permanentSeedRatio: Number(form.permanentSeedRatio || 0),
-        permanentSeedMaxDurationSec: Math.round(Number(form.permanentSeedMaxHours || 0) * 3600),
         p2pMaxUploadBps: Math.round(Number(form.p2pMaxUploadKiB || 0) * 1024),
         p2pMaxDownloadBps: Math.round(Number(form.p2pMaxDownloadKiB || 0) * 1024),
         cacheBypass: form.cacheBypass,
@@ -238,17 +232,6 @@ export function SettingsPage() {
           </label>
 
           <label className="flex flex-col gap-1 text-xs text-slate-400">
-            Permanent Storage Directory
-            <input
-              type="text"
-              value={form.permanentStorageDir}
-              onChange={(e) => setForm({ ...form, permanentStorageDir: e.target.value })}
-              placeholder="/library"
-              className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-indigo-500"
-            />
-          </label>
-
-          <label className="flex flex-col gap-1 text-xs text-slate-400">
             TorBox API Key (blank to keep current)
             <input
               type="password"
@@ -264,19 +247,37 @@ export function SettingsPage() {
           </label>
 
           <label className="flex flex-col gap-1 text-xs text-slate-400">
-            Cache Disk Quota (GiB)
+            Storage Limit (GiB, 0 = unlimited)
             <input
               type="number"
               step="0.5"
-              min="0.5"
-              value={form.p2pDiskQuotaGiB}
-              onChange={(e) => setForm({ ...form, p2pDiskQuotaGiB: e.target.value })}
+              min="0"
+              value={form.storageLimitGiB}
+              onChange={(e) => setForm({ ...form, storageLimitGiB: e.target.value })}
               className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-indigo-500"
             />
+            <span className="text-[11px] text-slate-500">
+              Counts unpinned torrent files only; pinned torrents are never auto-deleted.
+            </span>
           </label>
 
           <label className="flex flex-col gap-1 text-xs text-slate-400">
-            Cache Seed Ratio (0 = unlimited)
+            Debrid Cache Limit (GiB, 0 = unlimited)
+            <input
+              type="number"
+              step="0.5"
+              min="0"
+              value={form.debridCacheLimitGiB}
+              onChange={(e) => setForm({ ...form, debridCacheLimitGiB: e.target.value })}
+              className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-indigo-500"
+            />
+            <span className="text-[11px] text-slate-500">
+              Internal RAR cache under data/debrid; re-downloadable.
+            </span>
+          </label>
+
+          <label className="flex flex-col gap-1 text-xs text-slate-400">
+            Seed Ratio (0 = unlimited)
             <input
               type="number"
               step="0.1"
@@ -288,37 +289,13 @@ export function SettingsPage() {
           </label>
 
           <label className="flex flex-col gap-1 text-xs text-slate-400">
-            Cache Max Seed Hours (0 = unlimited)
+            Max Seed Hours (0 = unlimited)
             <input
               type="number"
               step="1"
               min="0"
               value={form.p2pSeedMaxHours}
               onChange={(e) => setForm({ ...form, p2pSeedMaxHours: e.target.value })}
-              className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-indigo-500"
-            />
-          </label>
-
-          <label className="flex flex-col gap-1 text-xs text-slate-400">
-            Permanent Seed Ratio (0 = unlimited)
-            <input
-              type="number"
-              step="0.1"
-              min="0"
-              value={form.permanentSeedRatio}
-              onChange={(e) => setForm({ ...form, permanentSeedRatio: e.target.value })}
-              className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-indigo-500"
-            />
-          </label>
-
-          <label className="flex flex-col gap-1 text-xs text-slate-400">
-            Permanent Max Seed Hours (0 = unlimited)
-            <input
-              type="number"
-              step="1"
-              min="0"
-              value={form.permanentSeedMaxHours}
-              onChange={(e) => setForm({ ...form, permanentSeedMaxHours: e.target.value })}
               className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-indigo-500"
             />
           </label>

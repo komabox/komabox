@@ -139,8 +139,7 @@ func (s *Server) handleHealthz(w http.ResponseWriter, r *http.Request) {
 		"status":             dbState,
 		"uptimeSec":          int64(time.Since(s.startedAt).Seconds()),
 		"nyaaUrl":            cfg.NyaaURL,
-		"storageTier":        cfg.ActiveStorageTier(),
-		"permanentStorage":   cfg.HasPermanentStorage(),
+		"storageLimitBytes":  cfg.StorageLimitBytes,
 		"defaultBrowseOrder": cfg.DefaultBrowseOrder,
 		"defaultCategory":    cfg.DefaultCategory,
 	})

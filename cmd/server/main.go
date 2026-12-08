@@ -59,11 +59,8 @@ func main() {
 		cfg = cfg.ApplySettings(settings)
 	}
 
-	if cfg.HasPermanentStorage() {
-		if err := os.MkdirAll(cfg.PermanentStorageDir, 0o755); err != nil {
-			logger.Error("failed to create permanent storage directory", "dir", cfg.PermanentStorageDir, "err", err)
-			os.Exit(1)
-		}
+	if err := os.MkdirAll(cfg.DebridCacheDir(), 0o755); err != nil {
+		logger.Warn("failed to create debrid cache directory", "dir", cfg.DebridCacheDir(), "err", err)
 	}
 
 	httpClient := &http.Client{Timeout: cfg.RequestTimeout}
@@ -84,16 +81,20 @@ func main() {
 		}
 	}()
 
-	if cfg.HasPermanentStorage() {
-		scanRes, scanErr := p2pMgr.ScanPermanentStorage(ctx)
-		if scanErr != nil {
-			logger.Warn("permanent storage initial scan failed", "err", scanErr)
-		} else {
-			logger.Info("permanent storage scanned", "torrents", scanRes.ScannedTorrents, "adopted", scanRes.AdoptedEntries)
-		}
+	pruneRes, pruneErr := p2pMgr.PruneMissing(ctx)
+	if pruneErr != nil {
+		logger.Warn("startup storage prune failed", "err", pruneErr)
+	} else if pruneRes > 0 {
+		logger.Info("startup storage prune removed stale records", "pruned", pruneRes)
 	}
 	if restoreErr := p2pMgr.RestoreTorrents(ctx); restoreErr != nil {
 		logger.Warn("failed to restore persisted p2p torrents", "err", restoreErr)
+	}
+	if err := p2pMgr.EnforceStorageLimit(ctx); err != nil {
+		logger.Warn("startup storage limit enforcement failed", "err", err)
+	}
+	if err := p2pMgr.EnforceDebridCacheLimit(ctx); err != nil {
+		logger.Warn("startup debrid cache limit enforcement failed", "err", err)
 	}
 	go p2pMgr.RunMaintenance(ctx)
 
@@ -131,8 +132,8 @@ func main() {
 			"db", cfg.DBPath,
 			"nyaaUrl", cfg.NyaaURL,
 			"anilistUrl", cfg.AniListURL,
-			"storageTier", cfg.ActiveStorageTier(),
-			"torrentDir", cfg.ActiveTorrentDir(),
+			"storageLimitBytes", cfg.StorageLimitBytes,
+			"torrentDir", cfg.TorrentDir,
 			"debridEnabled", debridMgr.Enabled(),
 			"apiAuthEnabled", cfg.APIToken != "",
 		)

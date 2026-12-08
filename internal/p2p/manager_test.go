@@ -38,16 +38,15 @@ func writeSampleCBZ(t *testing.T, dst string) {
 	}
 }
 
-func TestPermanentStorageScanAdoptAndCacheQuotaEviction(t *testing.T) {
+func TestStorageScanAdoptAndLimitEviction(t *testing.T) {
 	tmp := t.TempDir()
-	cacheDir := filepath.Join(tmp, "cache")
-	permDir := filepath.Join(tmp, "permanent")
-	if err := os.MkdirAll(permDir, 0o755); err != nil {
+	torrentDir := filepath.Join(tmp, "torrents")
+	if err := os.MkdirAll(torrentDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
 
-	// Place an external series folder in Permanent Storage.
-	extFolder := filepath.Join(permDir, "[ScanTeam] Sample Series")
+	// Place an external series folder in the managed torrent directory.
+	extFolder := filepath.Join(torrentDir, "[ScanTeam] Sample Series")
 	if err := os.MkdirAll(extFolder, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -60,9 +59,9 @@ func TestPermanentStorageScanAdoptAndCacheQuotaEviction(t *testing.T) {
 	defer st.Close()
 
 	cfg := config.Load()
-	cfg.TorrentDir = cacheDir
-	cfg.PermanentStorageDir = permDir
-	cfg.P2PDiskQuotaBytes = 1000
+	cfg.TorrentDir = torrentDir
+	cfg.DataDir = filepath.Join(tmp, "data")
+	cfg.StorageLimitBytes = 1000
 
 	mgr, err := NewManager(cfg, st, Options{DisableNetwork: true})
 	if err != nil {
@@ -71,74 +70,72 @@ func TestPermanentStorageScanAdoptAndCacheQuotaEviction(t *testing.T) {
 	defer mgr.Close()
 
 	ctx := context.Background()
-	scanRes, err := mgr.ScanPermanentStorage(ctx)
+	scanRes, err := mgr.ScanStorage(ctx)
 	if err != nil {
-		t.Fatalf("ScanPermanentStorage failed: %v", err)
+		t.Fatalf("ScanStorage failed: %v", err)
 	}
 	if scanRes.AdoptedEntries != 1 {
 		t.Fatalf("expected 1 adopted entry, got %+v", scanRes)
 	}
 
-	// Open the adopted permanent release directly without network.
+	// Open the adopted release directly without network.
 	statuses, err := mgr.ListStatus(ctx)
 	if err != nil || len(statuses) != 1 {
 		t.Fatalf("expected 1 status entry, got %+v err=%v", statuses, err)
 	}
-	permHash := statuses[0].InfoHash
-	arc, _, err := mgr.OpenRelease(ctx, permHash, "", nil, 0, "")
+	adoptedHash := statuses[0].InfoHash
+	arc, _, err := mgr.OpenRelease(ctx, adoptedHash, "", nil, 0, "")
 	if err != nil {
-		t.Fatalf("OpenRelease on permanent storage failed: %v", err)
+		t.Fatalf("OpenRelease on adopted storage failed: %v", err)
 	}
 	if arc.PageCount() != 1 {
 		t.Fatalf("expected 1 page, got %d", arc.PageCount())
 	}
 	_ = arc.Close()
 
-	// Add two cache-tier torrents exceeding quota (1000 bytes):
-	// oldest unpinned cache entry must be evicted, while permanent & pinned entries must remain untouched.
-	evictDir := filepath.Join(cacheDir, "Old Cache Release")
+	// Over-limit usage is measured from actual disk size: the oldest unpinned torrent must be
+	// evicted, while pinned and adopted entries must remain untouched.
+	evictDir := filepath.Join(torrentDir, "Old Unpinned Release")
 	_ = os.MkdirAll(evictDir, 0o755)
-	_ = os.WriteFile(filepath.Join(evictDir, "dummy.cbz"), []byte("x"), 0o644)
+	_ = os.WriteFile(filepath.Join(evictDir, "dummy.cbz"), bytes.Repeat([]byte("x"), 2000), 0o644)
 
 	_ = st.UpsertP2PTorrent(ctx, store.P2PTorrentRecord{
 		InfoHash:     "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
 		State:        "seeding",
-		StorageTier:  config.StorageTierCache,
 		StoragePath:  evictDir,
-		BytesDone:    800,
+		BytesDone:    2000,
 		Pinned:       false,
 		LastAccessed: 100,
 	})
 	_ = st.UpsertP2PTorrent(ctx, store.P2PTorrentRecord{
 		InfoHash:     "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
 		State:        "seeding",
-		StorageTier:  config.StorageTierCache,
-		StoragePath:  filepath.Join(cacheDir, "Pinned Cache Release"),
-		BytesDone:    800,
+		StoragePath:  filepath.Join(torrentDir, "Pinned Release"),
+		BytesDone:    2000,
 		Pinned:       true,
 		LastAccessed: 50,
 	})
 
-	if err := mgr.EnforceCacheQuota(ctx); err != nil {
-		t.Fatalf("EnforceCacheQuota failed: %v", err)
+	if err := mgr.EnforceStorageLimit(ctx); err != nil {
+		t.Fatalf("EnforceStorageLimit failed: %v", err)
 	}
 
 	if got, _ := st.GetP2PTorrent(ctx, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"); got != nil {
-		t.Fatalf("expected oldest unpinned cache torrent to be evicted")
+		t.Fatalf("expected oldest unpinned torrent to be evicted")
 	}
 	if _, statErr := os.Stat(evictDir); !os.IsNotExist(statErr) {
-		t.Fatalf("expected evicted cache folder to be deleted, err=%v", statErr)
+		t.Fatalf("expected evicted torrent folder to be deleted, err=%v", statErr)
 	}
 	if got, _ := st.GetP2PTorrent(ctx, "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"); got == nil {
-		t.Fatalf("pinned cache torrent must not be evicted")
+		t.Fatalf("pinned torrent must not be evicted")
 	}
-	if got, _ := st.GetP2PTorrent(ctx, permHash); got == nil {
-		t.Fatalf("permanent storage torrent must never be evicted")
+	if got, _ := st.GetP2PTorrent(ctx, adoptedHash); got == nil {
+		t.Fatalf("adopted torrent must never be evicted while pinned")
 	}
 
-	permState := mgr.CheckReleaseAvailability(ctx, permHash, 0, "")
-	if permState.Availability != catalog.AvailLocal {
-		t.Fatalf("expected adopted permanent torrent to report local, got %+v", permState)
+	adoptedState := mgr.CheckReleaseAvailability(ctx, adoptedHash, 0, "")
+	if adoptedState.Availability != catalog.AvailLocal {
+		t.Fatalf("expected adopted torrent to report local, got %+v", adoptedState)
 	}
 }
 
@@ -156,6 +153,7 @@ func TestOpenReleaseProgressScopedToSelectedFile(t *testing.T) {
 
 	cfg := config.Load()
 	cfg.TorrentDir = filepath.Join(tmp, "cache")
+	cfg.DataDir = filepath.Join(tmp, "data")
 
 	mgr, err := NewManager(cfg, st, Options{DisableNetwork: true})
 	if err != nil {
@@ -236,6 +234,7 @@ func TestOpenMultipleChaptersPreservesSelectionAndPause(t *testing.T) {
 
 	cfg := config.Load()
 	cfg.TorrentDir = filepath.Join(tmp, "cache")
+	cfg.DataDir = filepath.Join(tmp, "data")
 
 	mgr, err := NewManager(cfg, st, Options{DisableNetwork: true})
 	if err != nil {
@@ -327,6 +326,7 @@ func TestRestoreTorrentsPreservesStateAndSelection(t *testing.T) {
 
 	cfg := config.Load()
 	cfg.TorrentDir = filepath.Join(tmp, "cache")
+	cfg.DataDir = filepath.Join(tmp, "data")
 
 	infoHash, rawMetainfo := makeTestBatchMetainfo()
 	ctx := context.Background()
@@ -339,7 +339,6 @@ func TestRestoreTorrentsPreservesStateAndSelection(t *testing.T) {
 	_ = st.UpsertP2PTorrent(ctx, store.P2PTorrentRecord{
 		InfoHash:      infoHash,
 		State:         "paused",
-		StorageTier:   config.StorageTierCache,
 		StoragePath:   filepath.Join(cfg.TorrentDir, "Sample Batch"),
 		SelectedFiles: []int{0},
 	})
@@ -379,6 +378,7 @@ func TestPartialSeedingAvailabilityScopedToSelectedFiles(t *testing.T) {
 
 	cfg := config.Load()
 	cfg.TorrentDir = filepath.Join(tmp, "cache")
+	cfg.DataDir = filepath.Join(tmp, "data")
 
 	infoHash, rawMetainfo := makeTestBatchMetainfo()
 	ctx := context.Background()
@@ -394,12 +394,11 @@ func TestPartialSeedingAvailabilityScopedToSelectedFiles(t *testing.T) {
 	})
 	batchDir := filepath.Join(cfg.TorrentDir, "Sample Batch")
 	_ = os.MkdirAll(batchDir, 0o755)
-	_ = os.WriteFile(filepath.Join(batchDir, "Vol 01.cbz"), []byte("zip-bytes"), 0o644)
+	_ = os.WriteFile(filepath.Join(batchDir, "Vol 01.cbz"), bytes.Repeat([]byte("x"), 32), 0o644)
 
 	_ = st.UpsertP2PTorrent(ctx, store.P2PTorrentRecord{
 		InfoHash:      infoHash,
 		State:         "seeding",
-		StorageTier:   config.StorageTierCache,
 		StoragePath:   batchDir,
 		SelectedFiles: []int{0},
 	})
@@ -415,5 +414,302 @@ func TestPartialSeedingAvailabilityScopedToSelectedFiles(t *testing.T) {
 	}
 	if s1 := mgr.CheckReleaseAvailability(ctx, infoHash, 1, ""); s1.Availability != "" {
 		t.Fatalf("expected unselected missing file 1 empty availability, got %+v", s1)
+	}
+}
+
+func TestPruneMissingKeepsRecoverablePinnedRecords(t *testing.T) {
+	tmp := t.TempDir()
+	torrentDir := filepath.Join(tmp, "torrents")
+	if err := os.MkdirAll(torrentDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	st, err := store.Open(filepath.Join(tmp, "p2p-prune.db"))
+	if err != nil {
+		t.Fatalf("Open store failed: %v", err)
+	}
+	defer st.Close()
+
+	cfg := config.Load()
+	cfg.TorrentDir = torrentDir
+	cfg.DataDir = filepath.Join(tmp, "data")
+	mgr, err := NewManager(cfg, st, Options{DisableNetwork: true})
+	if err != nil {
+		t.Fatalf("NewManager failed: %v", err)
+	}
+	defer mgr.Close()
+
+	ctx := context.Background()
+	pinnedHash := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	cacheHash := "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	syntheticHash := "cccccccccccccccccccccccccccccccccccccccc"
+
+	_ = st.UpsertTorrents(ctx, []store.TorrentRecord{{
+		InfoHash: pinnedHash,
+		NyaaID:   42,
+		Title:    "Sample Series",
+		Size:     100,
+	}})
+	_ = st.UpsertTorrents(ctx, []store.TorrentRecord{{
+		InfoHash: syntheticHash,
+		Title:    "Local Only",
+		Size:     10,
+	}})
+	_ = st.UpsertP2PTorrent(ctx, store.P2PTorrentRecord{
+		InfoHash:     pinnedHash,
+		State:        "completed",
+		StoragePath:  filepath.Join(torrentDir, "Gone Pinned"),
+		Pinned:       true,
+		BytesDone:    100,
+		LastAccessed: 10,
+	})
+	_ = st.UpsertP2PTorrent(ctx, store.P2PTorrentRecord{
+		InfoHash:     cacheHash,
+		State:        "completed",
+		StoragePath:  filepath.Join(torrentDir, "Gone Cache"),
+		BytesDone:    100,
+		LastAccessed: 20,
+	})
+	_ = st.UpsertP2PTorrent(ctx, store.P2PTorrentRecord{
+		InfoHash:     syntheticHash,
+		State:        "completed",
+		StoragePath:  filepath.Join(torrentDir, "Gone Synthetic"),
+		External:     true,
+		Pinned:       true,
+		BytesDone:    10,
+		LastAccessed: 30,
+	})
+
+	pruned, err := mgr.PruneMissing(ctx)
+	if err != nil {
+		t.Fatalf("PruneMissing failed: %v", err)
+	}
+	if pruned != 2 {
+		t.Fatalf("expected cache and synthetic records to be pruned, got %d", pruned)
+	}
+	if rec, _ := st.GetP2PTorrent(ctx, pinnedHash); rec == nil {
+		t.Fatalf("expected recoverable pinned record to be kept")
+	}
+	if rec, _ := st.GetP2PTorrent(ctx, cacheHash); rec != nil {
+		t.Fatalf("expected missing unpinned record to be pruned")
+	}
+	if rec, _ := st.GetP2PTorrent(ctx, syntheticHash); rec != nil {
+		t.Fatalf("expected missing synthetic record to be pruned")
+	}
+
+	statuses, err := mgr.ListStatus(ctx)
+	if err != nil || len(statuses) != 1 {
+		t.Fatalf("expected one remaining status, got %+v err=%v", statuses, err)
+	}
+	if !statuses[0].Missing {
+		t.Fatalf("expected kept pinned record to report missing, got %+v", statuses[0])
+	}
+}
+
+func TestCheckReleaseAvailabilityRejectsWrongSize(t *testing.T) {
+	tmp := t.TempDir()
+	torrentDir := filepath.Join(tmp, "torrents")
+	if err := os.MkdirAll(torrentDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	st, err := store.Open(filepath.Join(tmp, "p2p-size.db"))
+	if err != nil {
+		t.Fatalf("Open store failed: %v", err)
+	}
+	defer st.Close()
+
+	cfg := config.Load()
+	cfg.TorrentDir = torrentDir
+	cfg.DataDir = filepath.Join(tmp, "data")
+	mgr, err := NewManager(cfg, st, Options{DisableNetwork: true})
+	if err != nil {
+		t.Fatalf("NewManager failed: %v", err)
+	}
+	defer mgr.Close()
+
+	ctx := context.Background()
+	infoHash := "dddddddddddddddddddddddddddddddddddddddd"
+	batchDir := filepath.Join(torrentDir, "Sample Batch")
+	if err := os.MkdirAll(batchDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(batchDir, "Vol 01.cbz"), []byte("short"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_ = st.UpsertTorrents(ctx, []store.TorrentRecord{{
+		InfoHash: infoHash,
+		NyaaID:   43,
+		Title:    "Sample Batch",
+		Size:     32,
+	}})
+	_ = st.ReplaceTorrentFiles(ctx, infoHash, []store.TorrentFileRecord{{
+		InfoHash:  infoHash,
+		FileIndex: 0,
+		Path:      "Sample Batch/Vol 01.cbz",
+		Size:      32,
+		IsArchive: true,
+	}})
+	_ = st.UpsertP2PTorrent(ctx, store.P2PTorrentRecord{
+		InfoHash:      infoHash,
+		State:         "completed",
+		StoragePath:   batchDir,
+		Pinned:        true,
+		SelectedFiles: []int{0},
+		BytesDone:     32,
+		LastAccessed:  10,
+	})
+
+	if state := mgr.CheckReleaseAvailability(ctx, infoHash, 0, ""); state.Availability == catalog.AvailLocal {
+		t.Fatalf("expected wrong-sized archive to be rejected as local, got %+v", state)
+	}
+}
+
+func TestRemovePinnedTorrentDeletesManagedFiles(t *testing.T) {
+	tmp := t.TempDir()
+	torrentDir := filepath.Join(tmp, "torrents")
+	if err := os.MkdirAll(torrentDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	st, err := store.Open(filepath.Join(tmp, "p2p-remove.db"))
+	if err != nil {
+		t.Fatalf("Open store failed: %v", err)
+	}
+	defer st.Close()
+
+	cfg := config.Load()
+	cfg.TorrentDir = torrentDir
+	cfg.DataDir = filepath.Join(tmp, "data")
+	mgr, err := NewManager(cfg, st, Options{DisableNetwork: true})
+	if err != nil {
+		t.Fatalf("NewManager failed: %v", err)
+	}
+	defer mgr.Close()
+
+	ctx := context.Background()
+	infoHash := "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+	releaseDir := filepath.Join(torrentDir, "Pinned Release")
+	if err := os.MkdirAll(releaseDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(releaseDir, "page.png"), []byte("png"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_ = st.UpsertP2PTorrent(ctx, store.P2PTorrentRecord{
+		InfoHash:     infoHash,
+		State:        "completed",
+		StoragePath:  releaseDir,
+		Pinned:       true,
+		BytesDone:    3,
+		LastAccessed: 10,
+	})
+
+	if err := mgr.RemoveTorrent(ctx, infoHash, true); err != nil {
+		t.Fatalf("RemoveTorrent failed: %v", err)
+	}
+	if _, statErr := os.Stat(releaseDir); !os.IsNotExist(statErr) {
+		t.Fatalf("expected pinned files to be deleted after explicit remove, err=%v", statErr)
+	}
+	if rec, _ := st.GetP2PTorrent(ctx, infoHash); rec != nil {
+		t.Fatalf("expected tracking record to be deleted")
+	}
+}
+
+func TestEnforceDebridCacheLimitEvictsOldest(t *testing.T) {
+	tmp := t.TempDir()
+	st, err := store.Open(filepath.Join(tmp, "p2p-debrid.db"))
+	if err != nil {
+		t.Fatalf("Open store failed: %v", err)
+	}
+	defer st.Close()
+
+	cfg := config.Load()
+	cfg.TorrentDir = filepath.Join(tmp, "torrents")
+	cfg.DataDir = filepath.Join(tmp, "data")
+	cfg.DebridCacheLimitBytes = 10
+	mgr, err := NewManager(cfg, st, Options{DisableNetwork: true})
+	if err != nil {
+		t.Fatalf("NewManager failed: %v", err)
+	}
+	defer mgr.Close()
+
+	cacheDir := cfg.DebridCacheDir()
+	if err := os.MkdirAll(filepath.Join(cacheDir, "hash"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	oldPath := filepath.Join(cacheDir, "hash", "old.cbr")
+	newPath := filepath.Join(cacheDir, "hash", "new.cbr")
+	if err := os.WriteFile(oldPath, bytes.Repeat([]byte("x"), 20), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(newPath, bytes.Repeat([]byte("y"), 20), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	_ = os.Chtimes(oldPath, now.Add(-2*time.Hour), now.Add(-2*time.Hour))
+	_ = os.Chtimes(newPath, now.Add(-time.Hour), now.Add(-time.Hour))
+
+	if err := mgr.EnforceDebridCacheLimit(context.Background()); err != nil {
+		t.Fatalf("EnforceDebridCacheLimit failed: %v", err)
+	}
+	if _, statErr := os.Stat(oldPath); !os.IsNotExist(statErr) {
+		t.Fatalf("expected oldest debrid cache file to be evicted, err=%v", statErr)
+	}
+	if _, statErr := os.Stat(newPath); statErr != nil {
+		t.Fatalf("expected newest debrid cache file to remain, err=%v", statErr)
+	}
+}
+
+func TestStorageUsageMeasuresDiskAndUntracked(t *testing.T) {
+	tmp := t.TempDir()
+	torrentDir := filepath.Join(tmp, "torrents")
+	if err := os.MkdirAll(torrentDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	st, err := store.Open(filepath.Join(tmp, "p2p-usage.db"))
+	if err != nil {
+		t.Fatalf("Open store failed: %v", err)
+	}
+	defer st.Close()
+
+	cfg := config.Load()
+	cfg.TorrentDir = torrentDir
+	cfg.DataDir = filepath.Join(tmp, "data")
+	mgr, err := NewManager(cfg, st, Options{DisableNetwork: true})
+	if err != nil {
+		t.Fatalf("NewManager failed: %v", err)
+	}
+	defer mgr.Close()
+
+	ctx := context.Background()
+	pinnedDir := filepath.Join(torrentDir, "Pinned")
+	unpinnedDir := filepath.Join(torrentDir, "Unpinned")
+	untrackedDir := filepath.Join(torrentDir, "Untracked")
+	for _, dir := range []string{pinnedDir, unpinnedDir, untrackedDir} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = os.WriteFile(filepath.Join(pinnedDir, "a.bin"), bytes.Repeat([]byte("a"), 10), 0o644)
+	_ = os.WriteFile(filepath.Join(unpinnedDir, "b.bin"), bytes.Repeat([]byte("b"), 20), 0o644)
+	_ = os.WriteFile(filepath.Join(untrackedDir, "c.bin"), bytes.Repeat([]byte("c"), 30), 0o644)
+
+	_ = st.UpsertP2PTorrent(ctx, store.P2PTorrentRecord{
+		InfoHash: "1111111111111111111111111111111111111111", State: "seeding",
+		StoragePath: pinnedDir, Pinned: true, LastAccessed: 10,
+	})
+	_ = st.UpsertP2PTorrent(ctx, store.P2PTorrentRecord{
+		InfoHash: "2222222222222222222222222222222222222222", State: "seeding",
+		StoragePath: unpinnedDir, LastAccessed: 20,
+	})
+
+	usage, err := mgr.StorageUsage(ctx)
+	if err != nil {
+		t.Fatalf("StorageUsage failed: %v", err)
+	}
+	if usage.PinnedBytes != 10 || usage.UnpinnedBytes != 20 || usage.TotalBytes != 30 || usage.UntrackedBytes != 30 {
+		t.Fatalf("unexpected storage usage: %+v", usage)
 	}
 }

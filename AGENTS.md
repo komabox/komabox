@@ -7,17 +7,17 @@ Guidance for coding agents working in the **Komabox** repository (`github.com/er
 Komabox is a self-hosted **Nyaa-first manga torrent aggregation and streaming server** written in pure **Go (`go 1.27.0`, `CGO_ENABLED=0`)** with Debrid (`TorBox` v1) and embedded P2P BitTorrent (`anacrolix/torrent`) streaming, exposed via thin client extensions for **Mihon**, **Aidoku**, and **Paperback 0.9** plus an embedded Web Admin Dashboard.
 
 - **Go Backend (`cmd/server`, `internal/`, `web/`):**
-  - `cmd/server` — Main HTTP server (`net/http` mux), SQLite store initialization, startup permanent-storage scan, P2P maintenance loop, and graceful shutdown.
-  - `internal/config` — Bootstrap `KOMABOX_*` environment config (`KOMABOX_ADDR`, `KOMABOX_ADMIN_KEY`, `KOMABOX_API_TOKEN`, `KOMABOX_PERMANENT_DIR`, container paths; `KOMABOX_PORT` in `compose.yml` controls host port exposure only) + hardcoded provider/default values + SQLite `settings` runtime overrides (`ApplySettings`).
+  - `cmd/server` — Main HTTP server (`net/http` mux), SQLite store initialization, startup stale-record prune, P2P maintenance loop, and graceful shutdown.
+  - `internal/config` — Bootstrap `KOMABOX_*` environment config (`KOMABOX_ADDR`, `KOMABOX_TORRENT_DIR`, `KOMABOX_ADMIN_KEY`, `KOMABOX_API_TOKEN`, container paths; `KOMABOX_PORT` in `compose.yml` controls host port exposure only) + hardcoded provider/default values + SQLite `settings` runtime overrides (`ApplySettings`).
   - `internal/store` — Pure-Go SQLite (`modernc.org/sqlite`, WAL mode, `busy_timeout(5000)`, `foreign_keys(ON)`, `SetMaxOpenConns(1)`) managing `torrents`, `torrent_files`, `nyaa_query_cache`, `metadata_cache`, `title_mappings`, `debrid_cache`, `p2p_torrents`, and `settings`.
   - `internal/nyaa` — HTML search/browse scraper (`golang.org/x/net/html`, categories `3_0`–`3_3`, sorts `id`/`seeders`/`leechers`/`downloads`) with automatic RSS fallback, pure-Go `.torrent` bencode metainfo decoder (`DecodeMetainfo`), and release title parser (`ParseTitle`, `NormalizeTitle`).
   - `internal/metadata` — `MetadataEnricher` interface, AniList GraphQL client (`SearchManga`, `GetMangaByID`, `MatchTitle`), and Dice + token-overlap title matcher.
   - `internal/catalog` — Query caching (`10m`), series grouping (`al:<id>` via `title_mappings` + lazy AniList enrichment, or `nyaa:<slug>` fallback), lazy `.torrent` file-list expansion, availability ranking, `DebridChecker`, and `CloudSearcher` future hook.
   - `internal/debrid` — `DebridClient` interface, `TorBoxClient` (TorBox v1 API), and `Manager` with SQLite `debrid_cache` (`15m`).
-  - `internal/p2p` — `anacrolix/torrent` manager supporting dual storage tiers (`permanent` vs `cache`), selective per-file priorities, tail/head piece-prioritized `.cbz`/`.zip` `io.ReaderAt`, `ScanPermanentStorage` (adopts `.torrent` files and external client folders), seeding limits, and cache-only LRU quota eviction.
+  - `internal/p2p` — `anacrolix/torrent` manager over one `TorrentDir`, selective per-file priorities, tail/head piece-prioritized `.cbz`/`.zip` `io.ReaderAt`, explicit `ScanStorage` adoption (`.torrent` files and folders), `PruneMissing` startup cleanup, single global seeding policy, pin-based retention, real-disk storage-limit LRU eviction, and a bounded internal Debrid RAR cache under `DataDir/debrid`.
   - `internal/archive` — Unified `PageArchive` over local/P2P/HTTP-Range `.cbz`/`.zip` (`1 MiB` block LRU + in-flight dedup), pure-Go `.cbr`/`.rar` (`nwaples/rardecode/v2`), naturally sorted loose image directories, and an in-memory archive LRU cache.
   - `internal/placeholder` — Pure-Go `720x1080` PNG status page renderer for active transfers.
-  - `internal/stream` — Coordinates local/permanent fast path, Debrid, P2P, `6s` async grace window, and live PNG placeholder fallback.
+  - `internal/stream` — Coordinates local fast path, Debrid, P2P, `6s` async grace window, live PNG placeholder fallback, and per-request LRU touch.
   - `internal/api` — `net/http` router, optional `KOMABOX_ADMIN_KEY` (admin-only) and `KOMABOX_API_TOKEN` (client API) auth middlewares, `/api/v1/*`, `/admin/api/*` (with live runtime config hot-reload), and `/repo/{client}/{path...}` host with request-derived `__BASE_URL__` substitution (`Host` + `X-Forwarded-Proto`).
   - `web` — Embedded (`//go:embed`) React SPA Web Admin Dashboard (`Downloads`, `Browse`, `Series`, `Reader`, `Explorer`, `Mappings`, `Storage`, `Settings & Extensions`).
 
@@ -53,10 +53,13 @@ Komabox is a self-hosted **Nyaa-first manga torrent aggregation and streaming se
 - **No real manga names or torrent links in code/tests**: Always use synthetic placeholders (e.g., `"Sample Series"`, `"Test Anthology"`, `"https://mirror.example.test"`, synthetic hex hashes) in tests, fixtures, and examples.
 - **In-memory HTTP mocks in unit tests**: Prefer `http.RoundTripper` stubs over binding loopback TCP ports (`httptest.NewServer`) so unit tests run cleanly in restricted/sandboxed environments.
 
-### Storage Tiers, Grouping & Streaming
-- **Permanent Storage (`KOMABOX_PERMANENT_DIR`)**:
-  - When set, new P2P downloads go directly to `PermanentStorageDir` (`storage_tier = 'permanent'`) using standard `<TorrentName>/...` layout so external torrent clients can read/seed the same directory.
-  - **Never** evict or auto-delete `permanent` torrents or external files in `EnforceCacheQuota`, `PurgeCacheTorrents`, or `RemoveTorrent`.
+### Unified Storage, Grouping & Streaming
+- **Single Torrent Library (`KOMABOX_TORRENT_DIR`, default `./torrents`)**:
+  - All P2P downloads live in one managed directory. `StorageLimitBytes` (`0` = unlimited) counts actual on-disk bytes of unpinned torrent roots; least-recently-accessed unpinned torrents are evicted when over the limit.
+  - In Docker Compose the host `./torrents` directory is bind-mounted at `/torrents`; `komabox-init` chowns it and the `komabox_data` volume to `PUID`/`PGID` (default `65532`).
+  - **Pinned torrents are never auto-evicted or auto-deleted.** Adopted entries start pinned; unpinning makes them ordinary cache entries. Explicit Remove & Delete deletes files inside `TorrentDir` for pinned and unpinned alike.
+  - Startup only prunes stale records; adoption is explicit via Rescan & Adopt. Missing files are re-verified from disk (presence + expected size), and pinned records are kept as `missing` for re-download.
+  - Debrid RAR cache lives in `DataDir/debrid`, with its own `DebridCacheLimitBytes`; it is never scanned, listed, seeded, or counted against the torrent limit.
 - **Title Mappings**: Automatic AniList matching must never overwrite rows where `manual_override = 1`.
 - **Volume-only Releases**: Keep `chapterNumber = -1` (`chapter_number = -1f` in Mihon, `None` in Aidoku) on volume-only releases so `Vol. 1` never collides with `Ch. 1` in tracker sync.
 - **Placeholders**: Return `Cache-Control: no-store` for placeholder PNG responses so clients reload real pages once the download becomes ready.

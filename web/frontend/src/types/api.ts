@@ -3,8 +3,7 @@ export interface HealthzResponse {
   status: string;
   uptimeSec: number;
   nyaaUrl: string;
-  storageTier: string;
-  permanentStorage: boolean;
+  storageLimitBytes: number;
   defaultBrowseOrder?: string;
   defaultCategory?: string;
 }
@@ -17,20 +16,27 @@ export interface CacheStats {
   metadataCacheCount: number;
   debridCacheCount: number;
   titleMappingsCount: number;
-  p2pCacheCount: number;
-  p2pCacheBytes: number;
-  p2pPermanentCount: number;
-  p2pPermanentBytes: number;
+  p2pUnpinnedCount: number;
+  p2pUnpinnedBytes: number;
+  p2pPinnedCount: number;
+  p2pPinnedBytes: number;
+}
+
+export interface StorageUsage {
+  totalBytes: number;
+  unpinnedBytes: number;
+  pinnedBytes: number;
+  untrackedBytes: number;
+  debridBytes: number;
 }
 
 export interface AdminOverview {
   service: string;
   uptimeSec: number;
-  storageTier: string;
-  permanentStorage: boolean;
-  permanentStorageDir: string;
   cacheDir: string;
-  p2pDiskQuotaBytes: number;
+  storageLimitBytes: number;
+  debridCacheLimitBytes: number;
+  storage: StorageUsage;
   debridProvider: string;
   stats: CacheStats;
   repos: Record<string, string>;
@@ -52,10 +58,10 @@ export interface P2PDownload {
   infoHash: string;
   name: string;
   state: string;
-  storageTier: string;
   storagePath: string;
   external: boolean;
   pinned: boolean;
+  missing: boolean;
   progress: number;
   bytesDone: number;
   totalBytes: number;
@@ -155,7 +161,6 @@ export interface ReleaseItem {
   publishedAt: number;
   availability: "local" | "debrid_cached" | "downloading" | "p2p_seeded" | "uncached" | string;
   downloadProgress?: number;
-  storageTier?: string;
   format?: string;
 }
 
@@ -205,12 +210,10 @@ export interface AdminSettings {
   defaultUncachedPolicy: string;
   defaultBrowseOrder: string;
   defaultCategory: string;
-  permanentStorageDir: string;
-  p2pDiskQuotaBytes: number;
+  storageLimitBytes: number;
+  debridCacheLimitBytes: number;
   p2pSeedRatio: number;
   p2pSeedMaxDurationSec: number;
-  permanentSeedRatio: number;
-  permanentSeedMaxDurationSec: number;
   p2pMaxUploadBps: number;
   p2pMaxDownloadBps: number;
   cacheBypass: boolean;

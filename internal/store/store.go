@@ -52,11 +52,10 @@ type NyaaQueryCache struct {
 	ExpiresAt int64   `json:"expiresAt"`
 }
 
-// P2PTorrentRecord tracks P2P download/seeding state and storage tier ("cache" or "permanent").
+// P2PTorrentRecord tracks P2P download/seeding state and retention flags.
 type P2PTorrentRecord struct {
 	InfoHash      string `json:"infoHash"`
 	State         string `json:"state"`
-	StorageTier   string `json:"storageTier"`
 	StoragePath   string `json:"storagePath"`
 	External      bool   `json:"external"`
 	SelectedFiles []int  `json:"selectedFiles"`
@@ -113,10 +112,10 @@ type CacheStats struct {
 	MetadataCacheCount int64 `json:"metadataCacheCount"`
 	DebridCacheCount   int64 `json:"debridCacheCount"`
 	TitleMappingsCount int64 `json:"titleMappingsCount"`
-	P2PCacheCount      int64 `json:"p2pCacheCount"`
-	P2PCacheBytes      int64 `json:"p2pCacheBytes"`
-	P2PPermanentCount  int64 `json:"p2pPermanentCount"`
-	P2PPermanentBytes  int64 `json:"p2pPermanentBytes"`
+	P2PUnpinnedCount   int64 `json:"p2pUnpinnedCount"`
+	P2PUnpinnedBytes   int64 `json:"p2pUnpinnedBytes"`
+	P2PPinnedCount     int64 `json:"p2pPinnedCount"`
+	P2PPinnedBytes     int64 `json:"p2pPinnedBytes"`
 }
 
 // Store wraps SQLite state operations.
@@ -247,7 +246,6 @@ CREATE INDEX IF NOT EXISTS idx_debrid_cache_expires ON debrid_cache(expires_at);
 CREATE TABLE IF NOT EXISTS p2p_torrents (
 	info_hash TEXT PRIMARY KEY,
 	state TEXT NOT NULL DEFAULT 'idle',
-	storage_tier TEXT NOT NULL DEFAULT 'cache',
 	storage_path TEXT NOT NULL DEFAULT '',
 	external INTEGER NOT NULL DEFAULT 0,
 	selected_files_json TEXT NOT NULL DEFAULT '[]',
@@ -275,7 +273,6 @@ CREATE TABLE IF NOT EXISTS series_discovery (
 		return fmt.Errorf("run sqlite migrations: %w", err)
 	}
 	if err := s.ensureTableColumns("p2p_torrents", []columnMigration{
-		{"storage_tier", `ALTER TABLE p2p_torrents ADD COLUMN storage_tier TEXT NOT NULL DEFAULT 'cache'`},
 		{"storage_path", `ALTER TABLE p2p_torrents ADD COLUMN storage_path TEXT NOT NULL DEFAULT ''`},
 		{"external", `ALTER TABLE p2p_torrents ADD COLUMN external INTEGER NOT NULL DEFAULT 0`},
 	}); err != nil {
@@ -286,7 +283,7 @@ CREATE TABLE IF NOT EXISTS series_discovery (
 	}); err != nil {
 		return fmt.Errorf("migrate torrent_files columns: %w", err)
 	}
-	if _, err := s.db.Exec(`CREATE INDEX IF NOT EXISTS idx_p2p_torrents_lru ON p2p_torrents(storage_tier, pinned, last_accessed_at)`); err != nil {
+	if _, err := s.db.Exec(`CREATE INDEX IF NOT EXISTS idx_p2p_torrents_lru ON p2p_torrents(pinned, last_accessed_at)`); err != nil {
 		return fmt.Errorf("create p2p lru index: %w", err)
 	}
 	if _, err := s.db.Exec(`CREATE INDEX IF NOT EXISTS idx_torrent_files_norm_series ON torrent_files(normalized_series)`); err != nil {
@@ -765,15 +762,11 @@ func (s *Store) DeleteSetting(ctx context.Context, key string) error {
 	return err
 }
 
-// UpsertP2PTorrent persists P2P torrent download/seeding state and storage tier.
+// UpsertP2PTorrent persists P2P torrent download/seeding state and retention flags.
 func (s *Store) UpsertP2PTorrent(ctx context.Context, rec P2PTorrentRecord) error {
 	hash := strings.ToLower(strings.TrimSpace(rec.InfoHash))
 	if hash == "" {
 		return errors.New("infoHash is required")
-	}
-	tier := strings.ToLower(strings.TrimSpace(rec.StorageTier))
-	if tier != "permanent" {
-		tier = "cache"
 	}
 	state := strings.TrimSpace(rec.State)
 	if state == "" {
@@ -794,19 +787,14 @@ func (s *Store) UpsertP2PTorrent(ctx context.Context, rec P2PTorrentRecord) erro
 	if rec.External {
 		extInt = 1
 	}
-	lastAcc := rec.LastAccessed
-	if lastAcc == 0 {
-		lastAcc = time.Now().UTC().Unix()
-	}
 
 	_, err = s.db.ExecContext(ctx, `
 INSERT INTO p2p_torrents (
-	info_hash, state, storage_tier, storage_path, external, selected_files_json,
+	info_hash, state, storage_path, external, selected_files_json,
 	bytes_done, bytes_uploaded, pinned, last_accessed_at, completed_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(info_hash) DO UPDATE SET
 	state = excluded.state,
-	storage_tier = excluded.storage_tier,
 	storage_path = CASE WHEN excluded.storage_path != '' THEN excluded.storage_path ELSE p2p_torrents.storage_path END,
 	external = excluded.external,
 	selected_files_json = excluded.selected_files_json,
@@ -815,7 +803,7 @@ ON CONFLICT(info_hash) DO UPDATE SET
 	pinned = excluded.pinned,
 	last_accessed_at = excluded.last_accessed_at,
 	completed_at = CASE WHEN excluded.completed_at > 0 THEN excluded.completed_at ELSE p2p_torrents.completed_at END
-`, hash, state, tier, rec.StoragePath, extInt, string(selectedJSON), rec.BytesDone, rec.BytesUploaded, pinnedInt, lastAcc, rec.CompletedAt)
+`, hash, state, rec.StoragePath, extInt, string(selectedJSON), rec.BytesDone, rec.BytesUploaded, pinnedInt, rec.LastAccessed, rec.CompletedAt)
 	return err
 }
 
@@ -823,7 +811,7 @@ ON CONFLICT(info_hash) DO UPDATE SET
 func (s *Store) GetP2PTorrent(ctx context.Context, infoHash string) (*P2PTorrentRecord, error) {
 	hash := strings.ToLower(strings.TrimSpace(infoHash))
 	row := s.db.QueryRowContext(ctx, `
-SELECT info_hash, state, storage_tier, storage_path, external, selected_files_json,
+SELECT info_hash, state, storage_path, external, selected_files_json,
        bytes_done, bytes_uploaded, pinned, last_accessed_at, completed_at
 FROM p2p_torrents
 WHERE info_hash = ?
@@ -841,21 +829,20 @@ WHERE info_hash = ?
 // ListP2PTorrents returns all tracked P2P torrents ordered by most recently accessed first.
 func (s *Store) ListP2PTorrents(ctx context.Context) ([]P2PTorrentRecord, error) {
 	return s.queryP2PTorrents(ctx, `
-SELECT info_hash, state, storage_tier, storage_path, external, selected_files_json,
+SELECT info_hash, state, storage_path, external, selected_files_json,
        bytes_done, bytes_uploaded, pinned, last_accessed_at, completed_at
 FROM p2p_torrents
 ORDER BY last_accessed_at DESC
 `)
 }
 
-// ListEvictableCacheTorrents returns unpinned cache-tier torrents ordered oldest-accessed first for LRU eviction.
-// Permanent-tier torrents are never returned.
-func (s *Store) ListEvictableCacheTorrents(ctx context.Context) ([]P2PTorrentRecord, error) {
+// ListEvictableTorrents returns unpinned torrents ordered oldest-accessed first for LRU eviction.
+func (s *Store) ListEvictableTorrents(ctx context.Context) ([]P2PTorrentRecord, error) {
 	return s.queryP2PTorrents(ctx, `
-SELECT info_hash, state, storage_tier, storage_path, external, selected_files_json,
+SELECT info_hash, state, storage_path, external, selected_files_json,
        bytes_done, bytes_uploaded, pinned, last_accessed_at, completed_at
 FROM p2p_torrents
-WHERE storage_tier = 'cache' AND pinned = 0
+WHERE pinned = 0
 ORDER BY last_accessed_at ASC
 `)
 }
@@ -863,6 +850,12 @@ ORDER BY last_accessed_at ASC
 // DeleteP2PTorrent deletes a P2P tracking row by infohash.
 func (s *Store) DeleteP2PTorrent(ctx context.Context, infoHash string) error {
 	_, err := s.db.ExecContext(ctx, `DELETE FROM p2p_torrents WHERE info_hash = ?`, strings.ToLower(strings.TrimSpace(infoHash)))
+	return err
+}
+
+// DeleteTorrent deletes a torrent catalog record (and cascading torrent_files) by infohash.
+func (s *Store) DeleteTorrent(ctx context.Context, infoHash string) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM torrents WHERE info_hash = ?`, strings.ToLower(strings.TrimSpace(infoHash)))
 	return err
 }
 
@@ -1142,7 +1135,7 @@ ON CONFLICT(info_hash) DO UPDATE SET
 	return tx.Commit()
 }
 
-// GetCacheStats returns aggregate counts and byte totals across caches and P2P storage tiers.
+// GetCacheStats returns aggregate counts and byte totals across caches and P2P storage.
 func (s *Store) GetCacheStats(ctx context.Context) (CacheStats, error) {
 	var st CacheStats
 	queries := []struct {
@@ -1156,10 +1149,10 @@ func (s *Store) GetCacheStats(ctx context.Context) (CacheStats, error) {
 		{`SELECT COUNT(1) FROM metadata_cache`, &st.MetadataCacheCount},
 		{`SELECT COUNT(1) FROM debrid_cache`, &st.DebridCacheCount},
 		{`SELECT COUNT(1) FROM title_mappings`, &st.TitleMappingsCount},
-		{`SELECT COUNT(1) FROM p2p_torrents WHERE storage_tier = 'cache'`, &st.P2PCacheCount},
-		{`SELECT COALESCE(SUM(bytes_done), 0) FROM p2p_torrents WHERE storage_tier = 'cache'`, &st.P2PCacheBytes},
-		{`SELECT COUNT(1) FROM p2p_torrents WHERE storage_tier = 'permanent'`, &st.P2PPermanentCount},
-		{`SELECT COALESCE(SUM(bytes_done), 0) FROM p2p_torrents WHERE storage_tier = 'permanent'`, &st.P2PPermanentBytes},
+		{`SELECT COUNT(1) FROM p2p_torrents WHERE pinned = 0`, &st.P2PUnpinnedCount},
+		{`SELECT COALESCE(SUM(bytes_done), 0) FROM p2p_torrents WHERE pinned = 0`, &st.P2PUnpinnedBytes},
+		{`SELECT COUNT(1) FROM p2p_torrents WHERE pinned = 1`, &st.P2PPinnedCount},
+		{`SELECT COALESCE(SUM(bytes_done), 0) FROM p2p_torrents WHERE pinned = 1`, &st.P2PPinnedBytes},
 	}
 	for _, q := range queries {
 		if err := s.db.QueryRowContext(ctx, q.sql).Scan(q.dst); err != nil {
@@ -1169,7 +1162,7 @@ func (s *Store) GetCacheStats(ctx context.Context) (CacheStats, error) {
 	return st, nil
 }
 
-// PurgeCache clears transient caches ("nyaa", "metadata", "debrid", or "all") without touching permanent storage or manual mappings.
+// PurgeCache clears transient caches ("nyaa", "metadata", "debrid", or "all") without touching manual mappings.
 func (s *Store) PurgeCache(ctx context.Context, scope string) error {
 	switch strings.ToLower(strings.TrimSpace(scope)) {
 	case "nyaa":
@@ -1328,7 +1321,7 @@ func scanP2PTorrentRecord(row rowScanner) (P2PTorrentRecord, error) {
 	var extInt, pinnedInt int
 	var selectedJSON string
 	err := row.Scan(
-		&rec.InfoHash, &rec.State, &rec.StorageTier, &rec.StoragePath, &extInt,
+		&rec.InfoHash, &rec.State, &rec.StoragePath, &extInt,
 		&selectedJSON, &rec.BytesDone, &rec.BytesUploaded, &pinnedInt,
 		&rec.LastAccessed, &rec.CompletedAt,
 	)

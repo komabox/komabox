@@ -291,7 +291,7 @@ func (s *Service) GetReleases(ctx context.Context, seriesID string, opts Release
 	for _, t := range filtered {
 		p2pState, _ := s.store.GetP2PTorrent(ctx, t.InfoHash)
 		isDebrid := debridCached[t.InfoHash]
-		avail, tier := classifyAvailability(t, p2pState, isDebrid)
+		avail := classifyFallbackAvailability(t, isDebrid)
 		fileFallbackAvail := classifyFallbackAvailability(t, isDebrid)
 
 		if policy == config.UncachedPolicyHide && p2pState == nil && !isDebrid {
@@ -302,7 +302,7 @@ func (s *Service) GetReleases(ctx context.Context, seriesID string, opts Release
 		var expanded []ReleaseItem
 		if err != nil || len(files) == 0 {
 			// Fall back to a single release entry from the torrent metadata itself.
-			if item, ok := s.releaseFromTorrentOnly(ctx, t, avail, tier); ok {
+			if item, ok := s.releaseFromTorrentOnly(ctx, t, avail); ok {
 				expanded = append(expanded, item)
 			}
 		} else {
@@ -310,7 +310,7 @@ func (s *Service) GetReleases(ctx context.Context, seriesID string, opts Release
 			if _, matchesTitle := targetNorms[parseNormalizedTorrent(t).norm]; !matchesTitle {
 				filterNorms = targetNorms
 			}
-			expanded = s.expandFilesToReleases(ctx, t, files, fileFallbackAvail, "", filterNorms)
+			expanded = s.expandFilesToReleases(ctx, t, files, fileFallbackAvail, filterNorms)
 		}
 
 		for _, item := range expanded {
@@ -866,7 +866,7 @@ func (s *Service) expandFilesToReleases(
 	ctx context.Context,
 	t store.TorrentRecord,
 	files []store.TorrentFileRecord,
-	avail, tier string,
+	avail string,
 	filterNorms map[string]struct{},
 ) []ReleaseItem {
 	torrentMeta := nyaa.ParseTitleWithCategory(t.Title, t.Category)
@@ -990,7 +990,7 @@ func (s *Service) expandFilesToReleases(
 		}
 		title := formatMultiSeriesReleaseTitle(path.Base(f.Path), titleSeries, ae.seriesNorm, vol, chap, edition, group)
 
-		itemAvail, itemTier, itemProg := s.resolveReleaseAvailability(ctx, t.InfoHash, f.FileIndex, "", avail, tier)
+		itemAvail, itemProg := s.resolveReleaseAvailability(ctx, t.InfoHash, f.FileIndex, "", avail)
 		items = append(items, ReleaseItem{
 			ReleaseToken:     tok,
 			NyaaID:           t.NyaaID,
@@ -1015,7 +1015,6 @@ func (s *Service) expandFilesToReleases(
 			PublishedAt:      t.PublishedAt,
 			Availability:     itemAvail,
 			DownloadProgress: itemProg,
-			StorageTier:      itemTier,
 			Format:           strings.TrimPrefix(strings.ToLower(path.Ext(f.Path)), "."),
 		})
 	}
@@ -1058,7 +1057,7 @@ func (s *Service) expandFilesToReleases(
 		}
 		title := fmt.Sprintf("%s (%d pages)", formatMultiSeriesReleaseTitle(path.Base(label), titleSeries, b.seriesNorm, vol, chap, edition, group), b.count)
 
-		itemAvail, itemTier, itemProg := s.resolveReleaseAvailability(ctx, t.InfoHash, b.firstIdx, b.dir, avail, tier)
+		itemAvail, itemProg := s.resolveReleaseAvailability(ctx, t.InfoHash, b.firstIdx, b.dir, avail)
 		items = append(items, ReleaseItem{
 			ReleaseToken:     tok,
 			NyaaID:           t.NyaaID,
@@ -1083,7 +1082,6 @@ func (s *Service) expandFilesToReleases(
 			PublishedAt:      t.PublishedAt,
 			Availability:     itemAvail,
 			DownloadProgress: itemProg,
-			StorageTier:      itemTier,
 			Format:           "dir",
 		})
 	}
@@ -1112,7 +1110,7 @@ func isDisregardedRelease(pm nyaa.ReleaseMeta) bool {
 	return nyaa.IsUnsupportedFormat(pm.Format) || pm.IsNonManga
 }
 
-func (s *Service) releaseFromTorrentOnly(ctx context.Context, t store.TorrentRecord, avail, tier string) (ReleaseItem, bool) {
+func (s *Service) releaseFromTorrentOnly(ctx context.Context, t store.TorrentRecord, avail string) (ReleaseItem, bool) {
 	pm := nyaa.ParseTitleWithCategory(t.Title, t.Category)
 	if isDisregardedRelease(pm) {
 		return ReleaseItem{}, false
@@ -1125,7 +1123,7 @@ func (s *Service) releaseFromTorrentOnly(ctx context.Context, t store.TorrentRec
 	if err != nil {
 		return ReleaseItem{}, false
 	}
-	itemAvail, itemTier, itemProg := s.resolveReleaseAvailability(ctx, t.InfoHash, 0, "", avail, tier)
+	itemAvail, itemProg := s.resolveReleaseAvailability(ctx, t.InfoHash, 0, "", avail)
 	return ReleaseItem{
 		ReleaseToken:     tok,
 		NyaaID:           t.NyaaID,
@@ -1148,7 +1146,6 @@ func (s *Service) releaseFromTorrentOnly(ctx context.Context, t store.TorrentRec
 		PublishedAt:      t.PublishedAt,
 		Availability:     itemAvail,
 		DownloadProgress: itemProg,
-		StorageTier:      itemTier,
 		Format:           pm.Format,
 	}, true
 }
@@ -1157,18 +1154,18 @@ func (s *Service) resolveReleaseAvailability(
 	ctx context.Context,
 	infoHash string,
 	fileIndex int,
-	dirPrefix, defaultAvail, defaultTier string,
-) (avail, tier string, progress float64) {
+	dirPrefix, defaultAvail string,
+) (avail string, progress float64) {
 	if s.local != nil {
 		ls := s.local.CheckReleaseAvailability(ctx, infoHash, fileIndex, dirPrefix)
 		switch ls.Availability {
 		case AvailLocal:
-			return AvailLocal, firstNonEmpty(ls.StorageTier, defaultTier), 0
+			return AvailLocal, 0
 		case AvailDownloading:
-			return AvailDownloading, firstNonEmpty(ls.StorageTier, defaultTier), ls.Progress
+			return AvailDownloading, ls.Progress
 		}
 	}
-	return defaultAvail, defaultTier, 0
+	return defaultAvail, 0
 }
 
 func classifyFallbackAvailability(t store.TorrentRecord, isDebridCached bool) string {
@@ -1179,13 +1176,6 @@ func classifyFallbackAvailability(t store.TorrentRecord, isDebridCached bool) st
 		return AvailP2PSeeded
 	}
 	return AvailUncached
-}
-
-func classifyAvailability(t store.TorrentRecord, p2p *store.P2PTorrentRecord, isDebridCached bool) (string, string) {
-	if p2p != nil && (p2p.State == "seeding" || p2p.State == "completed" || p2p.External) {
-		return AvailLocal, p2p.StorageTier
-	}
-	return classifyFallbackAvailability(t, isDebridCached), ""
 }
 
 func availabilityRank(avail string) int {

@@ -53,7 +53,7 @@ type PagesResult struct {
 	Seeders       int        `json:"seeders,omitempty"`
 }
 
-// Engine resolves release tokens across local/permanent storage, Debrid, and P2P.
+// Engine resolves release tokens across local storage, Debrid, and P2P.
 type Engine struct {
 	mu          sync.RWMutex
 	cfg         config.Config
@@ -270,17 +270,24 @@ func (e *Engine) resolveArchive(ctx context.Context, releaseToken, uncachedOverr
 		payload = canonicalPayload
 	}
 	if arc, ok := e.archives.Get(canonicalToken); ok {
-		displayTitle := payload.Torrent
-		if hasNonce {
-			_, displayTitle, _, _ = e.resolveMeta(ctx, payload)
+		if e.p2p != nil && e.p2p.StorageRootMissing(ctx, payload.InfoHash) {
+			e.archives.Delete(canonicalToken)
+		} else {
+			if e.p2p != nil {
+				e.p2p.TouchRelease(ctx, payload.InfoHash)
+			}
+			displayTitle := payload.Torrent
+			if hasNonce {
+				_, displayTitle, _, _ = e.resolveMeta(ctx, payload)
+			}
+			return resolvedArchive{
+				arc:            arc,
+				canonicalToken: canonicalToken,
+				payload:        payload,
+				hasNonce:       hasNonce,
+				displayTitle:   displayTitle,
+			}, nil
 		}
-		return resolvedArchive{
-			arc:            arc,
-			canonicalToken: canonicalToken,
-			payload:        payload,
-			hasNonce:       hasNonce,
-			displayTitle:   displayTitle,
-		}, nil
 	}
 
 	cfg := e.getConfig()
@@ -299,10 +306,10 @@ func (e *Engine) resolveArchive(ctx context.Context, releaseToken, uncachedOverr
 		p2pRec, _ = e.store.GetP2PTorrent(ctx, payload.InfoHash)
 	}
 
-	// 1. Check local/permanent storage via P2P manager without blocking if already present/streamable.
+	// 1. Check local storage via P2P manager without blocking if already present/streamable.
 	if e.p2p != nil && p2pRec != nil && p2pRec.StoragePath != "" {
 		if arc, _, openErr := e.p2p.TryOpenRelease(ctx, payload.InfoHash, "", rawMetainfo, payload.FileIndex, payload.DirPrefix); openErr == nil && arc != nil {
-			slog.Info("stream resolved from local storage", "infoHash", payload.InfoHash, "fileIndex", payload.FileIndex, "tier", p2pRec.StorageTier)
+			slog.Info("stream resolved from local storage", "infoHash", payload.InfoHash, "fileIndex", payload.FileIndex)
 			e.archives.Put(canonicalToken, arc)
 			return resolvedArchive{
 				arc:            arc,
@@ -386,7 +393,7 @@ func (e *Engine) resolveArchive(ctx context.Context, releaseToken, uncachedOverr
 		arc, p2pStatus, err = e.p2p.OpenRelease(graceCtx, payload.InfoHash, magnet, rawMetainfo, payload.FileIndex, payload.DirPrefix)
 	}
 	if err == nil && arc != nil {
-		slog.Info("stream resolved via p2p", "infoHash", payload.InfoHash, "fileIndex", payload.FileIndex, "tier", p2pStatus.StorageTier)
+		slog.Info("stream resolved via p2p", "infoHash", payload.InfoHash, "fileIndex", payload.FileIndex)
 		e.archives.Put(canonicalToken, arc)
 		return resolvedArchive{
 			arc:            arc,
@@ -427,7 +434,7 @@ func (e *Engine) openDebridURL(ctx context.Context, infoHash, filePath, cdnURL s
 		if baseName == "" || baseName == "." {
 			baseName = infoHash + ".cbr"
 		}
-		dst := filepath.Join(e.getConfig().TorrentDir, "debrid", infoHash, baseName)
+		dst := filepath.Join(e.getConfig().DebridCacheDir(), infoHash, baseName)
 		if _, err := os.Stat(dst); err != nil {
 			if dlErr := archive.DownloadToFile(ctx, e.http, cdnURL, dst); dlErr != nil {
 				return nil, fmt.Errorf("download debrid rar archive: %w", dlErr)

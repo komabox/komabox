@@ -9,25 +9,45 @@ import (
 	"strings"
 	"time"
 
-	"github.com/eridil3/komabox/internal/config"
 	"github.com/eridil3/komabox/internal/nyaa"
 	"github.com/eridil3/komabox/internal/store"
 )
 
-// ScanResult summarizes a scan/adopt pass over PermanentStorageDir.
+// ScanResult summarizes a scan/adopt/prune pass over TorrentDir.
 type ScanResult struct {
 	ScannedTorrents int `json:"scannedTorrents"`
 	AdoptedEntries  int `json:"adoptedEntries"`
+	PrunedEntries   int `json:"prunedEntries"`
 }
 
-// ScanPermanentStorage scans PermanentStorageDir for .torrent files and existing folders/archives
-// placed by external torrent clients, adopting them for immediate streaming and seeding.
-func (m *Manager) ScanPermanentStorage(ctx context.Context) (ScanResult, error) {
+// PruneMissing removes tracking for records whose storage paths disappeared from disk.
+// Pinned records that can be re-downloaded are kept; unpinned and synthetic records are pruned.
+func (m *Manager) PruneMissing(ctx context.Context) (int, error) {
+	if m == nil || m.store == nil {
+		return 0, nil
+	}
+	recs, err := m.store.ListP2PTorrents(ctx)
+	if err != nil {
+		return 0, err
+	}
+	pruned := 0
+	for _, r := range recs {
+		if m.shouldPruneMissingRecord(ctx, &r) {
+			m.pruneMissingTorrent(ctx, r.InfoHash, &r)
+			pruned++
+		}
+	}
+	return pruned, nil
+}
+
+// ScanStorage scans TorrentDir for external .torrent files and folders/archives,
+// adopting new entries (and verifying existing data) while pruning deleted entries.
+func (m *Manager) ScanStorage(ctx context.Context) (ScanResult, error) {
 	var res ScanResult
-	if !m.cfg.HasPermanentStorage() {
+	root := strings.TrimSpace(m.torrentDir())
+	if root == "" {
 		return res, nil
 	}
-	root := m.cfg.PermanentStorageDir
 	entries, err := os.ReadDir(root)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -36,9 +56,27 @@ func (m *Manager) ScanPermanentStorage(ctx context.Context) (ScanResult, error) 
 		return res, err
 	}
 
+	// Prune records whose files disappeared from disk before adopting new ones.
+	pruned, pruneErr := m.PruneMissing(ctx)
+	if pruneErr != nil {
+		return res, pruneErr
+	}
+	res.PrunedEntries = pruned
+
+	existingRecs, _ := m.store.ListP2PTorrents(ctx)
+	trackedHashes := make(map[string]store.P2PTorrentRecord, len(existingRecs))
+	trackedPaths := make(map[string]bool, len(existingRecs))
+	cleanRoot := filepath.Clean(root)
+	for _, r := range existingRecs {
+		trackedHashes[r.InfoHash] = r
+		if sp := strings.TrimSpace(r.StoragePath); sp != "" && filepath.Clean(sp) != cleanRoot {
+			trackedPaths[filepath.Clean(sp)] = true
+		}
+	}
+
 	now := time.Now().UTC().Unix()
 
-	// First pass: adopt any .torrent files in PermanentStorageDir so Komabox seeds and tracks exact infohashes.
+	// First pass: adopt external .torrent files in TorrentDir so Komabox verifies, seeds, and tracks exact infohashes.
 	for _, ent := range entries {
 		if ent.IsDir() || strings.ToLower(filepath.Ext(ent.Name())) != ".torrent" {
 			continue
@@ -52,6 +90,10 @@ func (m *Manager) ScanPermanentStorage(ctx context.Context) (ScanResult, error) 
 			continue
 		}
 		res.ScannedTorrents++
+
+		if _, already := trackedHashes[mi.InfoHash]; already {
+			continue
+		}
 
 		title := mi.Name
 		if title == "" {
@@ -82,25 +124,44 @@ func (m *Manager) ScanPermanentStorage(ctx context.Context) (ScanResult, error) 
 			_ = m.store.ReplaceTorrentFiles(ctx, mi.InfoHash, fileRecs)
 		}
 
-		// Attach to BitTorrent client for seeding if its payload exists under root.
+		// Attach to BitTorrent client for verification & seeding if its payload exists under root.
 		payloadPath := filepath.Join(root, mi.Name)
-		if _, statErr := os.Stat(payloadPath); statErr == nil {
+		if mi.Name != "" && torrentRootExistsOnDisk(payloadPath) {
 			allIndices := make([]int, len(mi.Files))
 			for i := range mi.Files {
 				allIndices[i] = i
 			}
-			_ = m.store.UpsertP2PTorrent(ctx, store.P2PTorrentRecord{
+			rec := store.P2PTorrentRecord{
 				InfoHash:      mi.InfoHash,
-				State:         "seeding",
-				StorageTier:   config.StorageTierPermanent,
+				State:         "downloading",
 				StoragePath:   payloadPath,
 				External:      true,
+				Pinned:        true,
 				SelectedFiles: allIndices,
-				BytesDone:     mi.TotalSize,
+				BytesDone:     0,
 				LastAccessed:  now,
-				CompletedAt:   now,
-			})
-			_, _ = m.addOrGetTorrent(ctx, mi.InfoHash, "", raw)
+			}
+			_ = m.store.UpsertP2PTorrent(ctx, rec)
+			if t, addErr := m.addOrGetTorrent(ctx, mi.InfoHash, "", raw); addErr == nil && t != nil {
+				select {
+				case <-t.GotInfo():
+					_ = t.VerifyDataContext(ctx)
+					bytesDone := t.BytesCompleted()
+					state := "downloading"
+					completedAt := int64(0)
+					if mi.TotalSize > 0 && bytesDone >= mi.TotalSize {
+						state = "seeding"
+						completedAt = now
+					}
+					rec.State = state
+					rec.BytesDone = bytesDone
+					rec.CompletedAt = completedAt
+					_ = m.store.UpsertP2PTorrent(ctx, rec)
+				default:
+				}
+			}
+			trackedHashes[mi.InfoHash] = rec
+			trackedPaths[filepath.Clean(payloadPath)] = true
 			res.AdoptedEntries++
 		}
 	}
@@ -121,32 +182,37 @@ func (m *Manager) ScanPermanentStorage(ctx context.Context) (ScanResult, error) 
 
 	for _, ent := range entries {
 		name := ent.Name()
-		if strings.HasPrefix(name, ".") || strings.ToLower(filepath.Ext(name)) == ".torrent" {
+		if isReservedStorageEntry(name) {
 			continue
 		}
 		fullPath := filepath.Join(root, name)
+		if trackedPaths[filepath.Clean(fullPath)] {
+			continue
+		}
 		if !ent.IsDir() && !nyaa.IsArchiveFormat(filepath.Ext(name)) {
 			continue
 		}
 
 		if existing, ok := matchExistingTorrent(name, byNormTitle); ok {
 			if cur, _ := m.store.GetP2PTorrent(ctx, existing.InfoHash); cur == nil {
-				_ = m.store.UpsertP2PTorrent(ctx, store.P2PTorrentRecord{
+				rec := store.P2PTorrentRecord{
 					InfoHash:     existing.InfoHash,
 					State:        "completed",
-					StorageTier:  config.StorageTierPermanent,
 					StoragePath:  fullPath,
 					External:     true,
+					Pinned:       true,
 					BytesDone:    existing.Size,
 					LastAccessed: now,
 					CompletedAt:  now,
-				})
+				}
+				_ = m.store.UpsertP2PTorrent(ctx, rec)
+				trackedPaths[filepath.Clean(fullPath)] = true
 				res.AdoptedEntries++
 			}
 			continue
 		}
 
-		// No Nyaa record matched yet: adopt as a local external torrent entry keyed deterministically by path.
+		// No Nyaa record matched yet: adopt as a local external entry keyed deterministically by path.
 		syntheticHash := syntheticInfoHash(fullPath)
 		if cur, _ := m.store.GetP2PTorrent(ctx, syntheticHash); cur != nil {
 			continue
@@ -163,19 +229,22 @@ func (m *Manager) ScanPermanentStorage(ctx context.Context) (ScanResult, error) 
 			UpdatedAt: now,
 		}})
 		_ = m.store.ReplaceTorrentFiles(ctx, syntheticHash, files)
-		_ = m.store.UpsertP2PTorrent(ctx, store.P2PTorrentRecord{
+		rec := store.P2PTorrentRecord{
 			InfoHash:     syntheticHash,
 			State:        "completed",
-			StorageTier:  config.StorageTierPermanent,
 			StoragePath:  fullPath,
 			External:     true,
+			Pinned:       true,
 			BytesDone:    totalSize,
 			LastAccessed: now,
 			CompletedAt:  now,
-		})
+		}
+		_ = m.store.UpsertP2PTorrent(ctx, rec)
+		trackedPaths[filepath.Clean(fullPath)] = true
 		res.AdoptedEntries++
 	}
 
+	m.invalidateUsageCache()
 	return res, nil
 }
 
@@ -255,4 +324,19 @@ func scanLocalEntryFiles(infoHash, fullPath string, isDir bool) ([]store.Torrent
 		return nil
 	})
 	return recs, total
+}
+
+func isReservedStorageEntry(name string) bool {
+	lower := strings.ToLower(name)
+	if strings.HasPrefix(name, ".") {
+		return true
+	}
+	if strings.HasSuffix(lower, ".torrent") || strings.HasSuffix(lower, ".part") {
+		return true
+	}
+	switch lower {
+	case "debrid", "lost+found", "komabox.db", "komabox.db-wal", "komabox.db-shm":
+		return true
+	}
+	return false
 }

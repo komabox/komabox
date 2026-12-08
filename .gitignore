@@ -9,8 +9,13 @@ secrets/
 *.aix
 .env
 
+# Torrent library: keep the directory itself, ignore downloads
+torrents/*
+!torrents/.gitkeep
+
 # Frontend build outputs & dependencies
 web/frontend/node_modules/
+web/frontend/*.tsbuildinfo
 web/dist/
 
 # Binaries & OS files

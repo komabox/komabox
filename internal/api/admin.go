@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"log/slog"
 	"net/http"
@@ -32,17 +33,22 @@ func (s *Server) handleAdminOverview(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	usage := p2p.StorageUsage{}
+	if s.p2p != nil {
+		if measured, usageErr := s.p2p.StorageUsage(r.Context()); usageErr == nil {
+			usage = measured
+		}
+	}
 	baseURL := s.resolveBaseURL(r)
 	writeJSON(w, http.StatusOK, map[string]any{
-		"service":             "komabox",
-		"uptimeSec":           int64(time.Since(s.startedAt).Seconds()),
-		"storageTier":         cfg.ActiveStorageTier(),
-		"permanentStorage":    cfg.HasPermanentStorage(),
-		"permanentStorageDir": cfg.PermanentStorageDir,
-		"cacheDir":            cfg.TorrentDir,
-		"p2pDiskQuotaBytes":   cfg.P2PDiskQuotaBytes,
-		"debridProvider":      s.debridProviderName(),
-		"stats":               stats,
+		"service":               "komabox",
+		"uptimeSec":             int64(time.Since(s.startedAt).Seconds()),
+		"cacheDir":              cfg.TorrentDir,
+		"storageLimitBytes":     cfg.StorageLimitBytes,
+		"debridCacheLimitBytes": cfg.DebridCacheLimitBytes,
+		"storage":               usage,
+		"debridProvider":        s.debridProviderName(),
+		"stats":                 stats,
 		"repos": map[string]string{
 			"mihon":     baseURL + "/repo/mihon/index.min.json",
 			"aidoku":    baseURL + "/repo/aidoku/index.json",
@@ -133,6 +139,14 @@ func (s *Server) handleAdminPin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if !body.Pinned {
+		bg := context.WithoutCancel(r.Context())
+		go func() {
+			if err := s.p2p.EnforceStorageLimit(bg); err != nil {
+				slog.Warn("failed to enforce storage limit after unpin", "err", err)
+			}
+		}()
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "pinned": body.Pinned})
 }
 
@@ -161,7 +175,6 @@ func (s *Server) handleAdminRemove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	deleteFiles := strings.EqualFold(r.URL.Query().Get("deleteFiles"), "true")
-	// RemoveTorrent only deletes files inside cache tier; permanent storage files are never deleted.
 	if err := s.p2p.RemoveTorrent(r.Context(), r.PathValue("infoHash"), deleteFiles); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -174,12 +187,12 @@ func (s *Server) handleAdminStorageScan(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusServiceUnavailable, "p2p engine unavailable")
 		return
 	}
-	res, err := s.p2p.ScanPermanentStorage(r.Context())
+	res, err := s.p2p.ScanStorage(r.Context())
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	slog.Info("admin permanent storage scan completed", "torrents", res.ScannedTorrents, "adopted", res.AdoptedEntries)
+	slog.Info("admin storage scan completed", "torrents", res.ScannedTorrents, "adopted", res.AdoptedEntries, "pruned", res.PrunedEntries)
 	writeJSON(w, http.StatusOK, res)
 }
 
@@ -201,6 +214,12 @@ func (s *Server) handleAdminCachePurge(w http.ResponseWriter, r *http.Request) {
 		}
 		if scope == "p2p_cache" {
 			writeJSON(w, http.StatusOK, map[string]string{"purged": scope})
+			return
+		}
+	}
+	if (scope == "debrid" || scope == "all") && s.p2p != nil {
+		if err := s.p2p.PurgeDebridCache(); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
 	}
@@ -303,23 +322,21 @@ func (s *Server) handleAdminAniListSearch(w http.ResponseWriter, r *http.Request
 func (s *Server) handleAdminGetSettings(w http.ResponseWriter, _ *http.Request) {
 	cfg := s.getConfig()
 	writeJSON(w, http.StatusOK, map[string]any{
-		"nyaaUrl":                     cfg.NyaaURL,
-		"defaultUncachedPolicy":       cfg.DefaultUncachedPolicy,
-		"defaultBrowseOrder":          cfg.DefaultBrowseOrder,
-		"defaultCategory":             cfg.DefaultCategory,
-		"permanentStorageDir":         cfg.PermanentStorageDir,
-		"p2pDiskQuotaBytes":           cfg.P2PDiskQuotaBytes,
-		"p2pSeedRatio":                cfg.P2PSeedRatio,
-		"p2pSeedMaxDurationSec":       int64(cfg.P2PSeedMaxDuration.Seconds()),
-		"permanentSeedRatio":          cfg.PermanentSeedRatio,
-		"permanentSeedMaxDurationSec": int64(cfg.PermanentSeedMaxDuration.Seconds()),
-		"p2pMaxUploadBps":             cfg.P2PMaxUploadBps,
-		"p2pMaxDownloadBps":           cfg.P2PMaxDownloadBps,
-		"cacheBypass":                 cfg.CacheBypass,
-		"hasTorboxApiKey":             cfg.TorBoxAPIKey != "",
-		"torboxApiKeyMasked":          maskSecret(cfg.TorBoxAPIKey),
-		"hasAdminKey":                 cfg.AdminKey != "",
-		"hasApiToken":                 cfg.APIToken != "",
+		"nyaaUrl":               cfg.NyaaURL,
+		"defaultUncachedPolicy": cfg.DefaultUncachedPolicy,
+		"defaultBrowseOrder":    cfg.DefaultBrowseOrder,
+		"defaultCategory":       cfg.DefaultCategory,
+		"storageLimitBytes":     cfg.StorageLimitBytes,
+		"debridCacheLimitBytes": cfg.DebridCacheLimitBytes,
+		"p2pSeedRatio":          cfg.P2PSeedRatio,
+		"p2pSeedMaxDurationSec": int64(cfg.P2PSeedMaxDuration.Seconds()),
+		"p2pMaxUploadBps":       cfg.P2PMaxUploadBps,
+		"p2pMaxDownloadBps":     cfg.P2PMaxDownloadBps,
+		"cacheBypass":           cfg.CacheBypass,
+		"hasTorboxApiKey":       cfg.TorBoxAPIKey != "",
+		"torboxApiKeyMasked":    maskSecret(cfg.TorBoxAPIKey),
+		"hasAdminKey":           cfg.AdminKey != "",
+		"hasApiToken":           cfg.APIToken != "",
 	})
 }
 
@@ -359,20 +376,20 @@ func (s *Server) handleAdminUpdateSettings(w http.ResponseWriter, r *http.Reques
 			return
 		}
 	}
-	if body.PermanentStorageDir != nil {
-		if err := save("permanent_storage_dir", strings.TrimSpace(*body.PermanentStorageDir)); err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-	}
 	if body.TorBoxAPIKey != nil {
 		if err := save("torbox_api_key", strings.TrimSpace(*body.TorBoxAPIKey)); err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
 	}
-	if body.P2PDiskQuotaBytes != nil && *body.P2PDiskQuotaBytes > 0 {
-		if err := save("p2p_disk_quota_bytes", *body.P2PDiskQuotaBytes); err != nil {
+	if body.StorageLimitBytes != nil && *body.StorageLimitBytes >= 0 {
+		if err := save("storage_limit_bytes", *body.StorageLimitBytes); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
+	if body.DebridCacheLimitBytes != nil && *body.DebridCacheLimitBytes >= 0 {
+		if err := save("debrid_cache_limit_bytes", *body.DebridCacheLimitBytes); err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
@@ -385,18 +402,6 @@ func (s *Server) handleAdminUpdateSettings(w http.ResponseWriter, r *http.Reques
 	}
 	if body.P2PSeedMaxDurationSec != nil && *body.P2PSeedMaxDurationSec >= 0 {
 		if err := save("p2p_seed_max_duration_sec", *body.P2PSeedMaxDurationSec); err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-	}
-	if body.PermanentSeedRatio != nil && *body.PermanentSeedRatio >= 0 {
-		if err := save("permanent_seed_ratio", *body.PermanentSeedRatio); err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-	}
-	if body.PermanentSeedMaxDurationSec != nil && *body.PermanentSeedMaxDurationSec >= 0 {
-		if err := save("permanent_seed_max_duration_sec", *body.PermanentSeedMaxDurationSec); err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
@@ -425,7 +430,16 @@ func (s *Server) handleAdminUpdateSettings(w http.ResponseWriter, r *http.Reques
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	current := s.getConfig()
 	updatedCfg := config.Load().ApplySettings(allSettings)
+	// Bootstrap paths and credentials are environment-only and must not be reset by runtime settings.
+	updatedCfg.Addr = current.Addr
+	updatedCfg.DataDir = current.DataDir
+	updatedCfg.DBPath = current.DBPath
+	updatedCfg.TorrentDir = current.TorrentDir
+	updatedCfg.RepoDir = current.RepoDir
+	updatedCfg.AdminKey = current.AdminKey
+	updatedCfg.APIToken = current.APIToken
 	s.setConfig(updatedCfg)
 
 	if s.nyaa != nil {
@@ -436,6 +450,15 @@ func (s *Server) handleAdminUpdateSettings(w http.ResponseWriter, r *http.Reques
 	}
 	if s.p2p != nil {
 		s.p2p.UpdateConfig(updatedCfg)
+		bg := context.WithoutCancel(ctx)
+		go func() {
+			if err := s.p2p.EnforceStorageLimit(bg); err != nil {
+				slog.Warn("failed to enforce storage limit after settings update", "err", err)
+			}
+			if err := s.p2p.EnforceDebridCacheLimit(bg); err != nil {
+				slog.Warn("failed to enforce debrid cache limit after settings update", "err", err)
+			}
+		}()
 	}
 	if s.stream != nil {
 		s.stream.UpdateConfig(updatedCfg)
@@ -446,7 +469,8 @@ func (s *Server) handleAdminUpdateSettings(w http.ResponseWriter, r *http.Reques
 		"defaultUncachedPolicy", updatedCfg.DefaultUncachedPolicy,
 		"defaultBrowseOrder", updatedCfg.DefaultBrowseOrder,
 		"defaultCategory", updatedCfg.DefaultCategory,
-		"storageTier", updatedCfg.ActiveStorageTier(),
+		"storageLimitBytes", updatedCfg.StorageLimitBytes,
+		"debridCacheLimitBytes", updatedCfg.DebridCacheLimitBytes,
 		"debridEnabled", updatedCfg.TorBoxAPIKey != "",
 		"cacheBypass", updatedCfg.CacheBypass,
 		"adminAuthEnabled", updatedCfg.AdminKey != "",

@@ -167,7 +167,7 @@ func TestQueryCacheAndSettings(t *testing.T) {
 	}
 }
 
-func TestP2PTorrentsStorageTiersAndEviction(t *testing.T) {
+func TestP2PTorrentsRetentionAndEviction(t *testing.T) {
 	s, err := Open(filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatalf("Open failed: %v", err)
@@ -179,9 +179,9 @@ func TestP2PTorrentsStorageTiersAndEviction(t *testing.T) {
 		{
 			InfoHash:      "1111111111111111111111111111111111111111",
 			State:         "seeding",
-			StorageTier:   "permanent",
-			StoragePath:   "/library/Sample Series",
+			StoragePath:   "./torrents/Sample Series",
 			External:      true,
+			Pinned:        true,
 			SelectedFiles: []int{0, 1},
 			BytesDone:     1000,
 			LastAccessed:  100,
@@ -189,8 +189,7 @@ func TestP2PTorrentsStorageTiersAndEviction(t *testing.T) {
 		{
 			InfoHash:     "2222222222222222222222222222222222222222",
 			State:        "seeding",
-			StorageTier:  "cache",
-			StoragePath:  "/data/torrents",
+			StoragePath:  "./torrents",
 			Pinned:       true,
 			BytesDone:    500,
 			LastAccessed: 200,
@@ -198,11 +197,19 @@ func TestP2PTorrentsStorageTiersAndEviction(t *testing.T) {
 		{
 			InfoHash:     "3333333333333333333333333333333333333333",
 			State:        "seeding",
-			StorageTier:  "cache",
-			StoragePath:  "/data/torrents",
+			StoragePath:  "./torrents",
 			Pinned:       false,
 			BytesDone:    400,
 			LastAccessed: 300,
+		},
+		{
+			InfoHash:     "4444444444444444444444444444444444444444",
+			State:        "seeding",
+			StoragePath:  "./torrents/Adopted Unpinned",
+			External:     true,
+			Pinned:       false,
+			BytesDone:    200,
+			LastAccessed: 50,
 		},
 	}
 	for _, r := range records {
@@ -211,20 +218,24 @@ func TestP2PTorrentsStorageTiersAndEviction(t *testing.T) {
 		}
 	}
 
-	evictable, err := s.ListEvictableCacheTorrents(ctx)
+	evictable, err := s.ListEvictableTorrents(ctx)
 	if err != nil {
-		t.Fatalf("ListEvictableCacheTorrents failed: %v", err)
+		t.Fatalf("ListEvictableTorrents failed: %v", err)
 	}
-	if len(evictable) != 1 || evictable[0].InfoHash != "3333333333333333333333333333333333333333" {
-		t.Fatalf("expected only unpinned cache torrent to be evictable, got %+v", evictable)
+	if len(evictable) != 2 {
+		t.Fatalf("expected two unpinned torrents to be evictable, got %+v", evictable)
+	}
+	if evictable[0].InfoHash != "4444444444444444444444444444444444444444" ||
+		evictable[1].InfoHash != "3333333333333333333333333333333333333333" {
+		t.Fatalf("expected oldest-accessed unpinned torrents first, got %+v", evictable)
 	}
 
-	perm, err := s.GetP2PTorrent(ctx, "1111111111111111111111111111111111111111")
-	if err != nil || perm == nil {
+	ext, err := s.GetP2PTorrent(ctx, "1111111111111111111111111111111111111111")
+	if err != nil || ext == nil {
 		t.Fatalf("GetP2PTorrent failed: %v", err)
 	}
-	if perm.StorageTier != "permanent" || !perm.External || perm.StoragePath != "/library/Sample Series" || len(perm.SelectedFiles) != 2 {
-		t.Fatalf("unexpected permanent record: %+v", perm)
+	if !ext.External || !ext.Pinned || ext.StoragePath != "./torrents/Sample Series" || len(ext.SelectedFiles) != 2 {
+		t.Fatalf("unexpected external record: %+v", ext)
 	}
 }
 

@@ -244,6 +244,7 @@ export interface DebridServiceView {
   id: string;
   name: string;
   description: string;
+  logoUrl?: string;
   keyUrl?: string;
   supportsCacheCheck: boolean;
   fields: CredentialField[];

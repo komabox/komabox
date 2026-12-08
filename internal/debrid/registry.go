@@ -24,6 +24,7 @@ type ProviderMetadata struct {
 	ID                 string            `json:"id"`
 	Name               string            `json:"name"`
 	Description        string            `json:"description"`
+	LogoURL            string            `json:"logoUrl,omitempty"`
 	KeyURL             string            `json:"keyUrl,omitempty"`
 	SupportsCacheCheck bool              `json:"supportsCacheCheck"`
 	Fields             []CredentialField `json:"fields"`
@@ -44,6 +45,7 @@ var registeredProviders = []ProviderSpec{
 			ID:                 "torbox",
 			Name:               "TorBox",
 			Description:        "Cloud torrent caching and direct CDN streaming via the TorBox v1 API. Cached torrents stream instantly without local P2P downloads.",
+			LogoURL:            "https://torbox.app/assets/logo-bb7a9579.svg",
 			KeyURL:             "https://torbox.app/settings",
 			SupportsCacheCheck: true,
 			Fields: []CredentialField{

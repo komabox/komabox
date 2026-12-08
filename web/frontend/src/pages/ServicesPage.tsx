@@ -25,6 +25,7 @@ export function ServicesPage() {
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<Record<string, Record<string, string>>>({});
   const [visibleSecrets, setVisibleSecrets] = useState<Record<string, boolean>>({});
+  const [failedLogos, setFailedLogos] = useState<Record<string, boolean>>({});
   const [busyId, setBusyId] = useState<string | null>(null);
 
   const loadServices = useCallback(async () => {
@@ -260,13 +261,24 @@ export function ServicesPage() {
                   <div className="flex flex-wrap items-center justify-between gap-4 p-4">
                     <div className="flex min-w-0 flex-1 items-start gap-3.5">
                       <div
-                        className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border text-xs font-bold ${
+                        className={`flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-lg border p-1.5 text-xs font-bold ${
                           service.active
                             ? "border-indigo-500/40 bg-indigo-500/15 text-indigo-300"
                             : "border-slate-700 bg-slate-950 text-slate-400"
                         }`}
                       >
-                        <Cloud className="h-5 w-5" />
+                        {service.logoUrl && !failedLogos[service.id] ? (
+                          <img
+                            src={service.logoUrl}
+                            alt={`${service.name} logo`}
+                            className="h-full w-full object-contain"
+                            onError={() =>
+                              setFailedLogos((prev) => ({ ...prev, [service.id]: true }))
+                            }
+                          />
+                        ) : (
+                          <Cloud className="h-5 w-5" />
+                        )}
                       </div>
                       <div className="min-w-0 space-y-1">
                         <div className="flex flex-wrap items-center gap-2">

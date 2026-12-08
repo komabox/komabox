@@ -48,6 +48,10 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.DebridCacheLimitBytes != 5*1024*1024*1024 {
 		t.Fatalf("unexpected default debrid cache limit: %d", cfg.DebridCacheLimitBytes)
 	}
+	if !cfg.HideUncachedTorrents || !cfg.DedupVolumes || !cfg.HideChapters {
+		t.Fatalf("expected release filtering defaults enabled: hideUncached=%v dedupVolumes=%v hideChapters=%v",
+			cfg.HideUncachedTorrents, cfg.DedupVolumes, cfg.HideChapters)
+	}
 }
 
 func TestLoadFromEnvAndApplySettings(t *testing.T) {
@@ -85,6 +89,9 @@ func TestLoadFromEnvAndApplySettings(t *testing.T) {
 		"p2p_seed_max_duration_sec": json.RawMessage(`3600`),
 		"p2p_max_upload_bps":        json.RawMessage(`1048576`),
 		"cache_bypass":              json.RawMessage(`true`),
+		"hide_uncached_torrents":    json.RawMessage(`false`),
+		"dedup_volumes":             json.RawMessage(`false`),
+		"hide_chapters":             json.RawMessage(`false`),
 	}
 	merged := cfg.ApplySettings(settings)
 	if merged.APIToken != "secret-token" {
@@ -116,6 +123,10 @@ func TestLoadFromEnvAndApplySettings(t *testing.T) {
 	}
 	if !merged.CacheBypass {
 		t.Fatalf("expected CacheBypass true after ApplySettings")
+	}
+	if merged.HideUncachedTorrents || merged.DedupVolumes || merged.HideChapters {
+		t.Fatalf("expected release filtering settings disabled after ApplySettings: hideUncached=%v dedupVolumes=%v hideChapters=%v",
+			merged.HideUncachedTorrents, merged.DedupVolumes, merged.HideChapters)
 	}
 	zeroQuota := merged.ApplySettings(map[string]json.RawMessage{
 		"storage_limit_bytes": json.RawMessage(`0`),

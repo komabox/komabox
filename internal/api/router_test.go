@@ -559,6 +559,8 @@ func TestDefaultCategoryFallback(t *testing.T) {
 	cfg := config.Load()
 	cfg.NyaaURL = "https://mirror.example.test"
 	cfg.DefaultCategory = config.CategoryEnglish
+	cfg.HideUncachedTorrents = false
+	cfg.DedupVolumes = false
 	router := NewRouter(cfg, st, cat, nil)
 
 	// Browse omitting category uses DefaultCategory (3_1); "default" hits the same cache or sends 3_1 when nocache=1.
@@ -669,5 +671,140 @@ func TestBrowseRecentSortRoute(t *testing.T) {
 	}
 	if resp.Source != "local" || len(resp.Items) != 2 || resp.Items[0].Title != "Newer Series" || resp.Items[1].Title != "Older Series" {
 		t.Fatalf("unexpected recent browse response: %+v", resp)
+	}
+}
+
+type stubDebridChecker struct {
+	cached map[string]bool
+}
+
+func (s stubDebridChecker) CheckCached(_ context.Context, hashes []string) (map[string]bool, error) {
+	out := make(map[string]bool, len(hashes))
+	for _, h := range hashes {
+		if s.cached[h] {
+			out[h] = true
+		}
+	}
+	return out, nil
+}
+
+func TestReleaseFilterSettingsClientVsWebUI(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "release-filters.db"))
+	if err != nil {
+		t.Fatalf("Open store failed: %v", err)
+	}
+	defer st.Close()
+
+	ctx := context.Background()
+	hVol1HighSeeded := "1111111111111111111111111111111111111111"
+	hVol1LowSeeded := "2222222222222222222222222222222222222222"
+	hVol2ZeroSeedUncached := "3333333333333333333333333333333333333333"
+	hChap1Seeded := "4444444444444444444444444444444444444444"
+
+	if err := st.UpsertTorrents(ctx, []store.TorrentRecord{
+		{
+			InfoHash:    hVol1HighSeeded,
+			NyaaID:      801,
+			Title:       "[GroupA] Sample Series Vol. 01 (CBZ)",
+			Category:    nyaa.CategoryEnglish,
+			Seeders:     100,
+			PublishedAt: 1700000100,
+		},
+		{
+			InfoHash:    hVol1LowSeeded,
+			NyaaID:      802,
+			Title:       "[GroupB] Sample Series Vol. 01 (CBZ)",
+			Category:    nyaa.CategoryEnglish,
+			Seeders:     30,
+			PublishedAt: 1700000200,
+		},
+		{
+			InfoHash:    hVol2ZeroSeedUncached,
+			NyaaID:      803,
+			Title:       "[GroupB] Sample Series Vol. 02 (CBZ)",
+			Category:    nyaa.CategoryEnglish,
+			Seeders:     0,
+			PublishedAt: 1700000300,
+		},
+		{
+			InfoHash:    hChap1Seeded,
+			NyaaID:      804,
+			Title:       "[GroupC] Sample Series Ch. 10 (CBZ)",
+			Category:    nyaa.CategoryEnglish,
+			Seeders:     50,
+			PublishedAt: 1700000400,
+		},
+	}); err != nil {
+		t.Fatalf("UpsertTorrents failed: %v", err)
+	}
+
+	cat := catalog.NewService(st, nil, nil)
+	cat.SetDebridChecker(stubDebridChecker{cached: map[string]bool{}})
+
+	router := NewRouter(config.Load(), st, cat, nil)
+
+	// 1. Admin GET settings returns all three defaults as true.
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/admin/api/settings", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on GET /admin/api/settings, got %d", rec.Code)
+	}
+	var settingsResp struct {
+		HideUncachedTorrents bool `json:"hideUncachedTorrents"`
+		DedupVolumes         bool `json:"dedupVolumes"`
+		HideChapters         bool `json:"hideChapters"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &settingsResp); err != nil {
+		t.Fatalf("unmarshal settings: %v", err)
+	}
+	if !settingsResp.HideUncachedTorrents || !settingsResp.DedupVolumes || !settingsResp.HideChapters {
+		t.Fatalf("expected default settings true, got %+v", settingsResp)
+	}
+
+	getReleaseHashes := func(url string) []string {
+		t.Helper()
+		r := httptest.NewRecorder()
+		router.ServeHTTP(r, httptest.NewRequest(http.MethodGet, url, nil))
+		if r.Code != http.StatusOK {
+			t.Fatalf("expected 200 on %s, got %d body=%s", url, r.Code, r.Body.String())
+		}
+		var out struct {
+			Releases []struct {
+				InfoHash string `json:"infoHash"`
+			} `json:"releases"`
+		}
+		if err := json.Unmarshal(r.Body.Bytes(), &out); err != nil {
+			t.Fatalf("unmarshal %s: %v", url, err)
+		}
+		hashes := make([]string, 0, len(out.Releases))
+		for _, item := range out.Releases {
+			hashes = append(hashes, item.InfoHash)
+		}
+		return hashes
+	}
+
+	// 2. Client app request (default settings): hides 0-seed uncached Vol. 2 and Ch. 10; keeps highest-seeded Vol. 1 (100 seeds).
+	clientHashes := getReleaseHashes("/api/v1/manga/nyaa:sample-series/releases")
+	if len(clientHashes) != 1 || clientHashes[0] != hVol1HighSeeded {
+		t.Fatalf("unexpected client releases with defaults: %+v", clientHashes)
+	}
+
+	// 3. Web UI request (?view=web): shows 0-seed uncached Vol. 2 and Ch. 10, while deduping Vol. 1 to highest seeders (100).
+	webHashes := getReleaseHashes("/api/v1/manga/nyaa:sample-series/releases?view=web")
+	if len(webHashes) != 3 || webHashes[0] != hChap1Seeded || webHashes[1] != hVol2ZeroSeedUncached || webHashes[2] != hVol1HighSeeded {
+		t.Fatalf("unexpected web UI releases with defaults: %+v", webHashes)
+	}
+
+	// 4. Disable all three settings via PUT /admin/api/settings and verify hot-reload.
+	putReq := httptest.NewRequest(http.MethodPut, "/admin/api/settings", bytes.NewBufferString(`{"hideUncachedTorrents":false,"dedupVolumes":false,"hideChapters":false}`))
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, putReq)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on PUT /admin/api/settings, got %d body=%s", rec.Code, rec.Body.String())
+	}
+
+	clientAllHashes := getReleaseHashes("/api/v1/manga/nyaa:sample-series/releases")
+	if len(clientAllHashes) != 4 {
+		t.Fatalf("expected all 4 releases for client after disabling filters, got %+v", clientAllHashes)
 	}
 }

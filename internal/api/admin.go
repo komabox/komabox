@@ -364,6 +364,9 @@ func (s *Server) handleAdminGetSettings(w http.ResponseWriter, _ *http.Request) 
 		"p2pMaxUploadBps":       cfg.P2PMaxUploadBps,
 		"p2pMaxDownloadBps":     cfg.P2PMaxDownloadBps,
 		"cacheBypass":           cfg.CacheBypass,
+		"hideUncachedTorrents":  cfg.HideUncachedTorrents,
+		"dedupVolumes":          cfg.DedupVolumes,
+		"hideChapters":          cfg.HideChapters,
 		"hasTorboxApiKey":       cfg.TorBoxAPIKey != "",
 		"torboxApiKeyMasked":    maskSecret(cfg.TorBoxAPIKey),
 		"hasAdminKey":           cfg.AdminKey != "",
@@ -455,6 +458,24 @@ func (s *Server) handleAdminUpdateSettings(w http.ResponseWriter, r *http.Reques
 			return
 		}
 	}
+	if body.HideUncachedTorrents != nil {
+		if err := save("hide_uncached_torrents", *body.HideUncachedTorrents); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
+	if body.DedupVolumes != nil {
+		if err := save("dedup_volumes", *body.DedupVolumes); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
+	if body.HideChapters != nil {
+		if err := save("hide_chapters", *body.HideChapters); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
 
 	allSettings, err := s.store.GetAllSettings(ctx)
 	if err != nil {
@@ -504,6 +525,9 @@ func (s *Server) handleAdminUpdateSettings(w http.ResponseWriter, r *http.Reques
 		"debridCacheLimitBytes", updatedCfg.DebridCacheLimitBytes,
 		"debridEnabled", updatedCfg.TorBoxAPIKey != "",
 		"cacheBypass", updatedCfg.CacheBypass,
+		"hideUncachedTorrents", updatedCfg.HideUncachedTorrents,
+		"dedupVolumes", updatedCfg.DedupVolumes,
+		"hideChapters", updatedCfg.HideChapters,
 		"adminAuthEnabled", updatedCfg.AdminKey != "",
 		"apiAuthEnabled", updatedCfg.APIToken != "",
 	)

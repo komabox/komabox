@@ -108,6 +108,9 @@ type ReleasesOptions struct {
 	Category       string
 	DiscoverSort   string
 	BypassCache    bool
+	HideUncached   bool
+	DedupVolumes   bool
+	HideChapters   bool
 }
 
 // ReleaseItem represents a single readable volume, chapter, or loose-image directory inside a torrent.

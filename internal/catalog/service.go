@@ -389,6 +389,9 @@ func (s *Service) GetReleases(ctx context.Context, seriesID string, opts Release
 		if policy == config.UncachedPolicyHide && p2pState == nil && !isDebrid {
 			continue
 		}
+		if opts.HideUncached && p2pState == nil && !isDebrid && t.Seeders <= 0 {
+			continue
+		}
 
 		files, err := s.ensureTorrentFiles(ctx, t)
 		var expanded []ReleaseItem
@@ -409,8 +412,18 @@ func (s *Service) GetReleases(ctx context.Context, seriesID string, opts Release
 			if policy == config.UncachedPolicyHide && item.Availability != AvailLocal && item.Availability != AvailDebridCached {
 				continue
 			}
+			if opts.HideUncached && item.Availability == AvailUncached {
+				continue
+			}
+			if opts.HideChapters && isChapterRelease(item) {
+				continue
+			}
 			items = append(items, item)
 		}
+	}
+
+	if opts.DedupVolumes {
+		items = dedupVolumeReleases(items)
 	}
 
 	sortReleases(items)
@@ -1303,6 +1316,50 @@ func availabilityRank(avail string) int {
 	default:
 		return 4
 	}
+}
+
+func isChapterRelease(item ReleaseItem) bool {
+	return item.Chapter != "" || item.ChapterNumber >= 0
+}
+
+func dedupVolumeReleases(items []ReleaseItem) []ReleaseItem {
+	type volKey struct {
+		series string
+		volume float64
+	}
+	bestIdx := make(map[volKey]int)
+	out := make([]ReleaseItem, 0, len(items))
+
+	for _, item := range items {
+		if isChapterRelease(item) || item.VolumeNumber < 0 {
+			out = append(out, item)
+			continue
+		}
+		key := volKey{
+			series: strings.ToLower(item.SeriesTitle),
+			volume: item.VolumeNumber,
+		}
+		idx, exists := bestIdx[key]
+		if !exists {
+			bestIdx[key] = len(out)
+			out = append(out, item)
+			continue
+		}
+		if prefersVolumeCandidate(item, out[idx]) {
+			out[idx] = item
+		}
+	}
+	return out
+}
+
+func prefersVolumeCandidate(candidate, current ReleaseItem) bool {
+	if candidate.Seeders != current.Seeders {
+		return candidate.Seeders > current.Seeders
+	}
+	if ra, rb := availabilityRank(candidate.Availability), availabilityRank(current.Availability); ra != rb {
+		return ra < rb
+	}
+	return candidate.PublishedAt > current.PublishedAt
 }
 
 // sortReleases orders releases by chapter (newest first), then volume, availability, seeders,

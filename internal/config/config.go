@@ -54,6 +54,9 @@ type Config struct {
 	P2PMaxUploadBps       int64
 	P2PMaxDownloadBps     int64
 	CacheBypass           bool
+	HideUncachedTorrents  bool
+	DedupVolumes          bool
+	HideChapters          bool
 }
 
 // RuntimeOverrides defines mutable configuration values stored in SQLite settings.
@@ -70,6 +73,9 @@ type RuntimeOverrides struct {
 	P2PMaxUploadBps       *int64   `json:"p2pMaxUploadBps,omitempty"`
 	P2PMaxDownloadBps     *int64   `json:"p2pMaxDownloadBps,omitempty"`
 	CacheBypass           *bool    `json:"cacheBypass,omitempty"`
+	HideUncachedTorrents  *bool    `json:"hideUncachedTorrents,omitempty"`
+	DedupVolumes          *bool    `json:"dedupVolumes,omitempty"`
+	HideChapters          *bool    `json:"hideChapters,omitempty"`
 }
 
 type cacheBypassCtxKey struct{}
@@ -111,6 +117,9 @@ func Load() Config {
 		DebridCacheLimitBytes: defaultDebridCacheLimitBytes,
 		P2PSeedRatio:          1.0,
 		P2PSeedMaxDuration:    24 * time.Hour,
+		HideUncachedTorrents:  true,
+		DedupVolumes:          true,
+		HideChapters:          true,
 	}
 }
 
@@ -163,6 +172,15 @@ func (c Config) ApplySettings(settings map[string]json.RawMessage) Config {
 	}
 	if v, ok := decodeSetting[bool](settings, "cache_bypass"); ok {
 		c.CacheBypass = v
+	}
+	if v, ok := decodeSetting[bool](settings, "hide_uncached_torrents"); ok {
+		c.HideUncachedTorrents = v
+	}
+	if v, ok := decodeSetting[bool](settings, "dedup_volumes"); ok {
+		c.DedupVolumes = v
+	}
+	if v, ok := decodeSetting[bool](settings, "hide_chapters"); ok {
+		c.HideChapters = v
 	}
 	return c
 }

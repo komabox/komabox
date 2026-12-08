@@ -32,6 +32,7 @@ export function SeriesPage() {
 
   const releasesEndpoint = useMemo(() => {
     const qs = new URLSearchParams();
+    qs.set("view", "web");
     if (uncached) qs.set("uncached", uncached);
     if (category) qs.set("category", category);
     const s = qs.toString();

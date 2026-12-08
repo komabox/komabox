@@ -20,6 +20,9 @@ interface FormState {
   p2pMaxUploadKiB: string;
   p2pMaxDownloadKiB: string;
   cacheBypass: boolean;
+  hideUncachedTorrents: boolean;
+  dedupVolumes: boolean;
+  hideChapters: boolean;
 }
 
 function buildFormState(s: AdminSettings): FormState {
@@ -36,7 +39,23 @@ function buildFormState(s: AdminSettings): FormState {
     p2pMaxUploadKiB: String(Math.round((s.p2pMaxUploadBps || 0) / 1024)),
     p2pMaxDownloadKiB: String(Math.round((s.p2pMaxDownloadBps || 0) / 1024)),
     cacheBypass: Boolean(s.cacheBypass),
+    hideUncachedTorrents: s.hideUncachedTorrents ?? true,
+    dedupVolumes: s.dedupVolumes ?? true,
+    hideChapters: s.hideChapters ?? true,
   };
+}
+
+function formatRepoLabel(name: string): string {
+  switch (name.toLowerCase()) {
+    case "aidoku":
+      return "Aidoku";
+    case "mihon":
+      return "Mihon";
+    case "paperback":
+      return "Paperback";
+    default:
+      return name ? name.charAt(0).toUpperCase() + name.slice(1) : name;
+  }
 }
 
 export function SettingsPage() {
@@ -56,6 +75,9 @@ export function SettingsPage() {
     p2pMaxUploadKiB: "0",
     p2pMaxDownloadKiB: "0",
     cacheBypass: false,
+    hideUncachedTorrents: true,
+    dedupVolumes: true,
+    hideChapters: true,
   });
   const [saving, setSaving] = useState(false);
 
@@ -100,6 +122,9 @@ export function SettingsPage() {
         p2pMaxUploadBps: Math.round(Number(form.p2pMaxUploadKiB || 0) * 1024),
         p2pMaxDownloadBps: Math.round(Number(form.p2pMaxDownloadKiB || 0) * 1024),
         cacheBypass: form.cacheBypass,
+        hideUncachedTorrents: form.hideUncachedTorrents,
+        dedupVolumes: form.dedupVolumes,
+        hideChapters: form.hideChapters,
       };
       if (form.torboxApiKey.trim()) payload.torboxApiKey = form.torboxApiKey.trim();
 
@@ -131,27 +156,30 @@ export function SettingsPage() {
       <div className="rounded-xl border border-slate-800 bg-slate-900/80 p-4 space-y-3">
         <h3 className="text-sm font-semibold text-slate-100">Extension Repositories</h3>
         <div className="space-y-2">
-          {Object.entries(repos).map(([name, url]) => (
-            <div
-              key={name}
-              className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-800 bg-slate-950/70 p-3"
-            >
-              <div className="min-w-0">
-                <div className="text-xs font-bold uppercase text-slate-100">{name}</div>
-                <div className="break-all text-xs text-slate-400">{url}</div>
-              </div>
-              <button
-                type="button"
-                onClick={async () => {
-                  await navigator.clipboard.writeText(url);
-                  notify(`Copied ${name.toUpperCase()} repo URL`, "success");
-                }}
-                className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs text-slate-200 hover:border-slate-500"
+          {Object.entries(repos).map(([name, url]) => {
+            const label = formatRepoLabel(name);
+            return (
+              <div
+                key={name}
+                className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-800 bg-slate-950/70 p-3"
               >
-                <Copy className="h-3 w-3" /> Copy URL
-              </button>
-            </div>
-          ))}
+                <div className="min-w-0">
+                  <div className="text-xs font-bold text-slate-100">{label}</div>
+                  <div className="break-all text-xs text-slate-400">{url}</div>
+                </div>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await navigator.clipboard.writeText(url);
+                    notify(`Copied ${label} repo URL`, "success");
+                  }}
+                  className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs text-slate-200 hover:border-slate-500"
+                >
+                  <Copy className="h-3 w-3" /> Copy URL
+                </button>
+              </div>
+            );
+          })}
         </div>
       </div>
 
@@ -346,6 +374,66 @@ export function SettingsPage() {
               <span className="text-[11px] text-slate-500">Set in .env</span>
             </div>
           </div>
+
+          <label className="flex flex-col gap-1 text-xs text-slate-400">
+            Hide Uncached Torrents (Client App)
+            <span className="flex items-center justify-between rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100">
+              <span>
+                {form.hideUncachedTorrents
+                  ? "Hidden from client apps"
+                  : "Shown in client apps"}
+              </span>
+              <input
+                type="checkbox"
+                checked={form.hideUncachedTorrents}
+                onChange={(e) => setForm({ ...form, hideUncachedTorrents: e.target.checked })}
+                className="h-4 w-4 rounded border-slate-600 bg-slate-900 text-indigo-500"
+              />
+            </span>
+            <span className="text-[11px] text-slate-500">
+              Only hides uncached torrents with 0 seeds in client apps; still shown in Admin/Web UI.
+            </span>
+          </label>
+
+          <label className="flex flex-col gap-1 text-xs text-slate-400">
+            Deduplicate Volumes
+            <span className="flex items-center justify-between rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100">
+              <span>
+                {form.dedupVolumes
+                  ? "Highest-seeded volume only"
+                  : "Show all duplicate volumes"}
+              </span>
+              <input
+                type="checkbox"
+                checked={form.dedupVolumes}
+                onChange={(e) => setForm({ ...form, dedupVolumes: e.target.checked })}
+                className="h-4 w-4 rounded border-slate-600 bg-slate-900 text-indigo-500"
+              />
+            </span>
+            <span className="text-[11px] text-slate-500">
+              When multiple torrents contain the same volume, only show the one with the highest seeds.
+            </span>
+          </label>
+
+          <label className="flex flex-col gap-1 text-xs text-slate-400">
+            Hide Chapters (Client App)
+            <span className="flex items-center justify-between rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100">
+              <span>
+                {form.hideChapters
+                  ? "Hidden from client apps"
+                  : "Shown in client apps"}
+              </span>
+              <input
+                type="checkbox"
+                checked={form.hideChapters}
+                onChange={(e) => setForm({ ...form, hideChapters: e.target.checked })}
+                className="h-4 w-4 rounded border-slate-600 bg-slate-900 text-indigo-500"
+              />
+            </span>
+            <span className="text-[11px] text-slate-500">
+              Only hides individual chapter releases in client apps; still shown in Admin/Web UI.
+            </span>
+          </label>
 
           <label className="flex flex-col gap-1 text-xs text-slate-400">
             Cache Bypass Mode (Testing)

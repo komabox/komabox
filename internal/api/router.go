@@ -227,11 +227,15 @@ func (s *Server) handleGetReleases(w http.ResponseWriter, r *http.Request) {
 	} else {
 		cat = nyaa.NormalizeCategory(cat)
 	}
+	isWebView := strings.EqualFold(strings.TrimSpace(q.Get("view")), "web")
 	releases, err := s.catalog.GetReleases(r.Context(), seriesID, catalog.ReleasesOptions{
 		UncachedPolicy: policy,
 		Category:       cat,
 		DiscoverSort:   q.Get("discover"),
 		BypassCache:    s.requestCacheBypass(r),
+		HideUncached:   !isWebView && cfg.HideUncachedTorrents,
+		DedupVolumes:   cfg.DedupVolumes,
+		HideChapters:   !isWebView && cfg.HideChapters,
 	})
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())

@@ -220,6 +220,9 @@ export interface AdminSettings {
   p2pMaxUploadBps: number;
   p2pMaxDownloadBps: number;
   cacheBypass: boolean;
+  hideUncachedTorrents: boolean;
+  dedupVolumes: boolean;
+  hideChapters: boolean;
   hasTorboxApiKey: boolean;
   torboxApiKeyMasked: string;
   hasAdminKey: boolean;

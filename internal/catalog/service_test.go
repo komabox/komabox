@@ -1139,3 +1139,147 @@ func TestBrowseRecentDownloads(t *testing.T) {
 		t.Fatalf("unexpected page 2 ordering: [0]=%q [1]=%q", p2.Items[0].Title, p2.Items[1].Title)
 	}
 }
+
+func TestGetReleasesFilteringAndVolumeDedup(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "filter-dedup.db"))
+	if err != nil {
+		t.Fatalf("Open store failed: %v", err)
+	}
+	defer st.Close()
+
+	ctx := context.Background()
+	hVol1HighSeeded := "1111111111111111111111111111111111111111"
+	hVol1LowSeeded := "2222222222222222222222222222222222222222"
+	hVol2ZeroSeedCached := "3333333333333333333333333333333333333333"
+	hVol3ZeroSeedUncached := "6666666666666666666666666666666666666666"
+	hChap1Seeded := "4444444444444444444444444444444444444444"
+	hVolChapSeeded := "5555555555555555555555555555555555555555"
+
+	if err := st.UpsertTorrents(ctx, []store.TorrentRecord{
+		{
+			InfoHash:    hVol1HighSeeded,
+			NyaaID:      701,
+			Title:       "[GroupA] Sample Series Vol. 01 (CBZ)",
+			Category:    nyaa.CategoryEnglish,
+			Seeders:     100,
+			PublishedAt: 1700000100,
+		},
+		{
+			InfoHash:    hVol1LowSeeded,
+			NyaaID:      702,
+			Title:       "[GroupB] Sample Series Vol. 01 (CBZ)",
+			Category:    nyaa.CategoryEnglish,
+			Seeders:     25,
+			PublishedAt: 1700000200,
+		},
+		{
+			InfoHash:    hVol2ZeroSeedCached,
+			NyaaID:      703,
+			Title:       "[GroupB] Sample Series Vol. 02 (CBZ)",
+			Category:    nyaa.CategoryEnglish,
+			Seeders:     0,
+			PublishedAt: 1700000300,
+		},
+		{
+			InfoHash:    hVol3ZeroSeedUncached,
+			NyaaID:      706,
+			Title:       "[GroupD] Sample Series Vol. 03 (CBZ)",
+			Category:    nyaa.CategoryEnglish,
+			Seeders:     0,
+			PublishedAt: 1700000600,
+		},
+		{
+			InfoHash:    hChap1Seeded,
+			NyaaID:      704,
+			Title:       "[GroupC] Sample Series Ch. 15 (CBZ)",
+			Category:    nyaa.CategoryEnglish,
+			Seeders:     60,
+			PublishedAt: 1700000400,
+		},
+		{
+			InfoHash:    hVolChapSeeded,
+			NyaaID:      705,
+			Title:       "[GroupC] Sample Series Vol. 01 Ch. 03 (CBZ)",
+			Category:    nyaa.CategoryEnglish,
+			Seeders:     55,
+			PublishedAt: 1700000500,
+		},
+	}); err != nil {
+		t.Fatalf("UpsertTorrents failed: %v", err)
+	}
+
+	svc := NewService(st, nil, nil)
+	svc.SetDebridChecker(&fakeDebrid{
+		cached: map[string]bool{
+			hVol2ZeroSeedCached: true,
+		},
+	})
+
+	// 1. No filters: all 6 releases returned.
+	all, err := svc.GetReleases(ctx, "nyaa:sample-series", ReleasesOptions{UncachedPolicy: "p2p"})
+	if err != nil {
+		t.Fatalf("GetReleases(all) failed: %v", err)
+	}
+	if len(all) != 6 {
+		t.Fatalf("expected 6 releases without filters, got %d: %+v", len(all), all)
+	}
+
+	// 2. DedupVolumes only: Vol. 1 keeps highest seeders (100), Vol. 2, Vol. 3, and both chapters remain.
+	deduped, err := svc.GetReleases(ctx, "nyaa:sample-series", ReleasesOptions{
+		UncachedPolicy: "p2p",
+		DedupVolumes:   true,
+	})
+	if err != nil {
+		t.Fatalf("GetReleases(dedup) failed: %v", err)
+	}
+	if len(deduped) != 5 {
+		t.Fatalf("expected 5 releases with dedupVolumes, got %d: %+v", len(deduped), deduped)
+	}
+	foundVol1High := false
+	for _, r := range deduped {
+		if r.InfoHash == hVol1LowSeeded {
+			t.Fatalf("expected lower-seeded Vol. 1 to be deduplicated out")
+		}
+		if r.InfoHash == hVol1HighSeeded {
+			foundVol1High = true
+		}
+	}
+	if !foundVol1High {
+		t.Fatalf("expected highest-seeded Vol. 1 to be kept")
+	}
+
+	// 3. HideChapters only: hides Ch. 15 and Vol. 01 Ch. 03, keeps all 4 volume-only releases.
+	noChaps, err := svc.GetReleases(ctx, "nyaa:sample-series", ReleasesOptions{
+		UncachedPolicy: "p2p",
+		HideChapters:   true,
+	})
+	if err != nil {
+		t.Fatalf("GetReleases(hideChapters) failed: %v", err)
+	}
+	if len(noChaps) != 4 {
+		t.Fatalf("expected 4 volume releases with hideChapters, got %d: %+v", len(noChaps), noChaps)
+	}
+	for _, r := range noChaps {
+		if r.Chapter != "" || r.ChapterNumber >= 0 {
+			t.Fatalf("expected chapter release to be hidden, got %+v", r)
+		}
+	}
+
+	// 4. All three enabled (HideUncached + DedupVolumes + HideChapters):
+	// Zero-seed uncached Vol. 3 is hidden; zero-seed Debrid-cached Vol. 2 and seeded Vol. 1 (100 seeds) remain; chapters are hidden.
+	combined, err := svc.GetReleases(ctx, "nyaa:sample-series", ReleasesOptions{
+		UncachedPolicy: "p2p",
+		HideUncached:   true,
+		DedupVolumes:   true,
+		HideChapters:   true,
+	})
+	if err != nil {
+		t.Fatalf("GetReleases(combined) failed: %v", err)
+	}
+	if len(combined) != 2 {
+		t.Fatalf("expected 2 releases (Vol. 2 debrid-cached + Vol. 1 highest-seeded), got %d: %+v", len(combined), combined)
+	}
+	if combined[0].InfoHash != hVol2ZeroSeedCached || combined[1].InfoHash != hVol1HighSeeded {
+		t.Fatalf("unexpected combined releases order/selection: %+v", combined)
+	}
+}

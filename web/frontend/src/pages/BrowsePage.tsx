@@ -1,3 +1,6 @@
+// Copyright 2026 The Komabox Authors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 import { useEffect, useMemo, useState } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { ChevronLeft, ChevronRight, Search, Terminal } from "lucide-react";
@@ -113,7 +116,7 @@ export function BrowsePage() {
         <div>
           <h2 className="text-xl font-bold text-slate-100">Browse &amp; Search</h2>
           <p className="text-xs text-slate-400">
-            Nyaa-first grouped manga catalog with AniList metadata enrichment
+            Grouped manga catalog with AniList metadata enrichment
           </p>
         </div>
         <Link
@@ -194,7 +197,7 @@ export function BrowsePage() {
         </form>
 
         <p className="mt-2 text-[11px] text-slate-400">
-          Search queries Nyaa torrent titles directly — use romaji, Japanese, or foreign keywords for Raw / Non-English releases, or leave empty to browse by category.
+          Search queries indexer torrent titles directly — use romaji, Japanese, or foreign keywords for Raw / Non-English releases, or leave empty to browse by category.
         </p>
 
         <form
@@ -317,7 +320,7 @@ export function BrowsePage() {
                         : "bg-amber-950/80 text-amber-300 ring-1 ring-amber-500/40"
                     }`}
                   >
-                    {item.matched ? item.id : "Nyaa Fallback"}
+                    {item.matched ? item.id : "Indexer Fallback"}
                   </span>
                 </div>
 

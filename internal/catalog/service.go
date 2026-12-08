@@ -1,3 +1,6 @@
+// Copyright 2026 The Komabox Authors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 package catalog
 
 import (
@@ -734,7 +737,7 @@ func (s *Service) findTorrentsForSeries(ctx context.Context, anilistID int, nyaa
 	matched := match(recent)
 	if discoverSort != "" || len(matched) == 0 {
 		if discoverSort != "" && s.nyaa == nil {
-			return nil, fmt.Errorf("nyaa client unavailable")
+			return nil, fmt.Errorf("indexer client unavailable")
 		}
 		if searchQuery != "" && s.nyaa != nil {
 			searchCat := nyaa.CategoryAllLiterature
@@ -753,7 +756,7 @@ func (s *Service) findTorrentsForSeries(ctx context.Context, anilistID int, nyaa
 			})
 			if err != nil {
 				if discoverSort != "" {
-					return nil, fmt.Errorf("nyaa discover search: %w", err)
+					return nil, fmt.Errorf("indexer discover search: %w", err)
 				}
 			} else {
 				_ = s.store.MarkSeriesSearched(ctx, []string{canonicalSeriesID(anilistID, nyaaKey)}, s.nowFn())

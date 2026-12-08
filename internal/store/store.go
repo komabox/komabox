@@ -1,3 +1,6 @@
+// Copyright 2026 The Komabox Authors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 // Package store provides SQLite WAL persistence for Nyaa torrents, file lists, caches, mappings, P2P state, and settings.
 package store
 

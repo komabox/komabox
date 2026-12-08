@@ -1,3 +1,6 @@
+// Copyright 2026 The Komabox Authors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 // Package debrid provides a provider-agnostic DebridClient interface, SQLite cache manager, and TorBox v1 implementation.
 package debrid
 

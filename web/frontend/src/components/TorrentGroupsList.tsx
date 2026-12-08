@@ -1,3 +1,6 @@
+// Copyright 2026 The Komabox Authors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronDown, ChevronUp, ExternalLink } from "lucide-react";
 import { availabilityBadgeTone, fmtBytes, fmtCategory, fmtDate } from "../lib/format";
@@ -162,7 +165,7 @@ interface TorrentGroupsListProps {
 export function TorrentGroupsList({
   groups,
   highlightedRelease = "",
-  nyaaBaseUrl = "https://nyaa.si",
+  nyaaBaseUrl = "",
   showTorrentActions = false,
   dimmed = false,
   emptyMessage = "No torrents found.",
@@ -253,7 +256,7 @@ export function TorrentGroupsList({
                   <span className="text-sky-300">Leech {g.leechers}</span>
                   <span>Done {g.completed}</span>
                   <span>Published: {fmtDate(g.publishedAt)}</span>
-                  {g.nyaaId > 0 && <span>Nyaa #{g.nyaaId}</span>}
+                  {g.nyaaId > 0 && <span>Indexer #{g.nyaaId}</span>}
                 </div>
 
                 {g.infoHash && (
@@ -264,7 +267,7 @@ export function TorrentGroupsList({
               </div>
 
               <div className="flex flex-wrap gap-2 md:shrink-0 md:justify-end">
-                {showTorrentActions && g.nyaaId > 0 && (
+                {showTorrentActions && g.nyaaId > 0 && nyaaBaseUrl && (
                   <a
                     href={`${nyaaBaseUrl}/view/${g.nyaaId}`}
                     target="_blank"
@@ -272,7 +275,7 @@ export function TorrentGroupsList({
                     className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs text-slate-200 hover:border-slate-500"
                   >
                     <ExternalLink className="h-3.5 w-3.5" />
-                    Nyaa
+                    Indexer
                   </a>
                 )}
                 <button

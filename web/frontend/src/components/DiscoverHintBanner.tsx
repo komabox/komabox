@@ -1,3 +1,6 @@
+// Copyright 2026 The Komabox Authors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 import { Info, X } from "lucide-react";
 
 interface DiscoverHintBannerProps {
@@ -16,7 +19,7 @@ export function DiscoverHintBanner({ queryTitle, onDismiss }: DiscoverHintBanner
         <p className="leading-relaxed">
           Showing torrents already cached from recent browse results. Use{" "}
           <span className="font-semibold text-indigo-200">Discover</span> below to search{" "}
-          <span className="font-mono text-slate-200">nyaa.si</span>
+          the configured indexer
           {queryTitle ? (
             <>
               {" "}

@@ -1,3 +1,6 @@
+// Copyright 2026 The Komabox Authors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 import { useState } from "react";
 import { RefreshCw, Trash2 } from "lucide-react";
 import { useApp } from "../context/AppContext";
@@ -154,10 +157,10 @@ export function StoragePage() {
 
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
           {[
-            ["Known Nyaa Torrents", st?.torrentsCount || 0],
+            ["Known Indexer Torrents", st?.torrentsCount || 0],
             ["Cached .torrent Blobs", st?.metainfoCount || 0],
             ["Parsed File Entries", st?.torrentFilesCount || 0],
-            ["Nyaa Query Cache", st?.nyaaQueryCacheCount || 0],
+            ["Indexer Query Cache", st?.nyaaQueryCacheCount || 0],
             ["AniList Metadata Cache", st?.metadataCacheCount || 0],
             ["Debrid Metadata Cache", st?.debridCacheCount || 0],
           ].map(([label, value]) => (
@@ -170,7 +173,7 @@ export function StoragePage() {
 
         <div className="flex flex-wrap gap-2 pt-1">
           {[
-            { scope: "nyaa", label: "Purge Nyaa Query Cache", danger: false },
+            { scope: "nyaa", label: "Purge Indexer Query Cache", danger: false },
             { scope: "metadata", label: "Purge AniList Cache", danger: false },
             { scope: "debrid", label: "Purge Debrid Cache", danger: false },
             { scope: "p2p_cache", label: "Evict Unpinned Torrents", danger: true },

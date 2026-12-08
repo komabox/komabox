@@ -1,3 +1,6 @@
+// Copyright 2026 The Komabox Authors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 export function fmtBytes(n?: number): string {
   if (!n || n <= 0) return "0 B";
   const units = ["B", "KiB", "MiB", "GiB", "TiB"];

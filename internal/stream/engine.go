@@ -1,3 +1,6 @@
+// Copyright 2026 The Komabox Authors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 // Package stream coordinates Debrid, P2P, archive streaming, grace-window timeouts, and PNG placeholders.
 package stream
 

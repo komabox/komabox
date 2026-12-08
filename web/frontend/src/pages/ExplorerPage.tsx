@@ -1,3 +1,6 @@
+// Copyright 2026 The Komabox Authors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Copy, Play } from "lucide-react";
@@ -147,7 +150,7 @@ export function ExplorerPage() {
           >
             <option value="healthz">GET /healthz — Service health &amp; storage mode</option>
             <option value="browse">GET /api/v1/browse — Browse grouped manga series</option>
-            <option value="search">GET /api/v1/search — Search Nyaa &amp; group series</option>
+            <option value="search">GET /api/v1/search — Search indexer &amp; group series</option>
             <option value="manga">GET /api/v1/manga/&#123;seriesId&#125; — Series metadata detail</option>
             <option value="releases">
               GET /api/v1/manga/&#123;seriesId&#125;/releases — Expanded releases
@@ -258,7 +261,7 @@ export function ExplorerPage() {
             )}
             {visibleParams.includes("discover") && (
               <label className="flex flex-col gap-1 text-xs text-slate-400">
-                Nyaa Discover (discover)
+                Indexer Discover (discover)
                 <select
                   value={discover}
                   onChange={(e) => setParam("discover", e.target.value)}

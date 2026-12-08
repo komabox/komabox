@@ -1,3 +1,6 @@
+// Copyright 2026 The Komabox Authors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 import { useEffect, useState, type ReactNode } from "react";
 import { RefreshCw, Search } from "lucide-react";
 import { fetchHealthz } from "../lib/api";
@@ -53,7 +56,7 @@ export function SeriesTorrentsCard({
   renderFileActions,
   extraControls,
 }: SeriesTorrentsCardProps) {
-  const [nyaaBaseUrl, setNyaaBaseUrl] = useState("https://nyaa.si");
+  const [nyaaBaseUrl, setNyaaBaseUrl] = useState("");
   const [defaultCategory, setDefaultCategory] = useState("");
   const [discoverSort, setDiscoverSort] = useState<DiscoverSort>("seeders");
 
@@ -134,7 +137,7 @@ export function SeriesTorrentsCard({
                 value={discoverSort}
                 onChange={(e) => setDiscoverSort(e.target.value as DiscoverSort)}
                 disabled={loading || discovering}
-                aria-label="Nyaa discovery sort order"
+                aria-label="Indexer discovery sort order"
                 className="bg-transparent py-1 pl-2 pr-1 text-indigo-200 outline-none disabled:opacity-50"
               >
                 <option value="seeders" className="bg-slate-900 text-slate-200">
@@ -150,8 +153,8 @@ export function SeriesTorrentsCard({
                 disabled={loading || discovering}
                 title={
                   discoverQuery
-                    ? `Search nyaa.si (${discoverSort}) using "${discoverQuery}"`
-                    : `Search nyaa.si (${discoverSort})`
+                    ? `Search the indexer (${discoverSort}) using "${discoverQuery}"`
+                    : `Search the indexer (${discoverSort})`
                 }
                 className="inline-flex items-center gap-1 border-l border-indigo-500/40 bg-indigo-600/80 px-2.5 py-1 font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
               >

@@ -1,3 +1,6 @@
+// Copyright 2026 The Komabox Authors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 import { ExternalLink } from "lucide-react";
 import { cleanDescription } from "../lib/format";
 import type { SeriesDetail } from "../types/api";
@@ -66,7 +69,7 @@ export function SeriesDetailCard({
                     : "bg-amber-500/20 text-amber-300"
                 }`}
               >
-                {detail.matched ? "AniList Matched" : "Nyaa Fallback"}
+                {detail.matched ? "AniList Matched" : "Indexer Fallback"}
               </span>
               {showAdminBadges && detail.manualOverride && (
                 <span className="rounded-full bg-sky-500/20 px-2.5 py-0.5 text-xs text-sky-300">

@@ -1,3 +1,6 @@
+// Copyright 2026 The Komabox Authors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 // Package catalog orchestrates Nyaa browse/search, series grouping, AniList enrichment, and lazy release expansion.
 package catalog
 
@@ -198,7 +201,7 @@ func ParseSeriesID(seriesID string) (anilistID int, nyaaNormKey string, err erro
 		slug := strings.TrimPrefix(s, "nyaa:")
 		norm := nyaa.NormalizeTitle(strings.ReplaceAll(slug, "-", " "))
 		if norm == "" {
-			return 0, "", fmt.Errorf("invalid nyaa seriesId %q", seriesID)
+			return 0, "", fmt.Errorf("invalid indexer seriesId %q", seriesID)
 		}
 		return 0, norm, nil
 	}

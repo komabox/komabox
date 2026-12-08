@@ -1,3 +1,6 @@
+// Copyright 2026 The Komabox Authors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 // Package api implements the HTTP router, authentication middleware, Admin API, repo host, and REST handlers for Komabox.
 package api
 

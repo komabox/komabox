@@ -1,3 +1,6 @@
+// Copyright 2026 The Komabox Authors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 package nyaa
 
 import (
@@ -42,7 +45,7 @@ const sampleHTML = `<!doctype html>
 </html>`
 
 const sampleRSS = `<?xml version="1.0" encoding="UTF-8"?>
-<rss version="2.0" xmlns:nyaa="https://nyaa.si/xmlns/nyaa">
+<rss version="2.0" xmlns:nyaa="https://example.test/xmlns/nyaa">
 	<channel>
 		<item>
 			<title>[ScanTeam] Fallback Anthology Ch. 003</title>

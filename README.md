@@ -1,13 +1,13 @@
 # Komabox
 
-Self-hosted Nyaa-first manga torrent aggregation and streaming server written in Go, supporting **TorBox Debrid** (HTTP `Range` streaming) and **embedded P2P BitTorrent** (selective per-file & piece-prioritized streaming), exposed to **Mihon**, **Aidoku**, and **Paperback 0.9** with an embedded Web Admin Dashboard.
+Self-hosted manga torrent aggregation and streaming server written in Go, supporting **TorBox Debrid** (HTTP `Range` streaming) and **embedded P2P BitTorrent** (selective per-file & piece-prioritized streaming), exposed to **Mihon**, **Aidoku**, and **Paperback 0.9** with an embedded Web Admin Dashboard. The torrent indexer is configurable, so Komabox works with any compatible mirror.
 
 ## Features
 
-- **Nyaa-first Discovery**: HTML scraper (`3_0`–`3_3`, `id` / `seeders` / `leechers` / `downloads`) with RSS fallback, lazy `.torrent` bencode inspection (splits multi-volume batches immediately without downloading payloads), and AniList GraphQL enrichment + manual mapping overrides. Searches query Nyaa torrent titles directly (use romaji, Japanese, or foreign keywords for Raw/Non-English releases, or browse without a query), while AniList matching and cached release grouping cover English, Romaji, Native, and Synonym titles.
+- **Configurable Indexer Discovery**: Nyaa-compatible HTML scraper (`3_0`–`3_3`, `id` / `seeders` / `leechers` / `downloads`) with RSS fallback, lazy `.torrent` bencode inspection (splits multi-volume batches immediately without downloading payloads), and AniList GraphQL enrichment + manual mapping overrides. Searches query the configured mirror's torrent titles directly (use romaji, Japanese, or foreign keywords for Raw/Non-English releases, or browse without a query), while AniList matching and cached release grouping cover English, Romaji, Native, and Synonym titles.
 - **Debrid & Selective P2P Streaming**: Provider-agnostic `DebridClient` (`TorBox` v1) + `anacrolix/torrent` with tail-piece prioritization for `.cbz`/`.zip`, pure-Go `.cbr`/`.rar` (`rardecode/v2`), loose image directories, and a 6s grace window with live PNG status placeholders.
 - **Unified Torrent Storage**: One managed `torrents/` library with real-disk quota accounting. Storage limit `0` means unlimited (nothing auto-deleted); otherwise least-recently-used unpinned torrents are evicted. Pin any torrent to exempt it, adopted folders/`.torrent` files are added via explicit Rescan & Adopt, and a separate bounded Debrid RAR cache lives under `data/debrid`.
-- **Embedded Web Admin UI**: React SPA at `/` with Downloads & Queue, Catalog Browse & Reader, API Explorer, Mappings, Storage & Cache, and Settings & Extensions (runtime-configurable Nyaa mirror, TorBox API key, P2P limits, uncached policy, and Home browse order).
+- **Embedded Web Admin UI**: React SPA at `/` with Downloads & Queue, Catalog Browse & Reader, API Explorer, Mappings, Storage & Cache, and Settings & Extensions (runtime-configurable indexer mirror, TorBox API key, P2P limits, uncached policy, and Home browse order).
 - **Modular Extension Builders**: Isolated Docker Compose profiles for Mihon (`--profile mihon`), Aidoku (`--profile aidoku`), Paperback 0.9 (`--profile paperback`), or `--profile all`. Self-hosted `/repo/{client}` routes auto-detect the request scheme/host (including `X-Forwarded-Proto`), and all clients allow editing the server URL directly in extension settings.
 
 ## Quick Start
@@ -131,3 +131,20 @@ You do **not** need the Docker `chown` step for local runs.
 CGO_ENABLED=0 go test -count=1 ./...
 CGO_ENABLED=0 go build ./...
 ```
+
+## Responsible Use
+
+Komabox is a self-hosted tool. It does not host, bundle, or distribute any manga, torrents, or other copyrighted content — it only indexes and streams files that you point it at.
+
+- **You are responsible for the content you index and access.** Use Komabox only for material you have the right to download, stream, or archive.
+- Respect the terms of service of any indexer, tracker, or Debrid provider you configure.
+- Do not operate a public instance that indexes or serves content you do not have rights to.
+- You choose which indexer mirror to configure; no content source is bundled with this project.
+
+## License
+
+Licensed under the **GNU Affero General Public License v3.0 (AGPL-3.0-or-later)**. See [LICENSE](LICENSE) for the full text.
+
+Copyright 2026 The Komabox Authors
+
+The Komabox name and logo are not licensed for use by third parties except as permitted under Section 7(e) of the GNU Affero General Public License v3.0.

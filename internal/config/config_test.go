@@ -1,3 +1,6 @@
+// Copyright 2026 The Komabox Authors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 package config
 
 import (
@@ -27,7 +30,7 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.DebridCacheDir() != filepath.Join("./data", "debrid") {
 		t.Fatalf("expected default DebridCacheDir, got %q", cfg.DebridCacheDir())
 	}
-	if cfg.NyaaURL != "https://nyaa.si" || cfg.AniListURL != "https://graphql.anilist.co" || cfg.TorBoxURL != "https://api.torbox.app" {
+	if cfg.NyaaURL != "" || cfg.AniListURL != "https://graphql.anilist.co" || cfg.TorBoxURL != "https://api.torbox.app" {
 		t.Fatalf("unexpected default provider URLs: nyaa=%q anilist=%q torbox=%q", cfg.NyaaURL, cfg.AniListURL, cfg.TorBoxURL)
 	}
 	if cfg.DefaultUncachedPolicy != UncachedPolicyP2P {

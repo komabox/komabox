@@ -1,3 +1,6 @@
+// Copyright 2026 The Komabox Authors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 // Package nyaa implements Nyaa HTML/RSS search and browse clients, .torrent bencode inspection, and release title parsing.
 package nyaa
 

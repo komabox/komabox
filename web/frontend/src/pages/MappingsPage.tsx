@@ -1,3 +1,6 @@
+// Copyright 2026 The Komabox Authors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 import { useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Search } from "lucide-react";
@@ -98,7 +101,7 @@ export function MappingsPage() {
       <div>
         <h2 className="text-xl font-bold text-slate-100">Catalog &amp; Mappings</h2>
         <p className="text-xs text-slate-400">
-          Override automatic Nyaa-to-AniList matching and assign custom covers
+          Override automatic indexer-to-AniList matching and assign custom covers
         </p>
       </div>
 
@@ -110,7 +113,7 @@ export function MappingsPage() {
             type="text"
             value={normTitle}
             onChange={(e) => setNormTitle(e.target.value)}
-            placeholder="Normalized Nyaa key (e.g. sample series)"
+            placeholder="Normalized indexer key (e.g. sample series)"
             className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-indigo-500"
           />
           <input

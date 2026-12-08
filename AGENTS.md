@@ -4,7 +4,7 @@ Guidance for coding agents working in the **Komabox** repository (`github.com/er
 
 ## Architecture Overview
 
-Komabox is a self-hosted **Nyaa-first manga torrent aggregation and streaming server** written in pure **Go (`go 1.27.0`, `CGO_ENABLED=0`)** with Debrid (`TorBox` v1) and embedded P2P BitTorrent (`anacrolix/torrent`) streaming, exposed via thin client extensions for **Mihon**, **Aidoku**, and **Paperback 0.9** plus an embedded Web Admin Dashboard.
+Komabox is a self-hosted **manga torrent aggregation and streaming server** written in pure **Go (`go 1.27.0`, `CGO_ENABLED=0`)** with Debrid (`TorBox` v1) and embedded P2P BitTorrent (`anacrolix/torrent`) streaming, exposed via thin client extensions for **Mihon**, **Aidoku**, and **Paperback 0.9** plus an embedded Web Admin Dashboard.
 
 - **Go Backend (`cmd/server`, `internal/`, `web/`):**
   - `cmd/server` — Main HTTP server (`net/http` mux), SQLite store initialization, startup stale-record prune, P2P maintenance loop, and graceful shutdown.

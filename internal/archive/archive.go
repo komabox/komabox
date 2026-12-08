@@ -1,3 +1,6 @@
+// Copyright 2026 The Komabox Authors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 // Package archive provides unified page streaming over CBZ/ZIP (local, HTTP Range, P2P), CBR/RAR, and loose image folders.
 package archive
 

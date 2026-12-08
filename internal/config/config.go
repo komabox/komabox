@@ -1,3 +1,6 @@
+// Copyright 2026 The Komabox Authors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 // Package config loads static environment configuration and merges runtime overrides from SQLite.
 package config
 
@@ -96,7 +99,7 @@ func Load() Config {
 		RepoDir:               envOrDefault("KOMABOX_REPO_DIR", "./repo"),
 		AdminKey:              strings.TrimSpace(os.Getenv("KOMABOX_ADMIN_KEY")),
 		APIToken:              strings.TrimSpace(os.Getenv("KOMABOX_API_TOKEN")),
-		NyaaURL:               "https://nyaa.si",
+		NyaaURL:               "",
 		AniListURL:            "https://graphql.anilist.co",
 		TorBoxURL:             "https://api.torbox.app",
 		UserAgent:             "komabox/0.1",

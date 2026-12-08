@@ -1,3 +1,6 @@
+// Copyright 2026 The Komabox Authors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 import type { HealthzResponse } from "../types/api";
 
 const TOKEN_STORAGE_KEY = "komabox_token";

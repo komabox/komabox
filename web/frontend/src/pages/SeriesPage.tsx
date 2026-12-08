@@ -1,3 +1,6 @@
+// Copyright 2026 The Komabox Authors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { ArrowLeft, BookOpen, Link2, Terminal } from "lucide-react";
@@ -76,7 +79,7 @@ export function SeriesPage() {
         if (discoverSort) {
           setDiscovered(true);
           notify(
-            `Nyaa search (${discoverSort}) finished — ${nextReleases.length} release${nextReleases.length === 1 ? "" : "s"}`,
+            `Indexer search (${discoverSort}) finished — ${nextReleases.length} release${nextReleases.length === 1 ? "" : "s"}`,
             "info",
           );
         }

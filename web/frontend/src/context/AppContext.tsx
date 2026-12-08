@@ -1,3 +1,6 @@
+// Copyright 2026 The Komabox Authors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { ApiError, apiJSON, getStoredToken, setStoredToken, setUnauthorizedHandler } from "../lib/api";
 import type { AdminOverview } from "../types/api";

@@ -1,3 +1,6 @@
+// Copyright 2026 The Komabox Authors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 package nyaa
 
 import (
@@ -26,6 +29,8 @@ const (
 	maxTorrentFileBytes = 16 * 1024 * 1024
 )
 
+var errIndexerNotConfigured = errors.New("indexer URL is not configured; set it in Settings")
+
 // Client queries Nyaa HTML/RSS endpoints and fetches .torrent metainfo files.
 type Client struct {
 	mu        sync.RWMutex
@@ -34,11 +39,9 @@ type Client struct {
 	http      *http.Client
 }
 
-// NewClient constructs a Nyaa client targeting baseURL (defaults to https://nyaa.si).
+// NewClient constructs a Nyaa client targeting baseURL. The mirror must be
+// configured before searching; an empty baseURL fails with a clear error.
 func NewClient(baseURL, userAgent string, httpClient *http.Client) *Client {
-	if strings.TrimSpace(baseURL) == "" {
-		baseURL = "https://nyaa.si"
-	}
 	if strings.TrimSpace(userAgent) == "" {
 		userAgent = "komabox/0.1"
 	}
@@ -55,9 +58,6 @@ func NewClient(baseURL, userAgent string, httpClient *http.Client) *Client {
 // SetBaseURL updates the configured Nyaa mirror URL at runtime.
 func (c *Client) SetBaseURL(baseURL string) {
 	trimmed := strings.TrimRight(strings.TrimSpace(baseURL), "/")
-	if trimmed == "" {
-		trimmed = "https://nyaa.si"
-	}
 	c.mu.Lock()
 	c.baseURL = trimmed
 	c.mu.Unlock()
@@ -79,7 +79,7 @@ func (c *Client) Search(ctx context.Context, q SearchQuery) (SearchResult, error
 	rssRes, rssErr := c.SearchRSS(ctx, q)
 	if rssErr != nil {
 		slog.Error("nyaa search failed on both html and rss", "query", q.Query, "category", q.Category, "sort", q.Sort, "page", q.Page, "htmlErr", htmlErr, "rssErr", rssErr)
-		return SearchResult{}, fmt.Errorf("nyaa html (%v) and rss (%w) both failed", htmlErr, rssErr)
+		return SearchResult{}, fmt.Errorf("indexer html (%v) and rss (%w) both failed", htmlErr, rssErr)
 	}
 	return rssRes, nil
 }
@@ -102,6 +102,9 @@ func (c *Client) SearchHTML(ctx context.Context, q SearchQuery) (SearchResult, e
 	params.Set("p", strconv.Itoa(page))
 
 	base := c.getBaseURL()
+	if base == "" {
+		return SearchResult{}, errIndexerNotConfigured
+	}
 	endpoint := base + "/?" + params.Encode()
 	body, err := c.fetchBytes(ctx, endpoint, "text/html,application/xhtml+xml", maxHTMLBodyBytes)
 	if err != nil {
@@ -134,6 +137,9 @@ func (c *Client) SearchRSS(ctx context.Context, q SearchQuery) (SearchResult, er
 	params.Set("o", "desc")
 
 	base := c.getBaseURL()
+	if base == "" {
+		return SearchResult{}, errIndexerNotConfigured
+	}
 	endpoint := base + "/?" + params.Encode()
 	body, err := c.fetchBytes(ctx, endpoint, "application/rss+xml, application/xml, text/xml", maxHTMLBodyBytes)
 	if err != nil {
@@ -217,7 +223,7 @@ func (c *Client) resolveURL(raw string) string {
 func ParseHTML(body []byte, baseURL string) ([]Torrent, bool, error) {
 	doc, err := html.Parse(bytes.NewReader(body))
 	if err != nil {
-		return nil, false, fmt.Errorf("parse nyaa html: %w", err)
+		return nil, false, fmt.Errorf("parse indexer html: %w", err)
 	}
 
 	table := findFirstElement(doc, func(n *html.Node) bool {
@@ -227,7 +233,7 @@ func ParseHTML(body []byte, baseURL string) ([]Torrent, bool, error) {
 		if bytes.Contains(bytes.ToLower(body), []byte("no results found")) {
 			return nil, false, nil
 		}
-		return nil, false, errors.New("nyaa torrent-list table not found in html")
+		return nil, false, errors.New("indexer torrent-list table not found in html")
 	}
 
 	tbody := findFirstElement(table, func(n *html.Node) bool {
@@ -392,7 +398,7 @@ type rssItem struct {
 func ParseRSS(body []byte, baseURL, fallbackCategory string) ([]Torrent, error) {
 	var feed rssFeed
 	if err := xml.Unmarshal(body, &feed); err != nil {
-		return nil, fmt.Errorf("decode nyaa rss: %w", err)
+		return nil, fmt.Errorf("decode indexer rss: %w", err)
 	}
 
 	baseURL = strings.TrimRight(baseURL, "/")
@@ -440,7 +446,6 @@ func ParseRSS(body []byte, baseURL, fallbackCategory string) ([]Torrent, error) 
 func BuildMagnet(infoHash, title string) string {
 	v := url.Values{}
 	v.Set("dn", title)
-	v.Add("tr", "http://nyaa.tracker.wf:7777/announce")
 	v.Add("tr", "udp://open.stealth.si:80/announce")
 	v.Add("tr", "udp://tracker.opentrackr.org:1337/announce")
 	return "magnet:?xt=urn:btih:" + strings.ToLower(strings.TrimSpace(infoHash)) + "&" + v.Encode()

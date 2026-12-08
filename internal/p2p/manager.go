@@ -1,3 +1,6 @@
+// Copyright 2026 The Komabox Authors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 // Package p2p manages BitTorrent downloads, selective file/piece streaming, external library adoption, and storage-limit LRU eviction.
 package p2p
 

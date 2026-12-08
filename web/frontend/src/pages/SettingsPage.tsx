@@ -1,3 +1,6 @@
+// Copyright 2026 The Komabox Authors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Copy, Save } from "lucide-react";
 import { useApp } from "../context/AppContext";
@@ -182,12 +185,12 @@ export function SettingsPage() {
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
           <label className="flex flex-col gap-1 text-xs text-slate-400">
-            Nyaa Mirror URL
+            Indexer Mirror URL
             <input
               type="text"
               value={form.nyaaUrl}
               onChange={(e) => setForm({ ...form, nyaaUrl: e.target.value })}
-              placeholder="https://nyaa.si"
+              placeholder="https://your-indexer.example"
               className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-indigo-500"
             />
           </label>
@@ -218,7 +221,7 @@ export function SettingsPage() {
           </label>
 
           <label className="flex flex-col gap-1 text-xs text-slate-400">
-            Default Nyaa Category
+            Default Category
             <select
               value={form.defaultCategory}
               onChange={(e) => setForm({ ...form, defaultCategory: e.target.value })}

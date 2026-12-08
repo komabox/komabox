@@ -37,9 +37,96 @@ docker compose --profile paperback run --rm --build paperback-builder
 docker compose --profile all up --build -d
 ```
 
-## Local Development & Tests
+## Run Locally (without Docker)
+
+### Prerequisites
+
+- **Go 1.27+**
+- **Node.js 26+** with **pnpm** (only needed to build the embedded dashboard)
+- Optional: a TorBox API key for Debrid playback
+
+The Go server embeds the compiled dashboard from `web/dist` (`//go:embed`), so a fresh checkout must build the frontend before `go build`/`go run`.
+
+### 1. Configure environment
+
+The local server reads environment variables directly and **does not load `.env` automatically** (`.env` is for Docker Compose). Either export variables yourself or source the file:
+
+```sh
+cp .env.example .env
+
+# Option A: one-off environment
+KOMABOX_ADMIN_KEY=change-me CGO_ENABLED=0 go run ./cmd/server
+
+# Option B: export everything in .env for this shell
+set -a
+source .env
+set +a
+CGO_ENABLED=0 go run ./cmd/server
+```
+
+Useful local variables:
+
+| Variable | Default | Notes |
+| --- | --- | --- |
+| `KOMABOX_ADDR` | `:8080` | HTTP listen address. `KOMABOX_PORT` is Docker-only. |
+| `KOMABOX_DATA_DIR` | `./data` | SQLite DB, bolt piece-completion DB, and Debrid RAR cache. |
+| `KOMABOX_DB_PATH` | `./data/komabox.db` | Override the SQLite path independently. |
+| `KOMABOX_TORRENT_DIR` | `./torrents` | Single managed torrent library. |
+| `KOMABOX_REPO_DIR` | `./repo` | Generated extension repositories served at `/repo/...`. |
+| `KOMABOX_ADMIN_KEY` | unset | Protects `/admin/api/*` and the dashboard. Falls back to `KOMABOX_API_TOKEN` if unset. |
+| `KOMABOX_API_TOKEN` | unset | Protects `/api/v1/*`; the admin key is also accepted. |
+| `KOMABOX_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, or `error`. |
+
+Docker-only values in `.env` (`PUID`, `PGID`, `KOMABOX_PORT`, `EXTENSION_DEFAULT_URL`) are ignored by the local server.
+
+### 2. Build the embedded dashboard
+
+```sh
+pnpm --dir web/frontend install
+pnpm --dir web/frontend build
+```
+
+This writes `web/dist`, which is embedded into the Go binary. Re-run it after frontend changes.
+
+For active UI development, run Vite separately instead of rebuilding each time:
+
+```sh
+# Terminal 1: Go API server
+CGO_ENABLED=0 go run ./cmd/server
+
+# Terminal 2: Vite dev server (proxies /api, /admin, /healthz, /repo to :8080)
+pnpm --dir web/frontend dev
+```
+
+Open the Vite URL (usually `http://localhost:5173`) for the live UI, or `http://localhost:8080` for the built dashboard served by Go.
+
+### 3. Run the server
+
+```sh
+CGO_ENABLED=0 go run ./cmd/server
+```
+
+Komabox creates `data/` and `torrents/` automatically. Then:
+
+1. Open `http://localhost:8080`.
+2. Enter the admin key if you set one.
+3. Configure TorBox, the Nyaa mirror, storage limit, and seeding/P2P settings under **Settings & Extensions**.
+4. Add existing files to `torrents/` and use **Storage → Rescan & Adopt** to register them, or start reading from Browse to download on demand.
+
+### 4. Reset local state
+
+Stop the server, then delete runtime state as needed:
+
+```sh
+rm -rf data/       # SQLite DB, bolt piece-completion DB, and Debrid cache
+rm -rf torrents/   # only if you want to delete the torrent library
+```
+
+You do **not** need `PUID`/`PGID` or the Docker init service for local runs.
+
+### 5. Tests and build
 
 ```sh
 CGO_ENABLED=0 go test -count=1 ./...
-CGO_ENABLED=0 go run ./cmd/server
+CGO_ENABLED=0 go build ./...
 ```

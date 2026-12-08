@@ -181,17 +181,17 @@ export function MangaPage() {
           >
             <div className="flex items-center gap-2 text-sm font-semibold text-amber-200">
               <KeyRound className="h-4 w-4" />
-              API Token Required
+              Access Token Required
             </div>
             <p className="text-xs text-amber-200/80">
-              This Komabox server requires an API token. Enter your token to load manga and torrent details.
+              This Komabox server requires an access token. Enter your token to load manga and torrent details.
             </p>
             <div className="flex flex-wrap gap-2">
               <input
                 type="password"
                 value={tokenDraft}
                 onChange={(e) => setTokenDraft(e.target.value)}
-                placeholder="Enter KOMABOX_API_TOKEN"
+                placeholder="Enter KOMABOX_ACCESS_TOKEN"
                 className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-sm text-slate-100 outline-none focus:border-indigo-500"
               />
               <button
@@ -300,17 +300,17 @@ export function MangaReleaseRedirectPage() {
           >
             <div className="flex items-center gap-2 text-sm font-semibold text-amber-200">
               <KeyRound className="h-4 w-4" />
-              API Token Required
+              Access Token Required
             </div>
             <p className="text-xs text-slate-400">
-              Enter your Komabox API token to locate this chapter&apos;s series.
+              Enter your Komabox access token to locate this chapter&apos;s series.
             </p>
             <div className="flex gap-2">
               <input
                 type="password"
                 value={tokenDraft}
                 onChange={(e) => setTokenDraft(e.target.value)}
-                placeholder="Enter KOMABOX_API_TOKEN"
+                placeholder="Enter KOMABOX_ACCESS_TOKEN"
                 className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-sm text-slate-100 outline-none focus:border-indigo-500"
               />
               <button

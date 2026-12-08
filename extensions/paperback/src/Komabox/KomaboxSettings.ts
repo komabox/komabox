@@ -40,7 +40,7 @@ export class KomaboxSettingsForm extends Form {
           onValueChange: Application.Selector(this as KomaboxSettingsForm, "onServerUrlChange"),
         }),
         InputRow("apiToken", {
-          title: "API Token (Optional)",
+          title: "Access Token (Optional)",
           value: prefs.apiToken,
           onValueChange: Application.Selector(this as KomaboxSettingsForm, "onApiTokenChange"),
         }),

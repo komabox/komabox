@@ -104,7 +104,7 @@ func Load() Config {
 		TorrentDir:            envOrDefault("KOMABOX_TORRENT_DIR", "./torrents"),
 		RepoDir:               envOrDefault("KOMABOX_REPO_DIR", "./repo"),
 		AdminKey:              strings.TrimSpace(os.Getenv("KOMABOX_ADMIN_KEY")),
-		APIToken:              strings.TrimSpace(os.Getenv("KOMABOX_API_TOKEN")),
+		APIToken:              strings.TrimSpace(os.Getenv("KOMABOX_ACCESS_TOKEN")),
 		NyaaURL:               "",
 		AniListURL:            "https://graphql.anilist.co",
 		TorBoxURL:             "https://api.torbox.app",

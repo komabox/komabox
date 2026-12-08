@@ -17,7 +17,7 @@ cp .env.example .env
 docker compose up --build -d
 ```
 
-`.env` only holds bootstrap settings (`KOMABOX_PORT`, optional `KOMABOX_ADMIN_KEY`, optional `KOMABOX_API_TOKEN`, optional non-Docker `KOMABOX_TORRENT_DIR`, and Docker `PUID`/`PGID`). Runtime settings (TorBox API key, Nyaa mirror, storage limits, P2P limits, Home browse order, etc.) are configured in the Web Admin Dashboard under **Settings & Extensions**.
+`.env` only holds bootstrap settings (`KOMABOX_PORT`, optional `KOMABOX_ADMIN_KEY`, optional `KOMABOX_ACCESS_TOKEN`, optional non-Docker `KOMABOX_TORRENT_DIR`, and Docker `PUID`/`PGID`). Runtime settings (TorBox API key, Nyaa mirror, storage limits, P2P limits, Home browse order, etc.) are configured in the Web Admin Dashboard under **Settings & Extensions**.
 
 > [!NOTE]
 > In Linux, you may run into permission issue for the torrent directory if you want to access it. If so, set `PUID`/`PGID` in `.env` (default `65532`) to your host `id -u` / `id -g` and ensure `./torrents` and `komabox_data` are owned by the same UID.
@@ -74,8 +74,8 @@ Useful local variables:
 | `KOMABOX_DB_PATH` | `./data/komabox.db` | Override the SQLite path independently. |
 | `KOMABOX_TORRENT_DIR` | `./torrents` | Single managed torrent library. |
 | `KOMABOX_REPO_DIR` | `./repo` | Generated extension repositories served at `/repo/...`. |
-| `KOMABOX_ADMIN_KEY` | unset | Protects `/admin/api/*` and the dashboard. Falls back to `KOMABOX_API_TOKEN` if unset. |
-| `KOMABOX_API_TOKEN` | unset | Protects `/api/v1/*`; the admin key is also accepted. |
+| `KOMABOX_ADMIN_KEY` | unset | Protects `/admin/api/*` and the dashboard. Falls back to `KOMABOX_ACCESS_TOKEN` if unset. |
+| `KOMABOX_ACCESS_TOKEN` | unset | Protects `/api/v1/*`; the admin key is also accepted. |
 | `KOMABOX_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, or `error`. |
 
 Docker-only values in `.env` (`PUID`, `PGID`, `KOMABOX_PORT`, `EXTENSION_DEFAULT_URL`) are ignored by the local server.

@@ -359,14 +359,14 @@ export function SettingsPage() {
             Admin Key (KOMABOX_ADMIN_KEY)
             <div className="flex items-center justify-between rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-2 text-sm">
               <span className={meta?.hasAdminKey ? "text-emerald-300" : "text-slate-400"}>
-                {meta?.hasAdminKey ? "Enabled via environment" : "Not set (falls back to API token)"}
+                {meta?.hasAdminKey ? "Enabled via environment" : "Not set (falls back to access token)"}
               </span>
               <span className="text-[11px] text-slate-500">Set in .env</span>
             </div>
           </div>
 
           <div className="flex flex-col gap-1 text-xs text-slate-400">
-            Client API Token (KOMABOX_API_TOKEN)
+            Client Access Token (KOMABOX_ACCESS_TOKEN)
             <div className="flex items-center justify-between rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-2 text-sm">
               <span className={meta?.hasApiToken ? "text-emerald-300" : "text-slate-400"}>
                 {meta?.hasApiToken ? "Enabled via environment" : "Disabled (open access)"}

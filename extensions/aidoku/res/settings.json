@@ -13,7 +13,7 @@
       {
         "type": "text",
         "key": "api_token",
-        "title": "API Token",
+        "title": "Access Token",
         "placeholder": "Leave blank if auth disabled",
         "default": ""
       },

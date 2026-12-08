@@ -314,10 +314,10 @@ class Komabox : HttpSource(), ConfigurableSource {
 
         EditTextPreference(screen.context).apply {
             key = PREF_API_TOKEN
-            title = "API Token"
-            summary = "Bearer token if KOMABOX_API_TOKEN is enabled on the server"
+            title = "Access Token"
+            summary = "Bearer token if KOMABOX_ACCESS_TOKEN is enabled on the server"
             setDefaultValue("")
-            dialogTitle = "API Token"
+            dialogTitle = "Access Token"
         }.let(screen::addPreference)
 
         ListPreference(screen.context).apply {

@@ -15,7 +15,7 @@ func TestLoadDefaults(t *testing.T) {
 	t.Setenv("KOMABOX_DATA_DIR", "")
 	t.Setenv("KOMABOX_TORRENT_DIR", "")
 	t.Setenv("KOMABOX_ADMIN_KEY", "")
-	t.Setenv("KOMABOX_API_TOKEN", "")
+	t.Setenv("KOMABOX_ACCESS_TOKEN", "")
 
 	cfg := Load()
 	if cfg.Addr != ":8080" {
@@ -58,7 +58,7 @@ func TestLoadFromEnvAndApplySettings(t *testing.T) {
 	t.Setenv("KOMABOX_DATA_DIR", "/tmp/komabox-test")
 	t.Setenv("KOMABOX_TORRENT_DIR", "/tmp/komabox-torrents")
 	t.Setenv("KOMABOX_ADMIN_KEY", "admin-secret")
-	t.Setenv("KOMABOX_API_TOKEN", "secret-token")
+	t.Setenv("KOMABOX_ACCESS_TOKEN", "secret-token")
 
 	cfg := Load()
 	if cfg.DBPath != "/tmp/komabox-test/komabox.db" {
@@ -71,7 +71,7 @@ func TestLoadFromEnvAndApplySettings(t *testing.T) {
 		t.Fatalf("expected AdminKey from env, got %q", cfg.AdminKey)
 	}
 	if cfg.APIToken != "secret-token" {
-		t.Fatalf("expected API token from env, got %q", cfg.APIToken)
+		t.Fatalf("expected access token from env, got %q", cfg.APIToken)
 	}
 	if cfg.P2PSeedMaxDuration != 24*time.Hour {
 		t.Fatalf("expected 24h default seed duration, got %v", cfg.P2PSeedMaxDuration)

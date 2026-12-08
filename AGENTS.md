@@ -8,7 +8,7 @@ Komabox is a self-hosted **manga torrent aggregation and streaming server** writ
 
 - **Go Backend (`cmd/server`, `internal/`, `web/`):**
   - `cmd/server` — Main HTTP server (`net/http` mux), SQLite store initialization, startup stale-record prune, P2P maintenance loop, and graceful shutdown.
-  - `internal/config` — Bootstrap `KOMABOX_*` environment config (`KOMABOX_ADDR`, `KOMABOX_TORRENT_DIR`, `KOMABOX_ADMIN_KEY`, `KOMABOX_API_TOKEN`, container paths; `KOMABOX_PORT` in `compose.yml` controls host port exposure only) + hardcoded provider/default values + SQLite `settings` runtime overrides (`ApplySettings`).
+  - `internal/config` — Bootstrap `KOMABOX_*` environment config (`KOMABOX_ADDR`, `KOMABOX_TORRENT_DIR`, `KOMABOX_ADMIN_KEY`, `KOMABOX_ACCESS_TOKEN`, container paths; `KOMABOX_PORT` in `compose.yml` controls host port exposure only) + hardcoded provider/default values + SQLite `settings` runtime overrides (`ApplySettings`).
   - `internal/store` — Pure-Go SQLite (`modernc.org/sqlite`, WAL mode, `busy_timeout(5000)`, `foreign_keys(ON)`, `SetMaxOpenConns(1)`) managing `torrents`, `torrent_files`, `nyaa_query_cache`, `metadata_cache`, `title_mappings`, `debrid_cache`, `p2p_torrents`, and `settings`.
   - `internal/nyaa` — HTML search/browse scraper (`golang.org/x/net/html`, categories `3_0`–`3_3`, sorts `id`/`seeders`/`leechers`/`downloads`) with automatic RSS fallback, pure-Go `.torrent` bencode metainfo decoder (`DecodeMetainfo`), and release title parser (`ParseTitle`, `NormalizeTitle`).
   - `internal/metadata` — `MetadataEnricher` interface, AniList GraphQL client (`SearchManga`, `GetMangaByID`, `MatchTitle`), and Dice + token-overlap title matcher.
@@ -18,7 +18,7 @@ Komabox is a self-hosted **manga torrent aggregation and streaming server** writ
   - `internal/archive` — Unified `PageArchive` over local/P2P/HTTP-Range `.cbz`/`.zip` (`1 MiB` block LRU + in-flight dedup), pure-Go `.cbr`/`.rar` (`nwaples/rardecode/v2`), naturally sorted loose image directories, and an in-memory archive LRU cache.
   - `internal/placeholder` — Pure-Go `720x1080` PNG status page renderer for active transfers.
   - `internal/stream` — Coordinates local fast path, Debrid, P2P, `6s` async grace window, live PNG placeholder fallback, and per-request LRU touch.
-  - `internal/api` — `net/http` router, optional `KOMABOX_ADMIN_KEY` (admin-only) and `KOMABOX_API_TOKEN` (client API) auth middlewares, `/api/v1/*`, `/admin/api/*` (with live runtime config hot-reload), and `/repo/{client}/{path...}` host with request-derived `__BASE_URL__` substitution (`Host` + `X-Forwarded-Proto`).
+  - `internal/api` — `net/http` router, optional `KOMABOX_ADMIN_KEY` (admin-only) and `KOMABOX_ACCESS_TOKEN` (client API) auth middlewares, `/api/v1/*`, `/admin/api/*` (with live runtime config hot-reload), and `/repo/{client}/{path...}` host with request-derived `__BASE_URL__` substitution (`Host` + `X-Forwarded-Proto`).
   - `web` — Embedded (`//go:embed`) React SPA Web Admin Dashboard (`Downloads`, `Browse`, `Series`, `Reader`, `Explorer`, `Mappings`, `Storage`, `Settings & Extensions`).
 
 - **Client Extensions (`extensions/`) & Docker Builders (`deploy/`):**

@@ -341,6 +341,9 @@ func (e *Engine) resolveArchive(ctx context.Context, releaseToken, uncachedOverr
 				}
 			}
 			if resErr == nil {
+				if e.store != nil {
+					_ = e.store.RecordDebridDownload(ctx, payload.InfoHash, time.Now().UTC())
+				}
 				if !res.Ready {
 					slog.Info("stream queued on debrid, serving placeholder", "provider", e.debrid.ProviderName(), "infoHash", payload.InfoHash, "state", res.State, "progress", res.Progress)
 					return resolvedArchive{

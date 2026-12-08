@@ -13,6 +13,10 @@
       "name": "Home"
     },
     {
+      "id": "recent",
+      "name": "Recently Added"
+    },
+    {
       "id": "latest",
       "name": "Latest"
     },

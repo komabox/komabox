@@ -404,7 +404,7 @@ impl ListingProvider for Komabox {
 		let base = base_url();
 		let cat = nyaa_category();
 		let sort = match listing.id.as_str() {
-			"latest" | "seeders" | "leechers" | "downloads" => listing.id.as_str(),
+			"recent" | "latest" | "seeders" | "leechers" | "downloads" => listing.id.as_str(),
 			_ => "",
 		};
 		let url = build_browse_url(&base, "", &cat, sort, page);

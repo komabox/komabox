@@ -181,6 +181,9 @@ func (s *Server) serveBrowseOrSearch(w http.ResponseWriter, r *http.Request, que
 		rawSort = s.getConfig().DefaultBrowseOrder
 	}
 	sortKey := nyaa.NormalizeSort(rawSort)
+	if catalog.IsRecentSort(rawSort) {
+		sortKey = catalog.SortRecent
+	}
 
 	res, err := s.catalog.Browse(r.Context(), catalog.BrowseRequest{
 		Query:       query,

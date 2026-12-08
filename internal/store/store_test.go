@@ -392,3 +392,88 @@ func TestListTorrentsByFileNormalizedSeries(t *testing.T) {
 		t.Fatalf("unexpected ListTorrentsByFileNormalizedSeries: %+v err=%v", matched, err)
 	}
 }
+
+func TestRecentDownloadTorrentsOrderingAndAddedAt(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "recent-downloads.db"))
+	if err != nil {
+		t.Fatalf("Open failed: %v", err)
+	}
+	defer s.Close()
+
+	ctx := context.Background()
+	hP2POld := "1111111111111111111111111111111111111111"
+	hDebrid := "2222222222222222222222222222222222222222"
+	hP2PNew := "3333333333333333333333333333333333333333"
+	hMissing := "4444444444444444444444444444444444444444"
+	hUntouched := "5555555555555555555555555555555555555555"
+
+	if err := s.UpsertTorrents(ctx, []TorrentRecord{
+		{InfoHash: hP2POld, NyaaID: 3001, Title: "[GroupA] Alpha Tale Vol. 01"},
+		{InfoHash: hDebrid, NyaaID: 3002, Title: "[GroupA] Beta Tale Vol. 01"},
+		{InfoHash: hP2PNew, NyaaID: 3003, Title: "[GroupA] Gamma Tale Vol. 01"},
+		{InfoHash: hMissing, NyaaID: 3004, Title: "[GroupA] Missing Tale Vol. 01"},
+		{InfoHash: hUntouched, NyaaID: 3005, Title: "[GroupA] Untouched Tale Vol. 01"},
+	}); err != nil {
+		t.Fatalf("UpsertTorrents failed: %v", err)
+	}
+
+	// Insert oldest P2P torrent, then update it later with a newer LastAccessed; AddedAt must stay 100.
+	if err := s.UpsertP2PTorrent(ctx, P2PTorrentRecord{
+		InfoHash:     hP2POld,
+		State:        "downloading",
+		AddedAt:      100,
+		LastAccessed: 100,
+	}); err != nil {
+		t.Fatalf("UpsertP2PTorrent old failed: %v", err)
+	}
+	if err := s.UpsertP2PTorrent(ctx, P2PTorrentRecord{
+		InfoHash:     hP2POld,
+		State:        "seeding",
+		LastAccessed: 999,
+		CompletedAt:  500,
+	}); err != nil {
+		t.Fatalf("UpsertP2PTorrent update failed: %v", err)
+	}
+	gotOld, err := s.GetP2PTorrent(ctx, hP2POld)
+	if err != nil || gotOld == nil || gotOld.AddedAt != 100 {
+		t.Fatalf("expected AddedAt=100 preserved on update, got %+v err=%v", gotOld, err)
+	}
+
+	// Record a Debrid download at t=200; a second call at t=900 must keep the original t=200.
+	if err := s.RecordDebridDownload(ctx, hDebrid, time.Unix(200, 0).UTC()); err != nil {
+		t.Fatalf("RecordDebridDownload failed: %v", err)
+	}
+	if err := s.RecordDebridDownload(ctx, hDebrid, time.Unix(900, 0).UTC()); err != nil {
+		t.Fatalf("RecordDebridDownload second call failed: %v", err)
+	}
+
+	// Insert newest P2P torrent without explicit AddedAt (falls back to LastAccessed=300).
+	if err := s.UpsertP2PTorrent(ctx, P2PTorrentRecord{
+		InfoHash:     hP2PNew,
+		State:        "downloading",
+		LastAccessed: 300,
+	}); err != nil {
+		t.Fatalf("UpsertP2PTorrent new failed: %v", err)
+	}
+
+	// Missing P2P torrent should be excluded.
+	if err := s.UpsertP2PTorrent(ctx, P2PTorrentRecord{
+		InfoHash:     hMissing,
+		State:        "missing",
+		AddedAt:      400,
+		LastAccessed: 400,
+	}); err != nil {
+		t.Fatalf("UpsertP2PTorrent missing failed: %v", err)
+	}
+
+	recent, err := s.ListRecentDownloadTorrents(ctx)
+	if err != nil {
+		t.Fatalf("ListRecentDownloadTorrents failed: %v", err)
+	}
+	if len(recent) != 3 {
+		t.Fatalf("expected 3 recent download torrents, got %d: %+v", len(recent), recent)
+	}
+	if recent[0].InfoHash != hP2PNew || recent[1].InfoHash != hDebrid || recent[2].InfoHash != hP2POld {
+		t.Fatalf("unexpected order: got [%s, %s, %s]", recent[0].InfoHash, recent[1].InfoHash, recent[2].InfoHash)
+	}
+}

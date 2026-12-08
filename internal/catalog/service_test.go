@@ -901,3 +901,94 @@ func TestMultiSeriesWeeklyPackExpansionAndCrossSeriesMatching(t *testing.T) {
 		t.Fatalf("unexpected al:777 releases from pack: %+v", betaReleases)
 	}
 }
+
+func TestBrowseRecentDownloads(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "recent-browse.db"))
+	if err != nil {
+		t.Fatalf("Open store failed: %v", err)
+	}
+	defer st.Close()
+
+	ctx := context.Background()
+	nyaaCalls := 0
+	httpClient := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			nyaaCalls++
+			return &http.Response{StatusCode: 500, Body: io.NopCloser(bytes.NewBufferString("unexpected"))}, nil
+		}),
+	}
+	nyaaClient := nyaa.NewClient("https://mirror.example.test", "komabox-test/0.1", httpClient)
+	svc := NewService(st, nyaaClient, nil)
+
+	// Seed 14 distinct series + 1 older duplicate volume of the newest series.
+	var torrents []store.TorrentRecord
+	for i := 1; i <= 14; i++ {
+		hash := fmt.Sprintf("%040x", i)
+		torrents = append(torrents, store.TorrentRecord{
+			InfoHash: hash,
+			NyaaID:   int64(4000 + i),
+			Title:    fmt.Sprintf("[GroupA] Synthetic Series %02d Vol. 01 (CBZ)", i),
+			Category: nyaa.CategoryEnglish,
+		})
+	}
+	dupHash := fmt.Sprintf("%040x", 99)
+	torrents = append(torrents, store.TorrentRecord{
+		InfoHash: dupHash,
+		NyaaID:   4099,
+		Title:    "[GroupA] Synthetic Series 14 Vol. 02 (CBZ)",
+		Category: nyaa.CategoryEnglish,
+	})
+	if err := st.UpsertTorrents(ctx, torrents); err != nil {
+		t.Fatalf("UpsertTorrents failed: %v", err)
+	}
+
+	// Series 1..13 added via P2P at t=10..130; Series 14 Vol. 01 added via Debrid at t=5, Vol. 02 via P2P at t=200.
+	for i := 1; i <= 13; i++ {
+		if err := st.UpsertP2PTorrent(ctx, store.P2PTorrentRecord{
+			InfoHash:     fmt.Sprintf("%040x", i),
+			State:        "seeding",
+			AddedAt:      int64(i * 10),
+			LastAccessed: int64(i * 10),
+		}); err != nil {
+			t.Fatalf("UpsertP2PTorrent %d failed: %v", i, err)
+		}
+	}
+	if err := st.RecordDebridDownload(ctx, fmt.Sprintf("%040x", 14), time.Unix(5, 0).UTC()); err != nil {
+		t.Fatalf("RecordDebridDownload failed: %v", err)
+	}
+	if err := st.UpsertP2PTorrent(ctx, store.P2PTorrentRecord{
+		InfoHash:     dupHash,
+		State:        "downloading",
+		AddedAt:      200,
+		LastAccessed: 200,
+	}); err != nil {
+		t.Fatalf("UpsertP2PTorrent dup failed: %v", err)
+	}
+
+	p1, err := svc.Browse(ctx, BrowseRequest{Sort: SortRecent, Page: 1})
+	if err != nil {
+		t.Fatalf("Browse recent page 1 failed: %v", err)
+	}
+	if nyaaCalls != 0 {
+		t.Fatalf("expected zero Nyaa calls for recent browse, got %d", nyaaCalls)
+	}
+	if p1.Source != "local" || !p1.HasNextPage || len(p1.Items) != browsePageSize {
+		t.Fatalf("unexpected page 1 result: source=%q hasNext=%v len=%d", p1.Source, p1.HasNextPage, len(p1.Items))
+	}
+	// Newest first: Series 14 (t=200), then Series 13 (t=130) .. Series 3 (t=30).
+	if p1.Items[0].Title != "Synthetic Series 14" || p1.Items[1].Title != "Synthetic Series 13" {
+		t.Fatalf("unexpected page 1 ordering: [0]=%q [1]=%q", p1.Items[0].Title, p1.Items[1].Title)
+	}
+
+	// Page 2 should have Series 2 (t=20) and Series 1 (t=10), without duplicating Series 14 (t=5).
+	p2, err := svc.Browse(ctx, BrowseRequest{Sort: SortRecent, Page: 2})
+	if err != nil {
+		t.Fatalf("Browse recent page 2 failed: %v", err)
+	}
+	if p2.HasNextPage || len(p2.Items) != 2 {
+		t.Fatalf("unexpected page 2 result: hasNext=%v len=%d items=%+v", p2.HasNextPage, len(p2.Items), p2.Items)
+	}
+	if p2.Items[0].Title != "Synthetic Series 02" || p2.Items[1].Title != "Synthetic Series 01" {
+		t.Fatalf("unexpected page 2 ordering: [0]=%q [1]=%q", p2.Items[0].Title, p2.Items[1].Title)
+	}
+}

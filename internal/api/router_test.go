@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/eridil3/komabox/internal/catalog"
 	"github.com/eridil3/komabox/internal/config"
@@ -606,5 +607,67 @@ func TestDefaultCategoryFallback(t *testing.T) {
 	}
 	if len(allRelResp.Releases) != 2 {
 		t.Fatalf("expected 2 releases with explicit category=3_0, got %+v", allRelResp.Releases)
+	}
+}
+
+func TestBrowseRecentSortRoute(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "recent-api.db"))
+	if err != nil {
+		t.Fatalf("Open store failed: %v", err)
+	}
+	defer st.Close()
+
+	ctx := context.Background()
+	h1 := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	h2 := "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	if err := st.UpsertTorrents(ctx, []store.TorrentRecord{
+		{InfoHash: h1, NyaaID: 601, Title: "[GroupA] Older Series Vol. 01 (CBZ)", Category: nyaa.CategoryEnglish},
+		{InfoHash: h2, NyaaID: 602, Title: "[GroupA] Newer Series Vol. 01 (CBZ)", Category: nyaa.CategoryRaw},
+	}); err != nil {
+		t.Fatalf("UpsertTorrents failed: %v", err)
+	}
+	if err := st.UpsertP2PTorrent(ctx, store.P2PTorrentRecord{
+		InfoHash:     h1,
+		State:        "seeding",
+		AddedAt:      100,
+		LastAccessed: 100,
+	}); err != nil {
+		t.Fatalf("UpsertP2PTorrent failed: %v", err)
+	}
+	if err := st.RecordDebridDownload(ctx, h2, time.Unix(200, 0).UTC()); err != nil {
+		t.Fatalf("RecordDebridDownload failed: %v", err)
+	}
+
+	nyaaCalls := 0
+	httpClient := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			nyaaCalls++
+			return &http.Response{StatusCode: 500, Body: io.NopCloser(bytes.NewBufferString("unexpected"))}, nil
+		}),
+	}
+	nyaaClient := nyaa.NewClient("https://mirror.example.test", "komabox-test/0.1", httpClient)
+	cat := catalog.NewService(st, nyaaClient, nil)
+	router := NewRouter(config.Load(), st, cat, nil)
+
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/browse?sort=recent&page=1", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on recent browse, got %d body=%s", rec.Code, rec.Body.String())
+	}
+	if nyaaCalls != 0 {
+		t.Fatalf("expected zero upstream Nyaa requests for sort=recent, got %d", nyaaCalls)
+	}
+
+	var resp struct {
+		Source string `json:"source"`
+		Items  []struct {
+			Title string `json:"title"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("unmarshal recent browse: %v", err)
+	}
+	if resp.Source != "local" || len(resp.Items) != 2 || resp.Items[0].Title != "Newer Series" || resp.Items[1].Title != "Older Series" {
+		t.Fatalf("unexpected recent browse response: %+v", resp)
 	}
 }

@@ -172,6 +172,22 @@ func TestStreamEngineDebridRangeAndP2PPlaceholder(t *testing.T) {
 	if _, err := png.Decode(bytes.NewReader(readyPhBytes)); err != nil {
 		t.Fatalf("invalid ready status PNG: %v", err)
 	}
+
+	// Verify Debrid stream resolution recorded the torrent in recent downloads.
+	if err := st.UpsertTorrents(context.Background(), []store.TorrentRecord{{
+		InfoHash: "1111111111111111111111111111111111111111",
+		NyaaID:   9001,
+		Title:    "Sample Series v01.cbz",
+	}}); err != nil {
+		t.Fatalf("UpsertTorrents failed: %v", err)
+	}
+	recent, err := st.ListRecentDownloadTorrents(context.Background())
+	if err != nil {
+		t.Fatalf("ListRecentDownloadTorrents failed: %v", err)
+	}
+	if len(recent) != 1 || recent[0].InfoHash != "1111111111111111111111111111111111111111" {
+		t.Fatalf("expected cached debrid torrent to be recorded in recent downloads, got %+v", recent)
+	}
 	blankPage1RC, blankPage1Name, blankPage1CT, blankPage1Flag, err := eng.OpenPage(context.Background(), tokCachedNonce, 1, "")
 	if err != nil || !blankPage1Flag || blankPage1Name != "blank.png" || blankPage1CT != "image/png" {
 		t.Fatalf("expected blank PNG on nonce token page 1, name=%q ct=%q ph=%v err=%v", blankPage1Name, blankPage1CT, blankPage1Flag, err)

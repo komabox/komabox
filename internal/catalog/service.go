@@ -29,7 +29,20 @@ const (
 	maxBrowseNyaaPages  = 25
 	maxReleaseTorrents  = 25
 	recentTorrentWindow = 400
+
+	// SortRecent lists series that have been downloaded/cached locally or triggered via Debrid, newest first.
+	SortRecent = "recent"
 )
+
+// IsRecentSort reports whether a sort parameter selects the Recently Added local/debrid listing.
+func IsRecentSort(raw string) bool {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case SortRecent, "recently_added", "recently-added":
+		return true
+	default:
+		return false
+	}
+}
 
 // Service coordinates Nyaa discovery, series grouping, AniList enrichment, and release expansion.
 type Service struct {
@@ -77,15 +90,39 @@ func (s *Service) Browse(ctx context.Context, req BrowseRequest) (BrowseResult, 
 	if page < 1 {
 		page = 1
 	}
+	q := strings.TrimSpace(req.Query)
+	if IsRecentSort(req.Sort) {
+		return s.browseRecent(ctx, q, page)
+	}
 	cat := nyaa.NormalizeCategory(req.Category)
 	sortKey := nyaa.NormalizeSort(req.Sort)
-	q := strings.TrimSpace(req.Query)
 
 	window, hasNext, source, err := s.loadBrowsePageWindow(ctx, q, cat, sortKey, page)
 	if err != nil {
 		return BrowseResult{}, err
 	}
 
+	items, orderedKeys := s.groupParsedTorrents(ctx, window)
+
+	if len(orderedKeys) > 0 {
+		now := s.nowFn()
+		if q == "" {
+			_ = s.store.MarkSeriesBrowsed(ctx, orderedKeys, now)
+		} else {
+			_ = s.store.MarkSeriesSearched(ctx, orderedKeys, now)
+		}
+	}
+
+	slog.Debug("catalog browse", "query", q, "category", cat, "sort", sortKey, "page", page, "items", len(items), "hasNext", hasNext, "source", source)
+	return BrowseResult{
+		Items:       items,
+		Page:        page,
+		HasNextPage: hasNext,
+		Source:      source,
+	}, nil
+}
+
+func (s *Service) groupParsedTorrents(ctx context.Context, window []parsedTorrent) ([]SeriesSummary, []string) {
 	resolvedByNorm := make(map[string]resolvedSeries)
 	var orderedKeys []string
 	grouped := make(map[string]*SeriesSummary)
@@ -118,22 +155,46 @@ func (s *Service) Browse(ctx context.Context, req BrowseRequest) (BrowseResult, 
 	for _, k := range orderedKeys {
 		items = append(items, *grouped[k])
 	}
+	return items, orderedKeys
+}
 
-	if len(orderedKeys) > 0 {
-		now := s.nowFn()
-		if q == "" {
-			_ = s.store.MarkSeriesBrowsed(ctx, orderedKeys, now)
-		} else {
-			_ = s.store.MarkSeriesSearched(ctx, orderedKeys, now)
+func (s *Service) browseRecent(ctx context.Context, q string, targetPage int) (BrowseResult, error) {
+	recs, err := s.store.ListRecentDownloadTorrents(ctx)
+	if err != nil {
+		return BrowseResult{}, err
+	}
+	qLower := strings.ToLower(q)
+
+	normPage := make(map[string]int)
+	distinctCount := 0
+	var window []parsedTorrent
+	hasNext := false
+
+	for _, rec := range recs {
+		if qLower != "" && !strings.Contains(strings.ToLower(rec.Title), qLower) {
+			continue
+		}
+		pt := parseNormalizedTorrent(rec)
+		assignedPage, seen := normPage[pt.norm]
+		if !seen {
+			assignedPage = (distinctCount / browsePageSize) + 1
+			normPage[pt.norm] = assignedPage
+			distinctCount++
+		}
+		if assignedPage == targetPage {
+			window = append(window, pt)
+		} else if assignedPage > targetPage {
+			hasNext = true
 		}
 	}
 
-	slog.Debug("catalog browse", "query", q, "category", cat, "sort", sortKey, "page", page, "items", len(items), "hasNext", hasNext, "source", source)
+	items, _ := s.groupParsedTorrents(ctx, window)
+	slog.Debug("catalog browse recent", "query", q, "page", targetPage, "items", len(items), "hasNext", hasNext)
 	return BrowseResult{
 		Items:       items,
-		Page:        page,
+		Page:        targetPage,
 		HasNextPage: hasNext,
-		Source:      source,
+		Source:      "local",
 	}, nil
 }
 

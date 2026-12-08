@@ -36,10 +36,10 @@ const AVAILABILITY_RANK: Record<string, number> = {
 export type TorrentSortBy = "published" | "seeders" | "availability" | "size";
 
 export const TORRENT_SORT_OPTIONS: ReadonlyArray<{ value: TorrentSortBy; label: string }> = [
-  { value: "published", label: "Sort: Newest" },
-  { value: "seeders", label: "Sort: Seeders" },
-  { value: "availability", label: "Sort: Availability" },
-  { value: "size", label: "Sort: Size" },
+  { value: "published", label: "Newest" },
+  { value: "seeders", label: "Seeders" },
+  { value: "availability", label: "Availability" },
+  { value: "size", label: "Size" },
 ];
 
 export function TorrentSortSelect({
@@ -50,18 +50,21 @@ export function TorrentSortSelect({
   onChange: (value: TorrentSortBy) => void;
 }) {
   return (
-    <select
-      value={value}
-      onChange={(e) => onChange(e.target.value as TorrentSortBy)}
-      aria-label="Sort torrents"
-      className="rounded-md border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs text-slate-200 outline-none"
-    >
-      {TORRENT_SORT_OPTIONS.map((opt) => (
-        <option key={opt.value} value={opt.value}>
-          {opt.label}
-        </option>
-      ))}
-    </select>
+    <label className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs">
+      <span className="text-slate-400">Sort</span>
+      <select
+        value={value}
+        onChange={(e) => onChange(e.target.value as TorrentSortBy)}
+        aria-label="Sort torrents"
+        className="bg-transparent text-slate-200 outline-none"
+      >
+        {TORRENT_SORT_OPTIONS.map((opt) => (
+          <option key={opt.value} value={opt.value} className="bg-slate-900 text-slate-200">
+            {opt.label}
+          </option>
+        ))}
+      </select>
+    </label>
   );
 }
 
@@ -160,6 +163,154 @@ interface TorrentGroupsListProps {
   dimmed?: boolean;
   emptyMessage?: string;
   renderFileActions?: (item: ReleaseItem) => ReactNode;
+}
+
+interface ReleaseRowProps {
+  item: ReleaseItem;
+  isHighlighted: boolean;
+  highlightedRef?: React.RefObject<HTMLDivElement | null>;
+  renderFileActions?: (item: ReleaseItem) => ReactNode;
+}
+
+function ReleaseRow({ item, isHighlighted, highlightedRef, renderFileActions }: ReleaseRowProps) {
+  const itemPct =
+    item.downloadProgress && item.downloadProgress > 0
+      ? Math.round(item.downloadProgress * 100)
+      : null;
+  const hasVol = Boolean(item.volume) || item.volumeNumber > 0;
+  const hasCh = Boolean(item.chapter) || item.chapterNumber >= 0;
+
+  return (
+    <div
+      ref={isHighlighted ? highlightedRef : undefined}
+      className={`rounded-lg border px-2.5 py-2 ${
+        isHighlighted
+          ? "border-indigo-400/80 bg-indigo-950/50 ring-1 ring-indigo-400/50"
+          : "border-slate-800/90 bg-slate-900/70"
+      }`}
+    >
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+        <div className="min-w-0 flex-1 space-y-0.5">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="mr-0.5 break-words text-xs font-semibold text-slate-100">
+              {item.title}
+            </span>
+            {isHighlighted && (
+              <span className="rounded-full bg-indigo-500 px-2 py-0.5 text-[10px] font-semibold text-white">
+                Highlighted Release
+              </span>
+            )}
+            <span
+              className={`rounded-full border px-2 py-0.5 text-[10px] font-medium ${availabilityBadgeTone(item.availability)}`}
+            >
+              {fmtAvailability(item.availability)}
+              {itemPct !== null ? ` (${itemPct}%)` : ""}
+            </span>
+            {item.edition && (
+              <span className="rounded-full bg-purple-500/20 px-2 py-0.5 text-[10px] text-purple-300">
+                {item.edition}
+              </span>
+            )}
+            {hasVol && (
+              <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[10px] text-slate-300">
+                Vol. {item.volume || item.volumeNumber}
+              </span>
+            )}
+            {hasCh && (
+              <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[10px] text-slate-300">
+                Ch. {item.chapter || item.chapterNumber}
+              </span>
+            )}
+            {item.group && (
+              <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[10px] text-slate-300">
+                {item.group}
+              </span>
+            )}
+            {item.format && (
+              <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[10px] uppercase text-slate-300">
+                {item.format}
+              </span>
+            )}
+            <span className="text-[11px] text-slate-400">{fmtBytes(item.size)}</span>
+          </div>
+
+          {item.filePath && (
+            <div className="[overflow-wrap:anywhere] font-mono text-[11px] text-slate-400">
+              {item.filePath}
+            </div>
+          )}
+        </div>
+
+        {renderFileActions && (
+          <div className="flex flex-wrap gap-2 sm:shrink-0">{renderFileActions(item)}</div>
+        )}
+      </div>
+
+      {item.availability === "downloading" && itemPct !== null && (
+        <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+          <div
+            className="h-full bg-sky-500 transition-all"
+            style={{ width: `${itemPct}%` }}
+          />
+        </div>
+      )}
+    </div>
+  );
+}
+
+export interface ReleaseFilesListProps {
+  releases: ReleaseItem[];
+  dimmed?: boolean;
+  highlightedRelease?: string;
+  emptyMessage?: string;
+  renderFileActions?: (item: ReleaseItem) => ReactNode;
+}
+
+export function ReleaseFilesList({
+  releases,
+  dimmed = false,
+  highlightedRelease,
+  emptyMessage = "No releases match the current filter/policy.",
+  renderFileActions,
+}: ReleaseFilesListProps) {
+  const highlightedRef = useRef<HTMLDivElement | null>(null);
+  const didAutoScroll = useRef(false);
+
+  useEffect(() => {
+    didAutoScroll.current = false;
+  }, [highlightedRelease]);
+
+  useEffect(() => {
+    if (!highlightedRelease || didAutoScroll.current || !highlightedRef.current) return;
+    didAutoScroll.current = true;
+    highlightedRef.current.scrollIntoView({ behavior: "smooth", block: "center" });
+  }, [highlightedRelease, releases]);
+
+  if (releases.length === 0) {
+    return (
+      <div className="rounded-lg border border-dashed border-slate-800 p-6 text-center text-sm text-slate-400">
+        {emptyMessage}
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className={`space-y-2 transition-opacity duration-150 ${
+        dimmed ? "pointer-events-none opacity-60" : "opacity-100"
+      }`}
+    >
+      {releases.map((item) => (
+        <ReleaseRow
+          key={item.releaseToken}
+          item={item}
+          isHighlighted={Boolean(highlightedRelease) && item.releaseToken === highlightedRelease}
+          highlightedRef={highlightedRef}
+          renderFileActions={renderFileActions}
+        />
+      ))}
+    </div>
+  );
 }
 
 export function TorrentGroupsList({
@@ -308,98 +459,17 @@ export function TorrentGroupsList({
 
             {isExpanded && (
               <div className="mt-2.5 space-y-1.5 border-t border-slate-800/80 pt-2.5">
-                {g.items.map((item) => {
-                  const isHighlighted =
-                    Boolean(highlightedRelease) && item.releaseToken === highlightedRelease;
-                  const itemPct =
-                    item.downloadProgress && item.downloadProgress > 0
-                      ? Math.round(item.downloadProgress * 100)
-                      : null;
-                  const hasVol = Boolean(item.volume) || item.volumeNumber > 0;
-                  const hasCh = Boolean(item.chapter) || item.chapterNumber >= 0;
-
-                  return (
-                    <div
-                      key={item.releaseToken}
-                      ref={isHighlighted ? highlightedRef : undefined}
-                      className={`rounded-lg border px-2.5 py-2 ${
-                        isHighlighted
-                          ? "border-indigo-400/80 bg-indigo-950/50 ring-1 ring-indigo-400/50"
-                          : "border-slate-800/90 bg-slate-900/70"
-                      }`}
-                    >
-                      <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
-                        <div className="min-w-0 flex-1 space-y-0.5">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="mr-0.5 break-words text-xs font-semibold text-slate-100">
-                              {item.title}
-                            </span>
-                            {isHighlighted && (
-                              <span className="rounded-full bg-indigo-500 px-2 py-0.5 text-[10px] font-semibold text-white">
-                                Highlighted Release
-                              </span>
-                            )}
-                            <span
-                              className={`rounded-full border px-2 py-0.5 text-[10px] font-medium ${availabilityBadgeTone(item.availability)}`}
-                            >
-                              {fmtAvailability(item.availability)}
-                              {itemPct !== null ? ` (${itemPct}%)` : ""}
-                            </span>
-                            {item.edition && (
-                              <span className="rounded-full bg-purple-500/20 px-2 py-0.5 text-[10px] text-purple-300">
-                                {item.edition}
-                              </span>
-                            )}
-                            {hasVol && (
-                              <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[10px] text-slate-300">
-                                Vol. {item.volume || item.volumeNumber}
-                              </span>
-                            )}
-                            {hasCh && (
-                              <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[10px] text-slate-300">
-                                Ch. {item.chapter || item.chapterNumber}
-                              </span>
-                            )}
-                            {item.group && (
-                              <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[10px] text-slate-300">
-                                {item.group}
-                              </span>
-                            )}
-                            {item.format && (
-                              <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[10px] uppercase text-slate-300">
-                                {item.format}
-                              </span>
-                            )}
-                            <span className="text-[11px] text-slate-400">
-                              {fmtBytes(item.size)}
-                            </span>
-                          </div>
-
-                          {item.filePath && (
-                            <div className="[overflow-wrap:anywhere] font-mono text-[11px] text-slate-400">
-                              {item.filePath}
-                            </div>
-                          )}
-                        </div>
-
-                        {renderFileActions && (
-                          <div className="flex flex-wrap gap-2 sm:shrink-0">
-                            {renderFileActions(item)}
-                          </div>
-                        )}
-                      </div>
-
-                      {item.availability === "downloading" && itemPct !== null && (
-                        <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
-                          <div
-                            className="h-full bg-sky-500 transition-all"
-                            style={{ width: `${itemPct}%` }}
-                          />
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
+                {g.items.map((item) => (
+                  <ReleaseRow
+                    key={item.releaseToken}
+                    item={item}
+                    isHighlighted={
+                      Boolean(highlightedRelease) && item.releaseToken === highlightedRelease
+                    }
+                    highlightedRef={highlightedRef}
+                    renderFileActions={renderFileActions}
+                  />
+                ))}
               </div>
             )}
           </div>

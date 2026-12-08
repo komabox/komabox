@@ -5,7 +5,11 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { ArrowLeft, BookOpen, Link2, Terminal } from "lucide-react";
 import { SeriesDetailCard } from "../components/SeriesDetailCard";
-import { SeriesTorrentsCard, type DiscoverSort } from "../components/SeriesTorrentsCard";
+import {
+  SeriesTorrentsCard,
+  useSeriesViewMode,
+  type DiscoverSort,
+} from "../components/SeriesTorrentsCard";
 import { groupReleasesByTorrent, type TorrentSortBy } from "../components/TorrentGroupsList";
 import { useApp } from "../context/AppContext";
 import { apiJSON } from "../lib/api";
@@ -29,15 +33,20 @@ export function SeriesPage() {
   const [loadingReleases, setLoadingReleases] = useState(true);
   const [discovering, setDiscovering] = useState(false);
   const [sortBy, setSortBy] = useState<TorrentSortBy>("published");
+  const { viewMode, setViewMode, showAllFiles, setShowAllFiles } = useSeriesViewMode();
 
   const releasesEndpoint = useMemo(() => {
     const qs = new URLSearchParams();
-    qs.set("view", "web");
+    if (viewMode === "torrents") {
+      qs.set("view", "web");
+    } else if (showAllFiles) {
+      qs.set("view", "all");
+    }
     if (uncached) qs.set("uncached", uncached);
     if (category) qs.set("category", category);
     const s = qs.toString();
     return `/api/v1/manga/${encodeURIComponent(decodedId)}/releases${s ? `?${s}` : ""}`;
-  }, [decodedId, uncached, category]);
+  }, [decodedId, viewMode, showAllFiles, uncached, category]);
 
   useEffect(() => {
     let cancelled = false;
@@ -168,15 +177,26 @@ export function SeriesPage() {
         )}
       </div>
 
-      <SeriesDetailCard detail={detail} loading={loadingDetail} showAdminBadges />
+      <SeriesDetailCard
+        detail={detail}
+        loading={loadingDetail}
+        showAdminBadges
+        discovering={discovering}
+        discoverDisabled={loadingReleases}
+        onDiscover={(sort) => void fetchReleases(false, sort)}
+      />
 
       <SeriesTorrentsCard
         groups={torrentGroups}
+        releases={releases}
         releaseCount={releases.length}
         loading={loadingReleases}
         discovering={discovering}
-        discoverQuery={detail?.title}
         hasDownloading={hasDownloading}
+        viewMode={viewMode}
+        onViewModeChange={setViewMode}
+        showAllFiles={showAllFiles}
+        onShowAllFilesChange={setShowAllFiles}
         sortBy={sortBy}
         onSortChange={setSortBy}
         uncached={uncached}
@@ -184,7 +204,6 @@ export function SeriesPage() {
         category={category}
         onCategoryChange={(value) => updateFilter("category", value)}
         onReload={() => void fetchReleases(false)}
-        onDiscover={(sort) => void fetchReleases(false, sort)}
         emptyMessage="No releases match the current filter/policy."
         renderFileActions={(r) => (
           <>

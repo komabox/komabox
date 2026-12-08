@@ -2,25 +2,33 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { useEffect, useRef, useState } from "react";
-import { ChevronDown, ChevronUp, ExternalLink } from "lucide-react";
+import { ChevronDown, ChevronUp, ExternalLink, Search } from "lucide-react";
 import { ANILIST_LOGO_URL, cleanDescription, fmtSeriesStatus } from "../lib/format";
 import type { SeriesDetail } from "../types/api";
 import { FormattedDescription } from "./FormattedDescription";
+import type { DiscoverSort } from "./SeriesTorrentsCard";
 
 interface SeriesDetailCardProps {
   detail: SeriesDetail | null;
   loading: boolean;
   showAdminBadges?: boolean;
+  discovering?: boolean;
+  discoverDisabled?: boolean;
+  onDiscover?: (sort: DiscoverSort) => void;
 }
 
 export function SeriesDetailCard({
   detail,
   loading,
   showAdminBadges = false,
+  discovering = false,
+  discoverDisabled = false,
+  onDiscover,
 }: SeriesDetailCardProps) {
   const desc = cleanDescription(detail?.description);
   const [descExpanded, setDescExpanded] = useState(false);
   const [descOverflows, setDescOverflows] = useState(false);
+  const [discoverSort, setDiscoverSort] = useState<DiscoverSort>("seeders");
   const descRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -52,12 +60,49 @@ export function SeriesDetailCard({
         <div className="text-sm text-red-300">Series metadata could not be loaded.</div>
       ) : (
         <div className="flex flex-col gap-5 sm:flex-row">
-          <div className="w-36 shrink-0 self-center overflow-hidden rounded-lg border border-slate-800 bg-slate-950 aspect-[2/3] sm:self-start">
-            {detail.coverUrl ? (
-              <img src={detail.coverUrl} alt={detail.title} className="h-full w-full object-cover" />
-            ) : (
-              <div className="flex h-full items-center justify-center p-3 text-center text-xs text-slate-500">
-                No Cover
+          <div className="w-36 shrink-0 self-center space-y-2 sm:self-start">
+            <div className="overflow-hidden rounded-lg border border-slate-800 bg-slate-950 aspect-[2/3]">
+              {detail.coverUrl ? (
+                <img src={detail.coverUrl} alt={detail.title} className="h-full w-full object-cover" />
+              ) : (
+                <div className="flex h-full items-center justify-center p-3 text-center text-xs text-slate-500">
+                  No Cover
+                </div>
+              )}
+            </div>
+            {onDiscover && (
+              <div className="flex flex-col overflow-hidden rounded-lg border border-indigo-500/40 bg-indigo-950/30 text-xs">
+                <label className="flex items-center justify-between gap-1 px-2 py-1.5">
+                  <span className="text-[11px] text-indigo-300/80">Sort</span>
+                  <select
+                    value={discoverSort}
+                    onChange={(e) => setDiscoverSort(e.target.value as DiscoverSort)}
+                    disabled={discoverDisabled || discovering}
+                    aria-label="Indexer search sort order"
+                    className="bg-transparent text-right text-indigo-200 outline-none disabled:opacity-50"
+                  >
+                    <option value="seeders" className="bg-slate-900 text-slate-200">
+                      Seeders
+                    </option>
+                    <option value="latest" className="bg-slate-900 text-slate-200">
+                      Latest
+                    </option>
+                  </select>
+                </label>
+                <button
+                  type="button"
+                  onClick={() => onDiscover(discoverSort)}
+                  disabled={discoverDisabled || discovering}
+                  title={
+                    detail.title
+                      ? `Search the indexer (${discoverSort}) using "${detail.title}"`
+                      : `Search the indexer (${discoverSort})`
+                  }
+                  className="inline-flex w-full items-center justify-center gap-1.5 border-t border-indigo-500/40 bg-indigo-600/80 px-2.5 py-1.5 font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
+                >
+                  <Search className={`h-3 w-3 ${discovering ? "animate-pulse" : ""}`} />
+                  {discovering ? "Searching..." : "Search again"}
+                </button>
               </div>
             )}
           </div>

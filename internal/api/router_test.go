@@ -795,6 +795,12 @@ func TestReleaseFilterSettingsClientVsWebUI(t *testing.T) {
 		t.Fatalf("unexpected web UI releases with defaults: %+v", webHashes)
 	}
 
+	// 3b. Show All request (?view=all): bypasses HideUncached, DedupVolumes, and HideChapters, returning all 4 releases.
+	allViewHashes := getReleaseHashes("/api/v1/manga/nyaa:sample-series/releases?view=all")
+	if len(allViewHashes) != 4 {
+		t.Fatalf("expected all 4 releases for ?view=all with defaults, got %+v", allViewHashes)
+	}
+
 	// 4. Disable all three settings via PUT /admin/api/settings and verify hot-reload.
 	putReq := httptest.NewRequest(http.MethodPut, "/admin/api/settings", bytes.NewBufferString(`{"hideUncachedTorrents":false,"dedupVolumes":false,"hideChapters":false}`))
 	rec = httptest.NewRecorder()

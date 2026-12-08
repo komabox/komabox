@@ -147,38 +147,56 @@ export function BrowsePage() {
               className="w-full rounded-lg border border-slate-700 bg-slate-950 py-2 pl-9 pr-3 text-sm text-slate-100 outline-none focus:border-indigo-500"
             />
           </div>
-          <select
-            value={category}
-            onChange={(e) => updateParams({ category: e.target.value, page: "1" })}
-            aria-label="Category"
-            className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-indigo-500"
-          >
-            <option value="">
-              {defaultCategoryLabel
-                ? `Category: Server Default (${defaultCategoryLabel})`
-                : "Category: Server Default"}
-            </option>
-            <option value="3_1">English Literature</option>
-            <option value="3_0">All Literature</option>
-            <option value="3_2">Non-English Literature</option>
-            <option value="3_3">Raw Literature</option>
-          </select>
-          <select
-            value={sort}
-            onChange={(e) => updateParams({ sort: e.target.value, page: "1" })}
-            aria-label="Sort"
-            className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-indigo-500"
-          >
-            <option value="">
-              {defaultOrderLabel
-                ? `Sort: Server Default (${defaultOrderLabel})`
-                : "Sort: Server Default"}
-            </option>
-            <option value="seeders">Sort: Seeders</option>
-            <option value="id">Sort: Latest</option>
-            <option value="leechers">Sort: Leechers</option>
-            <option value="downloads">Sort: Downloads</option>
-          </select>
+          <label className="inline-flex items-center gap-2 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus-within:border-indigo-500">
+            <span className="text-xs text-slate-400">Category</span>
+            <select
+              value={category}
+              onChange={(e) => updateParams({ category: e.target.value, page: "1" })}
+              aria-label="Category"
+              className="bg-transparent text-slate-100 outline-none"
+            >
+              <option value="" className="bg-slate-900 text-slate-100">
+                {defaultCategoryLabel ? `Server Default (${defaultCategoryLabel})` : "Server Default"}
+              </option>
+              <option value="3_1" className="bg-slate-900 text-slate-100">
+                English Literature
+              </option>
+              <option value="3_0" className="bg-slate-900 text-slate-100">
+                All Literature
+              </option>
+              <option value="3_2" className="bg-slate-900 text-slate-100">
+                Non-English Literature
+              </option>
+              <option value="3_3" className="bg-slate-900 text-slate-100">
+                Raw Literature
+              </option>
+            </select>
+          </label>
+          <label className="inline-flex items-center gap-2 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus-within:border-indigo-500">
+            <span className="text-xs text-slate-400">Sort</span>
+            <select
+              value={sort}
+              onChange={(e) => updateParams({ sort: e.target.value, page: "1" })}
+              aria-label="Sort"
+              className="bg-transparent text-slate-100 outline-none"
+            >
+              <option value="" className="bg-slate-900 text-slate-100">
+                {defaultOrderLabel ? `Server Default (${defaultOrderLabel})` : "Server Default"}
+              </option>
+              <option value="seeders" className="bg-slate-900 text-slate-100">
+                Seeders
+              </option>
+              <option value="id" className="bg-slate-900 text-slate-100">
+                Latest
+              </option>
+              <option value="leechers" className="bg-slate-900 text-slate-100">
+                Leechers
+              </option>
+              <option value="downloads" className="bg-slate-900 text-slate-100">
+                Downloads
+              </option>
+            </select>
+          </label>
           <button
             type="submit"
             className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500"

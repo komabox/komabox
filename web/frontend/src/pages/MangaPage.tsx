@@ -4,7 +4,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { KeyRound, RefreshCw } from "lucide-react";
-import { DiscoverHintBanner } from "../components/DiscoverHintBanner";
 import { SeriesDetailCard } from "../components/SeriesDetailCard";
 import { SeriesTorrentsCard, type DiscoverSort } from "../components/SeriesTorrentsCard";
 import { groupReleasesByTorrent, type TorrentSortBy } from "../components/TorrentGroupsList";
@@ -44,8 +43,6 @@ export function MangaPage() {
   const [loadingDetail, setLoadingDetail] = useState(true);
   const [loadingReleases, setLoadingReleases] = useState(true);
   const [discovering, setDiscovering] = useState(false);
-  const [discovered, setDiscovered] = useState(false);
-  const [hintDismissed, setHintDismissed] = useState(false);
   const [authNeeded, setAuthNeeded] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [reloadNonce, setReloadNonce] = useState(0);
@@ -59,11 +56,6 @@ export function MangaPage() {
     const s = qs.toString();
     return `/api/v1/manga/${encodeURIComponent(decodedId)}/releases${s ? `?${s}` : ""}`;
   }, [decodedId, uncached, category]);
-
-  useEffect(() => {
-    setDiscovered(false);
-    setHintDismissed(false);
-  }, [decodedId]);
 
   useEffect(() => {
     let cancelled = false;
@@ -109,7 +101,6 @@ export function MangaPage() {
         const res = await fetchPublicAPI<ReleasesResponse>(url, activeToken);
         setReleases(res.releases || []);
         setAuthNeeded(false);
-        if (discoverSort) setDiscovered(true);
       } catch (err) {
         if (err instanceof ApiError && err.status === 401) {
           setAuthNeeded(true);
@@ -227,13 +218,6 @@ export function MangaPage() {
         ) : !authNeeded ? (
           <>
             <SeriesDetailCard detail={detail} loading={loadingDetail} />
-
-            {detail?.needsDiscovery && !hintDismissed && !discovered && (
-              <DiscoverHintBanner
-                queryTitle={detail.title}
-                onDismiss={() => setHintDismissed(true)}
-              />
-            )}
 
             <SeriesTorrentsCard
               groups={torrentGroups}

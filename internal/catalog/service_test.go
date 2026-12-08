@@ -29,6 +29,7 @@ type fakeEnricher struct {
 	byTitle    map[string]metadata.SeriesMetadata
 	byID       map[int]metadata.SeriesMetadata
 	matchCalls int
+	getCalls   int
 }
 
 func (f *fakeEnricher) SearchManga(_ context.Context, _ string, _ int) ([]metadata.SeriesMetadata, error) {
@@ -36,6 +37,7 @@ func (f *fakeEnricher) SearchManga(_ context.Context, _ string, _ int) ([]metada
 }
 
 func (f *fakeEnricher) GetMangaByID(_ context.Context, id int) (metadata.SeriesMetadata, error) {
+	f.getCalls++
 	m, ok := f.byID[id]
 	if !ok {
 		return metadata.SeriesMetadata{}, fmt.Errorf("not found: %d", id)
@@ -678,17 +680,40 @@ func TestGetReleasesDiscoverUsesAniListTitleAndSort(t *testing.T) {
 		byID:    map[int]metadata.SeriesMetadata{555: meta},
 	}
 	svc := NewService(st, nyaaClient, enricher)
+	now := time.Unix(1700001000, 0).UTC()
+	svc.nowFn = func() time.Time { return now }
 
-	// Without DiscoverSort, cached torrent satisfies lookup without hitting Nyaa search.
+	// Without DiscoverSort, GetReleases auto-discovers by latest and merges results.
 	initial, err := svc.GetReleases(context.Background(), "al:555", ReleasesOptions{UncachedPolicy: "p2p"})
 	if err != nil {
 		t.Fatalf("initial GetReleases failed: %v", err)
 	}
-	if len(calls) != 0 || len(initial) != 1 {
-		t.Fatalf("expected 0 Nyaa searches and 1 cached release, got calls=%d releases=%d", len(calls), len(initial))
+	if len(calls) != 1 || calls[0].query != "Sample Series" || calls[0].sort != nyaa.SortLatest || calls[0].cat != nyaa.CategoryAllLiterature {
+		t.Fatalf("unexpected auto-discover query: %+v", calls)
+	}
+	if len(initial) != 2 {
+		t.Fatalf("expected 2 merged releases (unrelated excluded), got %d: %+v", len(initial), initial)
 	}
 
-	// Discover by seeders searches Nyaa using AniList title and merges results.
+	// Repeated GetReleases within nyaaQueryCacheTTL reuses the 10-minute query cache without hitting Nyaa again.
+	cachedAgain, err := svc.GetReleases(context.Background(), "al:555", ReleasesOptions{UncachedPolicy: "p2p"})
+	if err != nil {
+		t.Fatalf("cached GetReleases failed: %v", err)
+	}
+	if len(calls) != 1 || len(cachedAgain) != 2 {
+		t.Fatalf("expected 1 total Nyaa search (cache hit) and 2 releases, got calls=%d releases=%d", len(calls), len(cachedAgain))
+	}
+
+	// After nyaaQueryCacheTTL expires, auto-discover queries Nyaa latest again.
+	now = now.Add(nyaaQueryCacheTTL + time.Minute)
+	if _, err := svc.GetReleases(context.Background(), "al:555", ReleasesOptions{UncachedPolicy: "p2p"}); err != nil {
+		t.Fatalf("post-TTL GetReleases failed: %v", err)
+	}
+	if len(calls) != 2 || calls[1].sort != nyaa.SortLatest {
+		t.Fatalf("expected post-TTL auto-discover latest query, got %+v", calls)
+	}
+
+	// Explicit Discover by seeders searches Nyaa live using AniList title and merges results.
 	bySeeders, err := svc.GetReleases(context.Background(), "al:555", ReleasesOptions{
 		UncachedPolicy: "p2p",
 		DiscoverSort:   "seeders",
@@ -696,14 +721,14 @@ func TestGetReleasesDiscoverUsesAniListTitleAndSort(t *testing.T) {
 	if err != nil {
 		t.Fatalf("discover seeders GetReleases failed: %v", err)
 	}
-	if len(calls) != 1 || calls[0].query != "Sample Series" || calls[0].sort != nyaa.SortSeeders || calls[0].cat != nyaa.CategoryAllLiterature {
+	if len(calls) != 3 || calls[2].query != "Sample Series" || calls[2].sort != nyaa.SortSeeders || calls[2].cat != nyaa.CategoryAllLiterature {
 		t.Fatalf("unexpected discover seeders query: %+v", calls)
 	}
 	if len(bySeeders) != 2 {
 		t.Fatalf("expected 2 merged releases (unrelated excluded), got %d: %+v", len(bySeeders), bySeeders)
 	}
 
-	// Discover by latest maps to Nyaa sort s=id and respects category filter.
+	// Explicit Discover by latest maps to Nyaa sort s=id, respects category filter, and bypasses query cache.
 	_, err = svc.GetReleases(context.Background(), "al:555", ReleasesOptions{
 		UncachedPolicy: "p2p",
 		Category:       nyaa.CategoryEnglish,
@@ -712,8 +737,130 @@ func TestGetReleasesDiscoverUsesAniListTitleAndSort(t *testing.T) {
 	if err != nil {
 		t.Fatalf("discover latest GetReleases failed: %v", err)
 	}
-	if len(calls) != 2 || calls[1].query != "Sample Series" || calls[1].sort != nyaa.SortLatest || calls[1].cat != nyaa.CategoryEnglish {
+	if len(calls) != 4 || calls[3].query != "Sample Series" || calls[3].sort != nyaa.SortLatest || calls[3].cat != nyaa.CategoryEnglish {
 		t.Fatalf("unexpected discover latest query: %+v", calls)
+	}
+}
+
+func TestGetReleasesAutoDiscoverFailsSoft(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "discover-failsoft.db"))
+	if err != nil {
+		t.Fatalf("Open store failed: %v", err)
+	}
+	defer st.Close()
+
+	if err := st.UpsertTorrents(context.Background(), []store.TorrentRecord{{
+		InfoHash:    "1111111111111111111111111111111111111111",
+		NyaaID:      101,
+		Title:       "[GroupA] Sample Series Ch. 10 (CBZ)",
+		Category:    nyaa.CategoryEnglish,
+		Seeders:     5,
+		PublishedAt: 1700000100,
+	}}); err != nil {
+		t.Fatalf("UpsertTorrents failed: %v", err)
+	}
+
+	httpClient := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: 502, Body: io.NopCloser(strings.NewReader("bad gateway"))}, nil
+		}),
+	}
+	nyaaClient := nyaa.NewClient("https://mirror.example.test", "komabox-test/0.1", httpClient)
+	meta := metadata.SeriesMetadata{AniListID: 555, Title: "Sample Series"}
+	enricher := &fakeEnricher{
+		byTitle: map[string]metadata.SeriesMetadata{"sample series": meta},
+		byID:    map[int]metadata.SeriesMetadata{555: meta},
+	}
+	svc := NewService(st, nyaaClient, enricher)
+
+	// Automatic discovery fails soft and falls back to cached SQLite releases.
+	releases, err := svc.GetReleases(context.Background(), "al:555", ReleasesOptions{UncachedPolicy: "p2p"})
+	if err != nil {
+		t.Fatalf("expected auto-discover to fail soft, got err: %v", err)
+	}
+	if len(releases) != 1 {
+		t.Fatalf("expected 1 cached release on soft fallback, got %d", len(releases))
+	}
+
+	// Explicit discover still returns an error when the indexer fails.
+	if _, err := svc.GetReleases(context.Background(), "al:555", ReleasesOptions{
+		UncachedPolicy: "p2p",
+		DiscoverSort:   "latest",
+	}); err == nil {
+		t.Fatalf("expected explicit discover to return error on indexer failure")
+	}
+}
+
+func TestAniListMetadataCacheTTLByStatus(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "metadata-ttl.db"))
+	if err != nil {
+		t.Fatalf("Open store failed: %v", err)
+	}
+	defer st.Close()
+
+	enricher := &fakeEnricher{
+		byID: map[int]metadata.SeriesMetadata{
+			1: {AniListID: 1, Title: "Ongoing Sample", Status: "RELEASING"},
+			2: {AniListID: 2, Title: "Finished Sample", Status: "FINISHED"},
+			3: {AniListID: 3, Title: "Cancelled Sample", Status: "CANCELLED"},
+		},
+	}
+	svc := NewService(st, nil, enricher)
+	now := time.Unix(1700000000, 0).UTC()
+	svc.nowFn = func() time.Time { return now }
+
+	// Populate cache for all three statuses.
+	for _, id := range []string{"al:1", "al:2", "al:3"} {
+		if _, err := svc.GetSeries(context.Background(), id); err != nil {
+			t.Fatalf("initial GetSeries(%s) failed: %v", id, err)
+		}
+	}
+	if enricher.getCalls != 3 {
+		t.Fatalf("expected 3 initial AniList fetches, got %d", enricher.getCalls)
+	}
+
+	// After 6 days: all three should still be cached.
+	now = now.Add(6 * 24 * time.Hour)
+	for _, id := range []string{"al:1", "al:2", "al:3"} {
+		if _, err := svc.GetSeries(context.Background(), id); err != nil {
+			t.Fatalf("day-6 GetSeries(%s) failed: %v", id, err)
+		}
+	}
+	if enricher.getCalls != 3 {
+		t.Fatalf("expected all 3 entries cached at day 6, got %d fetches", enricher.getCalls)
+	}
+
+	// After 8 days total: RELEASING (7d TTL) expires and refetches; FINISHED & CANCELLED (30d TTL) stay cached.
+	now = now.Add(2 * 24 * time.Hour)
+	for _, id := range []string{"al:1", "al:2", "al:3"} {
+		if _, err := svc.GetSeries(context.Background(), id); err != nil {
+			t.Fatalf("day-8 GetSeries(%s) failed: %v", id, err)
+		}
+	}
+	if enricher.getCalls != 4 {
+		t.Fatalf("expected only RELEASING to refetch at day 8 (4 total), got %d", enricher.getCalls)
+	}
+
+	// After 29 days total: FINISHED & CANCELLED are still cached.
+	now = time.Unix(1700000000, 0).UTC().Add(29 * 24 * time.Hour)
+	for _, id := range []string{"al:2", "al:3"} {
+		if _, err := svc.GetSeries(context.Background(), id); err != nil {
+			t.Fatalf("day-29 GetSeries(%s) failed: %v", id, err)
+		}
+	}
+	if enricher.getCalls != 4 {
+		t.Fatalf("expected FINISHED and CANCELLED still cached at day 29, got %d fetches", enricher.getCalls)
+	}
+
+	// After 31 days total: FINISHED & CANCELLED both expire and refetch.
+	now = time.Unix(1700000000, 0).UTC().Add(31 * 24 * time.Hour)
+	for _, id := range []string{"al:2", "al:3"} {
+		if _, err := svc.GetSeries(context.Background(), id); err != nil {
+			t.Fatalf("day-31 GetSeries(%s) failed: %v", id, err)
+		}
+	}
+	if enricher.getCalls != 6 {
+		t.Fatalf("expected FINISHED and CANCELLED to refetch at day 31 (6 total), got %d", enricher.getCalls)
 	}
 }
 

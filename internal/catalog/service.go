@@ -20,19 +20,29 @@ import (
 )
 
 const (
-	nyaaQueryCacheTTL   = 10 * time.Minute
-	metadataCacheTTL    = 24 * time.Hour
-	negativeMatchTTL    = 6 * time.Hour
-	seriesBrowseTTL     = 24 * time.Hour
-	seriesSearchTTL     = 6 * time.Hour
-	browsePageSize      = 12
-	maxBrowseNyaaPages  = 25
-	maxReleaseTorrents  = 25
-	recentTorrentWindow = 400
+	nyaaQueryCacheTTL        = 10 * time.Minute
+	metadataOngoingCacheTTL  = 7 * 24 * time.Hour
+	metadataFinishedCacheTTL = 30 * 24 * time.Hour
+	negativeMatchTTL         = 6 * time.Hour
+	seriesBrowseTTL          = 24 * time.Hour
+	seriesSearchTTL          = 6 * time.Hour
+	browsePageSize           = 12
+	maxBrowseNyaaPages       = 25
+	maxReleaseTorrents       = 25
+	recentTorrentWindow      = 400
 
 	// SortRecent lists series that have been downloaded/cached locally or triggered via Debrid, newest first.
 	SortRecent = "recent"
 )
+
+func metadataCacheTTLForStatus(status string) time.Duration {
+	switch strings.ToUpper(strings.TrimSpace(status)) {
+	case "FINISHED", "CANCELLED":
+		return metadataFinishedCacheTTL
+	default:
+		return metadataOngoingCacheTTL
+	}
+}
 
 // IsRecentSort reports whether a sort parameter selects the Recently Added local/debrid listing.
 func IsRecentSort(raw string) bool {
@@ -255,7 +265,7 @@ func (s *Service) GetSeries(ctx context.Context, seriesID string) (SeriesDetail,
 
 	// Fallback Nyaa-only series metadata.
 	mapping, _ := s.store.GetTitleMapping(ctx, nyaaKey)
-	torrents, err := s.findTorrentsForSeries(ctx, 0, nyaaKey, nil, "", "")
+	torrents, err := s.findTorrentsForSeries(ctx, 0, nyaaKey, nil, "", "", false)
 	if err != nil {
 		return SeriesDetail{}, err
 	}
@@ -334,7 +344,7 @@ func (s *Service) GetReleases(ctx context.Context, seriesID string, opts Release
 	discoverSort := normalizeDiscoverSort(opts.DiscoverSort)
 
 	targetNorms := s.buildTargetNorms(ctx, anilistID, nyaaKey, canonicalMeta)
-	torrents, err := s.findTorrentsForSeries(ctx, anilistID, nyaaKey, canonicalMeta, catFilter, discoverSort)
+	torrents, err := s.findTorrentsForSeries(ctx, anilistID, nyaaKey, canonicalMeta, catFilter, discoverSort, true)
 	if err != nil {
 		return nil, err
 	}
@@ -642,7 +652,7 @@ func (s *Service) resolveSeriesForTitle(ctx context.Context, rawSeriesTitle, raw
 		Description: matched.Description,
 		Genres:      matched.Genres,
 		Status:      matched.Status,
-		ExpiresAt:   now.Add(metadataCacheTTL).Unix(),
+		ExpiresAt:   now.Add(metadataCacheTTLForStatus(matched.Status)).Unix(),
 	})
 	_ = s.store.UpsertTitleMapping(ctx, store.TitleMappingRecord{
 		NormalizedTitle: norm,
@@ -709,7 +719,7 @@ func (s *Service) loadOrFetchAniList(ctx context.Context, anilistID int) (metada
 		Description: fresh.Description,
 		Genres:      fresh.Genres,
 		Status:      fresh.Status,
-		ExpiresAt:   now.Add(metadataCacheTTL).Unix(),
+		ExpiresAt:   now.Add(metadataCacheTTLForStatus(fresh.Status)).Unix(),
 	})
 	return fresh, nil
 }
@@ -768,7 +778,7 @@ func (s *Service) buildTargetNorms(ctx context.Context, anilistID int, nyaaKey s
 	return targetNorms
 }
 
-func (s *Service) findTorrentsForSeries(ctx context.Context, anilistID int, nyaaKey string, meta *metadata.SeriesMetadata, catFilter, discoverSort string) ([]store.TorrentRecord, error) {
+func (s *Service) findTorrentsForSeries(ctx context.Context, anilistID int, nyaaKey string, meta *metadata.SeriesMetadata, catFilter, discoverSort string, autoDiscover bool) ([]store.TorrentRecord, error) {
 	targetNorms := s.buildTargetNorms(ctx, anilistID, nyaaKey, meta)
 	var searchQuery string
 
@@ -814,43 +824,63 @@ func (s *Service) findTorrentsForSeries(ctx context.Context, anilistID int, nyaa
 	}
 
 	matched := match(recent)
-	if discoverSort != "" || len(matched) == 0 {
-		if discoverSort != "" && s.nyaa == nil {
+	if discoverSort != "" {
+		if s.nyaa == nil {
 			return nil, fmt.Errorf("indexer client unavailable")
 		}
-		if searchQuery != "" && s.nyaa != nil {
+		if searchQuery != "" {
 			searchCat := nyaa.CategoryAllLiterature
 			if catFilter != "" {
 				searchCat = nyaa.NormalizeCategory(catFilter)
 			}
-			sortKey := nyaa.SortSeeders
-			if discoverSort != "" {
-				sortKey = discoverSort
-			}
 			res, err := s.nyaa.Search(ctx, nyaa.SearchQuery{
 				Query:    searchQuery,
 				Category: searchCat,
-				Sort:     sortKey,
+				Sort:     discoverSort,
 				Page:     1,
 			})
 			if err != nil {
-				if discoverSort != "" {
-					return nil, fmt.Errorf("indexer discover search: %w", err)
+				return nil, fmt.Errorf("indexer discover search: %w", err)
+			}
+			_ = s.store.MarkSeriesSearched(ctx, []string{canonicalSeriesID(anilistID, nyaaKey)}, s.nowFn())
+			if len(res.Torrents) > 0 {
+				recs := make([]store.TorrentRecord, 0, len(res.Torrents))
+				for _, t := range res.Torrents {
+					recs = append(recs, toTorrentRecord(t))
 				}
-			} else {
-				_ = s.store.MarkSeriesSearched(ctx, []string{canonicalSeriesID(anilistID, nyaaKey)}, s.nowFn())
-				if len(res.Torrents) > 0 {
-					recs := make([]store.TorrentRecord, 0, len(res.Torrents))
-					for _, t := range res.Torrents {
-						recs = append(recs, toTorrentRecord(t))
-					}
-					_ = s.store.UpsertTorrents(ctx, recs)
-					combined := make([]store.TorrentRecord, 0, len(recs)+len(recent))
-					combined = append(combined, recs...)
-					combined = append(combined, recent...)
-					seen = make(map[string]struct{})
-					matched = match(combined)
-				}
+				_ = s.store.UpsertTorrents(ctx, recs)
+				combined := make([]store.TorrentRecord, 0, len(recs)+len(recent))
+				combined = append(combined, recs...)
+				combined = append(combined, recent...)
+				seen = make(map[string]struct{})
+				matched = match(combined)
+			}
+		}
+	} else if (autoDiscover || len(matched) == 0) && searchQuery != "" && s.nyaa != nil {
+		searchCat := nyaa.CategoryAllLiterature
+		if catFilter != "" {
+			searchCat = nyaa.NormalizeCategory(catFilter)
+		}
+		sortKey := nyaa.SortSeeders
+		if autoDiscover {
+			sortKey = nyaa.SortLatest
+		}
+		recs, _, _, err := s.fetchOrLoadQuery(ctx, searchQuery, searchCat, sortKey, 1)
+		if err != nil {
+			slog.Warn("auto-discover indexer search failed, falling back to cached torrents",
+				"seriesId", canonicalSeriesID(anilistID, nyaaKey),
+				"query", searchQuery,
+				"sort", sortKey,
+				"err", err,
+			)
+		} else {
+			_ = s.store.MarkSeriesSearched(ctx, []string{canonicalSeriesID(anilistID, nyaaKey)}, s.nowFn())
+			if len(recs) > 0 {
+				combined := make([]store.TorrentRecord, 0, len(recs)+len(recent))
+				combined = append(combined, recs...)
+				combined = append(combined, recent...)
+				seen = make(map[string]struct{})
+				matched = match(combined)
 			}
 		}
 	}
@@ -883,7 +913,7 @@ func (s *Service) findTorrentsForSeries(ctx context.Context, anilistID int, nyaa
 			}
 			return matched[i].PublishedAt > matched[j].PublishedAt
 		})
-	} else if discoverSort == nyaa.SortLatest {
+	} else if discoverSort == nyaa.SortLatest || autoDiscover {
 		sort.SliceStable(matched, func(i, j int) bool {
 			return matched[i].PublishedAt > matched[j].PublishedAt
 		})

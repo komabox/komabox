@@ -4,7 +4,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { ArrowLeft, BookOpen, Link2, Terminal } from "lucide-react";
-import { DiscoverHintBanner } from "../components/DiscoverHintBanner";
 import { SeriesDetailCard } from "../components/SeriesDetailCard";
 import { SeriesTorrentsCard, type DiscoverSort } from "../components/SeriesTorrentsCard";
 import { groupReleasesByTorrent, type TorrentSortBy } from "../components/TorrentGroupsList";
@@ -29,8 +28,6 @@ export function SeriesPage() {
   const [loadingDetail, setLoadingDetail] = useState(true);
   const [loadingReleases, setLoadingReleases] = useState(true);
   const [discovering, setDiscovering] = useState(false);
-  const [discovered, setDiscovered] = useState(false);
-  const [hintDismissed, setHintDismissed] = useState(false);
   const [sortBy, setSortBy] = useState<TorrentSortBy>("published");
 
   const releasesEndpoint = useMemo(() => {
@@ -44,8 +41,6 @@ export function SeriesPage() {
   useEffect(() => {
     let cancelled = false;
     setLoadingDetail(true);
-    setDiscovered(false);
-    setHintDismissed(false);
     apiJSON<SeriesDetail>(`/api/v1/manga/${encodeURIComponent(decodedId)}`)
       .then((res) => {
         if (!cancelled) setDetail(res);
@@ -77,7 +72,6 @@ export function SeriesPage() {
         const nextReleases = res.releases || [];
         setReleases(nextReleases);
         if (discoverSort) {
-          setDiscovered(true);
           notify(
             `Indexer search (${discoverSort}) finished — ${nextReleases.length} release${nextReleases.length === 1 ? "" : "s"}`,
             "info",
@@ -174,13 +168,6 @@ export function SeriesPage() {
       </div>
 
       <SeriesDetailCard detail={detail} loading={loadingDetail} showAdminBadges />
-
-      {detail?.needsDiscovery && !hintDismissed && !discovered && (
-        <DiscoverHintBanner
-          queryTitle={detail.title}
-          onDismiss={() => setHintDismissed(true)}
-        />
-      )}
 
       <SeriesTorrentsCard
         groups={torrentGroups}

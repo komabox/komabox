@@ -196,7 +196,7 @@ export function ExplorerPage() {
                   onChange={(e) => setParam("category", e.target.value)}
                   className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-indigo-500"
                 >
-                  <option value="">Server Default</option>
+                  <option value="">Default</option>
                   <option value="3_1">English Literature</option>
                   <option value="3_0">All Literature</option>
                   <option value="3_2">Non-English Literature</option>
@@ -212,7 +212,7 @@ export function ExplorerPage() {
                   onChange={(e) => setParam("sort", e.target.value)}
                   className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-indigo-500"
                 >
-                  <option value="">Server Default</option>
+                  <option value="">Default</option>
                   <option value="seeders">seeders</option>
                   <option value="id">id (latest)</option>
                   <option value="leechers">leechers</option>
@@ -252,7 +252,7 @@ export function ExplorerPage() {
                   onChange={(e) => setParam("uncached", e.target.value)}
                   className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-indigo-500"
                 >
-                  <option value="">Server Default</option>
+                  <option value="">Default</option>
                   <option value="p2p">p2p</option>
                   <option value="debrid">debrid</option>
                   <option value="hide">hide</option>

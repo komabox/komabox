@@ -323,7 +323,7 @@ class Komabox : HttpSource(), ConfigurableSource {
         ListPreference(screen.context).apply {
             key = PREF_CATEGORY
             title = "Nyaa Category"
-            entries = arrayOf("Server Default", "All Literature", "English", "Non-English", "Raw")
+            entries = arrayOf("Default", "All Literature", "English", "Non-English", "Raw")
             entryValues = arrayOf("default", "3_0", "3_1", "3_2", "3_3")
             setDefaultValue(DEFAULT_CATEGORY)
             summary = "%s"
@@ -333,7 +333,7 @@ class Komabox : HttpSource(), ConfigurableSource {
             key = PREF_UNCACHED
             title = "Uncached Torrent Policy"
             entries = arrayOf(
-                "Server Default",
+                "Default",
                 "P2P Fallback — Stream cached from Debrid; uncached via P2P",
                 "Debrid-Only — Queue uncached on Debrid; keep IP off P2P swarms",
                 "Hide Uncached — Only show cached or local releases",

@@ -50,7 +50,7 @@ export class KomaboxSettingsForm extends Form {
           minItemCount: 1,
           maxItemCount: 1,
           options: [
-            { id: "default", title: "Server Default" },
+            { id: "default", title: "Default" },
             { id: "3_0", title: "All Literature" },
             { id: "3_1", title: "English" },
             { id: "3_2", title: "Non-English" },
@@ -60,12 +60,12 @@ export class KomaboxSettingsForm extends Form {
         }),
         SelectRow("uncachedPolicy", {
           title: "Uncached Torrent Policy",
-          subtitle: "Server Default uses Admin Settings; P2P fallback streams locally; Debrid-only queues on Debrid; Hide shows cached/local only",
+          subtitle: "Default uses Admin Settings; P2P fallback streams locally; Debrid-only queues on Debrid; Hide shows cached/local only",
           value: [prefs.uncachedPolicy],
           minItemCount: 1,
           maxItemCount: 1,
           options: [
-            { id: "default", title: "Server Default" },
+            { id: "default", title: "Default" },
             { id: "p2p", title: "P2P Fallback" },
             { id: "debrid", title: "Debrid-Only" },
             { id: "hide", title: "Hide Uncached" },

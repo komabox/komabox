@@ -23,7 +23,7 @@
         "title": "Nyaa Category",
         "values": ["default", "3_0", "3_1", "3_2", "3_3"],
         "titles": [
-          "Server Default",
+          "Default",
           "All Literature",
           "English",
           "Non-English",
@@ -36,10 +36,10 @@
         "type": "select",
         "key": "uncached_policy",
         "title": "Uncached Torrent Policy",
-        "subtitle": "Server Default uses Admin Settings; P2P fallback streams locally; Debrid-only queues on Debrid; Hide shows cached/local only",
+        "subtitle": "Default uses Admin Settings; P2P fallback streams locally; Debrid-only queues on Debrid; Hide shows cached/local only",
         "values": ["default", "p2p", "debrid", "hide"],
         "titles": [
-          "Server Default",
+          "Default",
           "P2P Fallback",
           "Debrid-Only",
           "Hide Uncached"

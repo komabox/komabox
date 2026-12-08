@@ -156,7 +156,7 @@ export function BrowsePage() {
               className="bg-transparent text-slate-100 outline-none"
             >
               <option value="" className="bg-slate-900 text-slate-100">
-                {defaultCategoryLabel ? `Server Default (${defaultCategoryLabel})` : "Server Default"}
+                {defaultCategoryLabel ? `Default (${defaultCategoryLabel})` : "Default"}
               </option>
               <option value="3_1" className="bg-slate-900 text-slate-100">
                 English Literature
@@ -181,7 +181,7 @@ export function BrowsePage() {
               className="bg-transparent text-slate-100 outline-none"
             >
               <option value="" className="bg-slate-900 text-slate-100">
-                {defaultOrderLabel ? `Server Default (${defaultOrderLabel})` : "Server Default"}
+                {defaultOrderLabel ? `Default (${defaultOrderLabel})` : "Default"}
               </option>
               <option value="seeders" className="bg-slate-900 text-slate-100">
                 Seeders

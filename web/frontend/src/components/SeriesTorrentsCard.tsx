@@ -196,7 +196,7 @@ export function SeriesTorrentsCard({
               className="bg-transparent text-slate-200 outline-none"
             >
               <option value="" className="bg-slate-900 text-slate-200">
-                Server Default
+                Default
               </option>
               <option value="p2p" className="bg-slate-900 text-slate-200">
                 P2P Fallback
@@ -218,7 +218,7 @@ export function SeriesTorrentsCard({
               className="bg-transparent text-slate-200 outline-none"
             >
               <option value="" className="bg-slate-900 text-slate-200">
-                {defaultCategoryLabel ? `Server Default (${defaultCategoryLabel})` : "Server Default"}
+                {defaultCategoryLabel ? `Default (${defaultCategoryLabel})` : "Default"}
               </option>
               <option value="3_0" className="bg-slate-900 text-slate-200">
                 All Literature

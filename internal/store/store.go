@@ -91,8 +91,9 @@ type TitleMappingRecord struct {
 	UpdatedAt       int64  `json:"updatedAt"`
 }
 
-// DebridCacheRecord stores cached Debrid torrent availability and file metadata.
+// DebridCacheRecord stores cached Debrid torrent availability and file metadata scoped per provider.
 type DebridCacheRecord struct {
+	Provider  string            `json:"provider"`
 	InfoHash  string            `json:"infoHash"`
 	Cached    bool              `json:"cached"`
 	FilesJSON json.RawMessage   `json:"filesJson"`
@@ -238,11 +239,13 @@ CREATE TABLE IF NOT EXISTS title_mappings (
 );
 
 CREATE TABLE IF NOT EXISTS debrid_cache (
-	info_hash TEXT PRIMARY KEY,
+	provider TEXT NOT NULL DEFAULT 'torbox',
+	info_hash TEXT NOT NULL,
 	cached INTEGER NOT NULL DEFAULT 0,
 	files_json TEXT NOT NULL DEFAULT '[]',
 	cdn_urls_json TEXT NOT NULL DEFAULT '{}',
-	expires_at INTEGER NOT NULL DEFAULT 0
+	expires_at INTEGER NOT NULL DEFAULT 0,
+	PRIMARY KEY (provider, info_hash)
 );
 
 CREATE INDEX IF NOT EXISTS idx_debrid_cache_expires ON debrid_cache(expires_at);
@@ -296,6 +299,9 @@ CREATE TABLE IF NOT EXISTS series_discovery (
 	}); err != nil {
 		return fmt.Errorf("migrate torrent_files columns: %w", err)
 	}
+	if err := s.migrateDebridCacheTable(); err != nil {
+		return fmt.Errorf("migrate debrid_cache table: %w", err)
+	}
 	if _, err := s.db.Exec(`CREATE INDEX IF NOT EXISTS idx_p2p_torrents_lru ON p2p_torrents(pinned, last_accessed_at)`); err != nil {
 		return fmt.Errorf("create p2p lru index: %w", err)
 	}
@@ -308,6 +314,51 @@ CREATE TABLE IF NOT EXISTS series_discovery (
 type columnMigration struct {
 	col string
 	sql string
+}
+
+func (s *Store) migrateDebridCacheTable() error {
+	rows, err := s.db.Query(`PRAGMA table_info(debrid_cache)`)
+	if err != nil {
+		return err
+	}
+	hasProvider := false
+	for rows.Next() {
+		var cid int
+		var name, ctype string
+		var notnull, pk int
+		var dflt sql.NullString
+		if err := rows.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk); err != nil {
+			rows.Close()
+			return err
+		}
+		if name == "provider" {
+			hasProvider = true
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+
+	if hasProvider {
+		return nil
+	}
+	// debrid_cache is a short-lived transient cache (15m TTL); recreate with composite (provider, info_hash) key.
+	_, err = s.db.Exec(`
+DROP TABLE IF EXISTS debrid_cache;
+CREATE TABLE debrid_cache (
+	provider TEXT NOT NULL DEFAULT 'torbox',
+	info_hash TEXT NOT NULL,
+	cached INTEGER NOT NULL DEFAULT 0,
+	files_json TEXT NOT NULL DEFAULT '[]',
+	cdn_urls_json TEXT NOT NULL DEFAULT '{}',
+	expires_at INTEGER NOT NULL DEFAULT 0,
+	PRIMARY KEY (provider, info_hash)
+);
+CREATE INDEX IF NOT EXISTS idx_debrid_cache_expires ON debrid_cache(expires_at);
+`)
+	return err
 }
 
 func (s *Store) ensureTableColumns(table string, alterStmts []columnMigration) error {
@@ -1118,14 +1169,16 @@ func (s *Store) DeleteTitleMapping(ctx context.Context, normalizedTitle string) 
 	return err
 }
 
-// GetDebridCacheBatch fetches non-expired cached Debrid entries for a batch of infohashes.
-func (s *Store) GetDebridCacheBatch(ctx context.Context, hashes []string, now time.Time) (map[string]DebridCacheRecord, error) {
+// GetDebridCacheBatch fetches non-expired cached Debrid entries for a provider and batch of infohashes.
+func (s *Store) GetDebridCacheBatch(ctx context.Context, provider string, hashes []string, now time.Time) (map[string]DebridCacheRecord, error) {
 	out := make(map[string]DebridCacheRecord)
-	if len(hashes) == 0 {
+	prov := strings.ToLower(strings.TrimSpace(provider))
+	if prov == "" || len(hashes) == 0 {
 		return out, nil
 	}
 	placeholders := make([]string, 0, len(hashes))
-	args := make([]any, 0, len(hashes)+1)
+	args := make([]any, 0, len(hashes)+2)
+	args = append(args, prov)
 	for _, h := range hashes {
 		norm := strings.ToLower(strings.TrimSpace(h))
 		if norm == "" {
@@ -1140,9 +1193,9 @@ func (s *Store) GetDebridCacheBatch(ctx context.Context, hashes []string, now ti
 	args = append(args, now.UTC().Unix())
 
 	query := fmt.Sprintf(`
-SELECT info_hash, cached, files_json, cdn_urls_json, expires_at
+SELECT provider, info_hash, cached, files_json, cdn_urls_json, expires_at
 FROM debrid_cache
-WHERE info_hash IN (%s) AND expires_at > ?
+WHERE provider = ? AND info_hash IN (%s) AND expires_at > ?
 `, strings.Join(placeholders, ","))
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
@@ -1154,7 +1207,7 @@ WHERE info_hash IN (%s) AND expires_at > ?
 		var rec DebridCacheRecord
 		var cachedInt int
 		var filesRaw, cdnRaw string
-		if err := rows.Scan(&rec.InfoHash, &cachedInt, &filesRaw, &cdnRaw, &rec.ExpiresAt); err != nil {
+		if err := rows.Scan(&rec.Provider, &rec.InfoHash, &cachedInt, &filesRaw, &cdnRaw, &rec.ExpiresAt); err != nil {
 			return nil, err
 		}
 		rec.Cached = cachedInt != 0
@@ -1169,7 +1222,7 @@ WHERE info_hash IN (%s) AND expires_at > ?
 	return out, rows.Err()
 }
 
-// UpsertDebridCache inserts or updates Debrid cache records.
+// UpsertDebridCache inserts or updates provider-scoped Debrid cache records.
 func (s *Store) UpsertDebridCache(ctx context.Context, recs []DebridCacheRecord) error {
 	if len(recs) == 0 {
 		return nil
@@ -1181,9 +1234,9 @@ func (s *Store) UpsertDebridCache(ctx context.Context, recs []DebridCacheRecord)
 	defer func() { _ = tx.Rollback() }()
 
 	stmt, err := tx.PrepareContext(ctx, `
-INSERT INTO debrid_cache (info_hash, cached, files_json, cdn_urls_json, expires_at)
-VALUES (?, ?, ?, ?, ?)
-ON CONFLICT(info_hash) DO UPDATE SET
+INSERT INTO debrid_cache (provider, info_hash, cached, files_json, cdn_urls_json, expires_at)
+VALUES (?, ?, ?, ?, ?, ?)
+ON CONFLICT(provider, info_hash) DO UPDATE SET
 	cached = excluded.cached,
 	files_json = excluded.files_json,
 	cdn_urls_json = excluded.cdn_urls_json,
@@ -1195,8 +1248,9 @@ ON CONFLICT(info_hash) DO UPDATE SET
 	defer stmt.Close()
 
 	for _, r := range recs {
+		prov := strings.ToLower(strings.TrimSpace(r.Provider))
 		hash := strings.ToLower(strings.TrimSpace(r.InfoHash))
-		if hash == "" {
+		if prov == "" || hash == "" {
 			continue
 		}
 		cachedInt := 0
@@ -1211,7 +1265,7 @@ ON CONFLICT(info_hash) DO UPDATE SET
 		if err != nil || r.CDNURLs == nil {
 			cdnBytes = []byte("{}")
 		}
-		if _, err := stmt.ExecContext(ctx, hash, cachedInt, filesStr, string(cdnBytes), r.ExpiresAt); err != nil {
+		if _, err := stmt.ExecContext(ctx, prov, hash, cachedInt, filesStr, string(cdnBytes), r.ExpiresAt); err != nil {
 			return err
 		}
 	}

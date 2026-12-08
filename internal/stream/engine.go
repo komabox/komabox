@@ -341,14 +341,18 @@ func (e *Engine) resolveArchive(ctx context.Context, releaseToken, uncachedOverr
 				}
 			}
 			if resErr == nil {
+				providerName := res.Provider
+				if providerName == "" {
+					providerName = e.debrid.ProviderName()
+				}
 				if e.store != nil {
 					_ = e.store.RecordDebridDownload(ctx, payload.InfoHash, time.Now().UTC())
 				}
 				if !res.Ready {
-					slog.Info("stream queued on debrid, serving placeholder", "provider", e.debrid.ProviderName(), "infoHash", payload.InfoHash, "state", res.State, "progress", res.Progress)
+					slog.Info("stream queued on debrid, serving placeholder", "provider", providerName, "infoHash", payload.InfoHash, "state", res.State, "progress", res.Progress)
 					return resolvedArchive{
 						status: placeholder.Status{
-							Provider: e.debrid.ProviderName(),
+							Provider: providerName,
 							Title:    displayTitle,
 							State:    res.State,
 							Progress: res.Progress,
@@ -356,23 +360,23 @@ func (e *Engine) resolveArchive(ctx context.Context, releaseToken, uncachedOverr
 						canonicalToken: canonicalToken,
 						payload:        payload,
 						hasNonce:       hasNonce,
-						provider:       e.debrid.ProviderName(),
+						provider:       providerName,
 						displayTitle:   displayTitle,
 					}, nil
 				}
 				arc, openErr := e.openDebridURL(ctx, payload.InfoHash, filePath, res.URL)
 				if openErr != nil {
-					slog.Warn("failed to open debrid archive", "provider", e.debrid.ProviderName(), "infoHash", payload.InfoHash, "err", openErr)
+					slog.Warn("failed to open debrid archive", "provider", providerName, "infoHash", payload.InfoHash, "err", openErr)
 					return resolvedArchive{}, openErr
 				}
-				slog.Info("stream resolved via debrid", "provider", e.debrid.ProviderName(), "infoHash", payload.InfoHash, "fileIndex", payload.FileIndex)
+				slog.Info("stream resolved via debrid", "provider", providerName, "infoHash", payload.InfoHash, "fileIndex", payload.FileIndex)
 				e.archives.Put(canonicalToken, arc)
 				return resolvedArchive{
 					arc:            arc,
 					canonicalToken: canonicalToken,
 					payload:        payload,
 					hasNonce:       hasNonce,
-					provider:       e.debrid.ProviderName(),
+					provider:       providerName,
 					displayTitle:   displayTitle,
 				}, nil
 			}

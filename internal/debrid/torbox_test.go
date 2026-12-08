@@ -73,7 +73,100 @@ func TestTorBoxManagerCheckCachedAndResolve(t *testing.T) {
 	}
 
 	resolved, err := mgr.ResolveOrQueueFile(context.Background(), "magnet:?xt=urn:btih:1111111111111111111111111111111111111111", "1111111111111111111111111111111111111111", "v01.cbz", false)
-	if err != nil || !resolved.Ready || resolved.URL != "https://cdn.example.test/sample-v01.cbz" {
+	if err != nil || !resolved.Ready || resolved.URL != "https://cdn.example.test/sample-v01.cbz" || resolved.Provider != "torbox" {
 		t.Fatalf("unexpected resolved result: %+v err=%v", resolved, err)
+	}
+}
+
+type stubDebridClient struct {
+	name     string
+	enabled  bool
+	cached   map[string]CachedTorrent
+	resolve  func(hash string, allowUncached bool) (ResolveResult, error)
+	torrents []UserTorrent
+}
+
+func (s *stubDebridClient) Name() string  { return s.name }
+func (s *stubDebridClient) Enabled() bool { return s.enabled }
+func (s *stubDebridClient) CheckCached(_ context.Context, hashes []string) (map[string]CachedTorrent, error) {
+	out := make(map[string]CachedTorrent)
+	for _, h := range hashes {
+		if item, ok := s.cached[h]; ok {
+			out[h] = item
+		}
+	}
+	return out, nil
+}
+func (s *stubDebridClient) ListUserTorrents(_ context.Context) ([]UserTorrent, error) {
+	return append([]UserTorrent(nil), s.torrents...), nil
+}
+func (s *stubDebridClient) ResolveOrQueueFile(_ context.Context, _, infoHash, _ string, allowUncached bool) (ResolveResult, error) {
+	return s.resolve(infoHash, allowUncached)
+}
+
+func TestMultiProviderPriorityAndScopedCache(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "multi-debrid.db"))
+	if err != nil {
+		t.Fatalf("Open store failed: %v", err)
+	}
+	defer st.Close()
+
+	hBoth := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	hOnlyB := "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+
+	pA := &stubDebridClient{
+		name:    "ProviderA",
+		enabled: true,
+		cached: map[string]CachedTorrent{
+			hBoth: {Hash: hBoth, Name: "Shared"},
+		},
+		resolve: func(hash string, _ bool) (ResolveResult, error) {
+			return ResolveResult{Ready: true, URL: "https://a.example.test/" + hash}, nil
+		},
+		torrents: []UserTorrent{{ID: 1, Hash: hBoth, Name: "FromA", Ready: true}},
+	}
+	pB := &stubDebridClient{
+		name:    "ProviderB",
+		enabled: true,
+		cached: map[string]CachedTorrent{
+			hBoth:  {Hash: hBoth, Name: "Shared"},
+			hOnlyB: {Hash: hOnlyB, Name: "OnlyB"},
+		},
+		resolve: func(hash string, _ bool) (ResolveResult, error) {
+			return ResolveResult{Ready: true, URL: "https://b.example.test/" + hash}, nil
+		},
+		torrents: []UserTorrent{{ID: 2, Hash: hOnlyB, Name: "FromB", Ready: true}},
+	}
+
+	mgr := NewMultiManager([]DebridClient{pA, pB}, st)
+	if names := mgr.ProviderNames(); len(names) != 2 || names[0] != "ProviderA" || names[1] != "ProviderB" {
+		t.Fatalf("unexpected provider names: %+v", names)
+	}
+
+	// CheckCached aggregates across both providers without cache collisions.
+	cached, err := mgr.CheckCached(context.Background(), []string{hBoth, hOnlyB})
+	if err != nil {
+		t.Fatalf("CheckCached failed: %v", err)
+	}
+	if !cached[hBoth] || !cached[hOnlyB] {
+		t.Fatalf("expected both hashes cached across providers, got %+v", cached)
+	}
+
+	// hBoth resolves from higher-priority ProviderA.
+	resBoth, err := mgr.ResolveOrQueueFile(context.Background(), "", hBoth, "v01.cbz", false)
+	if err != nil || resBoth.Provider != "ProviderA" || resBoth.URL != "https://a.example.test/"+hBoth {
+		t.Fatalf("expected ProviderA for hBoth, got %+v err=%v", resBoth, err)
+	}
+
+	// hOnlyB resolves from ProviderB because ProviderA does not have it cached.
+	resOnlyB, err := mgr.ResolveOrQueueFile(context.Background(), "", hOnlyB, "v01.cbz", false)
+	if err != nil || resOnlyB.Provider != "ProviderB" || resOnlyB.URL != "https://b.example.test/"+hOnlyB {
+		t.Fatalf("expected ProviderB for hOnlyB, got %+v err=%v", resOnlyB, err)
+	}
+
+	// ListUserTorrents aggregates and tags each item with its provider name.
+	list, err := mgr.ListUserTorrents(context.Background())
+	if err != nil || len(list) != 2 || list[0].Provider != "ProviderA" || list[1].Provider != "ProviderB" {
+		t.Fatalf("unexpected aggregated user torrents: %+v err=%v", list, err)
 	}
 }

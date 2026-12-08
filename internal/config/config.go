@@ -29,6 +29,13 @@ const (
 	defaultDebridCacheLimitBytes = 5 * 1024 * 1024 * 1024 // 5 GiB
 )
 
+// DebridServiceConfig holds persisted runtime configuration for a single debrid provider.
+type DebridServiceConfig struct {
+	ID          string            `json:"id"`
+	Enabled     bool              `json:"enabled"`
+	Credentials map[string]string `json:"credentials,omitempty"`
+}
+
 // Config holds server, upstream provider, and P2P/Debrid runtime settings.
 type Config struct {
 	Addr                  string
@@ -43,6 +50,7 @@ type Config struct {
 	TorBoxURL             string
 	TorBoxAPIKey          string
 	TorBoxEnabled         bool
+	DebridServices        []DebridServiceConfig
 	UserAgent             string
 	RequestTimeout        time.Duration
 	DefaultUncachedPolicy string
@@ -128,10 +136,27 @@ func Load() Config {
 
 // ActiveTorBoxAPIKey returns the TorBox API key only when TorBox is enabled.
 func (c Config) ActiveTorBoxAPIKey() string {
+	if svc, ok := c.DebridService("torbox"); ok {
+		if !svc.Enabled {
+			return ""
+		}
+		return strings.TrimSpace(svc.Credentials["apiKey"])
+	}
 	if !c.TorBoxEnabled {
 		return ""
 	}
 	return c.TorBoxAPIKey
+}
+
+// DebridService looks up a configured debrid service by provider ID (case-insensitive).
+func (c Config) DebridService(id string) (DebridServiceConfig, bool) {
+	target := strings.ToLower(strings.TrimSpace(id))
+	for _, svc := range c.DebridServices {
+		if strings.ToLower(strings.TrimSpace(svc.ID)) == target {
+			return svc, true
+		}
+	}
+	return DebridServiceConfig{}, false
 }
 
 // DebridCacheDir returns the internal directory under DataDir used for temporary Debrid archive caching.
@@ -156,6 +181,46 @@ func (c Config) ApplySettings(settings map[string]json.RawMessage) Config {
 	}
 	if v, ok := decodeSetting[bool](settings, "torbox_enabled"); ok {
 		c.TorBoxEnabled = v
+	}
+	if v, ok := decodeSetting[[]DebridServiceConfig](settings, "debrid_services"); ok {
+		normalized := make([]DebridServiceConfig, 0, len(v))
+		seen := make(map[string]struct{}, len(v))
+		for _, svc := range v {
+			id := strings.ToLower(strings.TrimSpace(svc.ID))
+			if id == "" {
+				continue
+			}
+			if _, dup := seen[id]; dup {
+				continue
+			}
+			seen[id] = struct{}{}
+			creds := make(map[string]string, len(svc.Credentials))
+			for ck, cv := range svc.Credentials {
+				if trimmed := strings.TrimSpace(cv); trimmed != "" {
+					creds[ck] = trimmed
+				}
+			}
+			normalized = append(normalized, DebridServiceConfig{
+				ID:          id,
+				Enabled:     svc.Enabled,
+				Credentials: creds,
+			})
+		}
+		c.DebridServices = normalized
+		if tb, exists := c.DebridService("torbox"); exists {
+			c.TorBoxAPIKey = strings.TrimSpace(tb.Credentials["apiKey"])
+			c.TorBoxEnabled = tb.Enabled
+		}
+	} else if c.TorBoxAPIKey != "" || !c.TorBoxEnabled {
+		creds := map[string]string{}
+		if c.TorBoxAPIKey != "" {
+			creds["apiKey"] = c.TorBoxAPIKey
+		}
+		c.DebridServices = []DebridServiceConfig{{
+			ID:          "torbox",
+			Enabled:     c.TorBoxEnabled,
+			Credentials: creds,
+		}}
 	}
 	if v, ok := decodeSetting[string](settings, "default_uncached_policy"); ok && v != "" {
 		c.DefaultUncachedPolicy = NormalizeUncachedPolicy(v)

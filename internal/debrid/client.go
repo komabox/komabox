@@ -1,12 +1,13 @@
 // Copyright 2026 The Komabox Authors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-// Package debrid provides a provider-agnostic DebridClient interface, SQLite cache manager, and TorBox v1 implementation.
+// Package debrid provides a provider-agnostic DebridClient interface, multi-provider SQLite cache manager, and TorBox v1 implementation.
 package debrid
 
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"strings"
 	"sync"
@@ -33,8 +34,9 @@ type CachedTorrent struct {
 	Files []CachedFile `json:"files"`
 }
 
-// UserTorrent represents a torrent present in the user's Debrid account queue/library.
+// UserTorrent represents a torrent present in a user's Debrid account queue/library.
 type UserTorrent struct {
+	Provider string       `json:"provider,omitempty"`
 	ID       int          `json:"id"`
 	Hash     string       `json:"hash"`
 	Name     string       `json:"name"`
@@ -47,6 +49,7 @@ type UserTorrent struct {
 
 // ResolveResult describes either a ready direct download URL or active Debrid download progress.
 type ResolveResult struct {
+	Provider string  `json:"provider,omitempty"`
 	Ready    bool    `json:"ready"`
 	URL      string  `json:"url,omitempty"`
 	Progress float64 `json:"progress"`
@@ -62,81 +65,144 @@ type DebridClient interface {
 	ResolveOrQueueFile(ctx context.Context, magnet, infoHash, filePath string, allowUncached bool) (ResolveResult, error)
 }
 
-// Manager coordinates a DebridClient with SQLite caching and satisfies catalog.DebridChecker.
+// Manager coordinates one or more priority-ordered DebridClients with provider-scoped SQLite caching
+// and satisfies catalog.DebridChecker.
 type Manager struct {
-	mu     sync.RWMutex
-	client DebridClient
-	store  *store.Store
-	nowFn  func() time.Time
+	mu      sync.RWMutex
+	clients []DebridClient
+	store   *store.Store
+	nowFn   func() time.Time
 }
 
-// NewManager wraps a DebridClient with SQLite debrid_cache persistence.
+// NewManager wraps a single DebridClient with SQLite debrid_cache persistence.
 func NewManager(client DebridClient, st *store.Store) *Manager {
-	return &Manager{
-		client: client,
-		store:  st,
-		nowFn:  func() time.Time { return time.Now().UTC() },
+	var clients []DebridClient
+	if client != nil {
+		clients = []DebridClient{client}
 	}
+	return NewMultiManager(clients, st)
 }
 
-// SetClient hot-swaps the underlying DebridClient at runtime.
+// NewMultiManager wraps an ordered slice of DebridClients with provider-scoped SQLite debrid_cache persistence.
+func NewMultiManager(clients []DebridClient, st *store.Store) *Manager {
+	m := &Manager{
+		store: st,
+		nowFn: func() time.Time { return time.Now().UTC() },
+	}
+	m.SetClients(clients)
+	return m
+}
+
+// SetClient hot-swaps the manager to a single DebridClient at runtime.
 func (m *Manager) SetClient(client DebridClient) {
+	if client == nil {
+		m.SetClients(nil)
+		return
+	}
+	m.SetClients([]DebridClient{client})
+}
+
+// SetClients hot-swaps the priority-ordered list of DebridClients at runtime.
+func (m *Manager) SetClients(clients []DebridClient) {
+	filtered := make([]DebridClient, 0, len(clients))
+	for _, cl := range clients {
+		if cl != nil {
+			filtered = append(filtered, cl)
+		}
+	}
 	m.mu.Lock()
-	m.client = client
+	m.clients = filtered
 	m.mu.Unlock()
 }
 
-func (m *Manager) getClient() DebridClient {
+func (m *Manager) enabledClients() []DebridClient {
+	if m == nil {
+		return nil
+	}
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	return m.client
-}
-
-// Enabled reports whether a configured Debrid client is active.
-func (m *Manager) Enabled() bool {
-	if m == nil {
-		return false
+	out := make([]DebridClient, 0, len(m.clients))
+	for _, cl := range m.clients {
+		if cl != nil && cl.Enabled() {
+			out = append(out, cl)
+		}
 	}
-	cl := m.getClient()
-	return cl != nil && cl.Enabled()
+	return out
 }
 
-// ProviderName returns the active Debrid provider name, or empty string if disabled.
+// Enabled reports whether at least one configured Debrid client is active.
+func (m *Manager) Enabled() bool {
+	return len(m.enabledClients()) > 0
+}
+
+// ProviderName returns the highest-priority active Debrid provider name, or empty string if disabled.
 func (m *Manager) ProviderName() string {
-	cl := m.getClient()
-	if cl == nil || !cl.Enabled() {
+	clients := m.enabledClients()
+	if len(clients) == 0 {
 		return ""
 	}
-	return cl.Name()
+	return clients[0].Name()
 }
 
-// CheckCached implements catalog.DebridChecker using SQLite debrid_cache + upstream batch checks.
+// ProviderNames returns all active Debrid provider names in priority order.
+func (m *Manager) ProviderNames() []string {
+	clients := m.enabledClients()
+	if len(clients) == 0 {
+		return nil
+	}
+	names := make([]string, 0, len(clients))
+	for _, cl := range clients {
+		names = append(names, cl.Name())
+	}
+	return names
+}
+
+// CheckCached implements catalog.DebridChecker across all active providers using provider-scoped SQLite cache.
 func (m *Manager) CheckCached(ctx context.Context, hashes []string) (map[string]bool, error) {
 	out := make(map[string]bool)
-	if !m.Enabled() || len(hashes) == 0 {
+	clients := m.enabledClients()
+	if len(clients) == 0 || len(hashes) == 0 {
 		return out, nil
 	}
 
-	normalized := make([]string, 0, len(hashes))
-	seen := make(map[string]struct{}, len(hashes))
-	for _, h := range hashes {
-		nh := strings.ToLower(strings.TrimSpace(h))
-		if nh == "" {
-			continue
-		}
-		if _, ok := seen[nh]; !ok {
-			seen[nh] = struct{}{}
-			normalized = append(normalized, nh)
-		}
-	}
+	normalized := normalizeHashes(hashes)
 	if len(normalized) == 0 {
 		return out, nil
 	}
 
+	var firstErr error
+	anySucceeded := false
+	for _, cl := range clients {
+		providerRes, err := m.checkCachedForClient(ctx, cl, normalized)
+		if err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		anySucceeded = true
+		for h, cached := range providerRes {
+			if cached {
+				out[h] = true
+			} else if _, exists := out[h]; !exists {
+				out[h] = false
+			}
+		}
+	}
+	if !anySucceeded && firstErr != nil {
+		return out, firstErr
+	}
+	return out, nil
+}
+
+func (m *Manager) checkCachedForClient(ctx context.Context, cl DebridClient, normalized []string) (map[string]bool, error) {
+	out := make(map[string]bool, len(normalized))
+	providerKey := strings.ToLower(strings.TrimSpace(cl.Name()))
 	now := m.nowFn()
+
 	var missing []string
 	if m.store != nil && !config.CacheBypassFromContext(ctx) {
-		cachedMap, err := m.store.GetDebridCacheBatch(ctx, normalized, now)
+		cachedMap, err := m.store.GetDebridCacheBatch(ctx, providerKey, normalized, now)
 		if err == nil {
 			for _, h := range normalized {
 				if rec, ok := cachedMap[h]; ok {
@@ -156,10 +222,6 @@ func (m *Manager) CheckCached(ctx context.Context, hashes []string) (map[string]
 		return out, nil
 	}
 
-	cl := m.getClient()
-	if cl == nil || !cl.Enabled() {
-		return out, nil
-	}
 	upstream, err := cl.CheckCached(ctx, missing)
 	if err != nil {
 		slog.Warn("debrid cache check failed", "provider", cl.Name(), "hashes", len(missing), "err", err)
@@ -176,6 +238,7 @@ func (m *Manager) CheckCached(ctx context.Context, hashes []string) (map[string]
 			filesJSON, _ = json.Marshal(item.Files)
 		}
 		toSave = append(toSave, store.DebridCacheRecord{
+			Provider:  providerKey,
 			InfoHash:  h,
 			Cached:    isCached,
 			FilesJSON: filesJSON,
@@ -188,20 +251,115 @@ func (m *Manager) CheckCached(ctx context.Context, hashes []string) (map[string]
 	return out, nil
 }
 
-// ResolveOrQueueFile resolves a direct CDN URL or queues an uncached torrent if allowUncached is true.
+// ResolveOrQueueFile resolves a direct CDN URL from the highest-priority provider that has the torrent cached,
+// or queues an uncached torrent on the highest-priority provider if allowUncached is true.
 func (m *Manager) ResolveOrQueueFile(ctx context.Context, magnet, infoHash, filePath string, allowUncached bool) (ResolveResult, error) {
-	cl := m.getClient()
-	if cl == nil || !cl.Enabled() {
+	clients := m.enabledClients()
+	if len(clients) == 0 {
 		return ResolveResult{}, nil
 	}
-	return cl.ResolveOrQueueFile(ctx, magnet, infoHash, filePath, allowUncached)
+	if len(clients) == 1 {
+		res, err := clients[0].ResolveOrQueueFile(ctx, magnet, infoHash, filePath, allowUncached)
+		if err == nil && res.Provider == "" {
+			res.Provider = clients[0].Name()
+		}
+		return res, err
+	}
+
+	normHash := strings.ToLower(strings.TrimSpace(infoHash))
+	var cachedClients []DebridClient
+	var otherClients []DebridClient
+	for _, cl := range clients {
+		cachedMap, err := m.checkCachedForClient(ctx, cl, []string{normHash})
+		if err == nil && cachedMap[normHash] {
+			cachedClients = append(cachedClients, cl)
+		} else {
+			otherClients = append(otherClients, cl)
+		}
+	}
+
+	var lastErr error
+	// First pass: try providers that report the torrent as cached in priority order.
+	for _, cl := range cachedClients {
+		res, err := cl.ResolveOrQueueFile(ctx, magnet, infoHash, filePath, false)
+		if err != nil {
+			slog.Warn("debrid cached resolve failed, trying next provider", "provider", cl.Name(), "infoHash", normHash, "err", err)
+			lastErr = err
+			continue
+		}
+		if res.Provider == "" {
+			res.Provider = cl.Name()
+		}
+		return res, nil
+	}
+
+	// Second pass: if uncached queuing is allowed, try remaining providers in priority order.
+	if allowUncached {
+		candidates := append(otherClients, cachedClients...)
+		for _, cl := range candidates {
+			res, err := cl.ResolveOrQueueFile(ctx, magnet, infoHash, filePath, true)
+			if err != nil {
+				slog.Warn("debrid uncached queue failed, trying next provider", "provider", cl.Name(), "infoHash", normHash, "err", err)
+				lastErr = err
+				continue
+			}
+			if res.Provider == "" {
+				res.Provider = cl.Name()
+			}
+			return res, nil
+		}
+	}
+
+	if lastErr != nil {
+		return ResolveResult{}, lastErr
+	}
+	return ResolveResult{}, errors.New("no debrid provider had torrent cached")
 }
 
-// ListUserTorrents returns all user torrents from the Debrid provider.
+// ListUserTorrents aggregates user torrents from all active Debrid providers in priority order.
 func (m *Manager) ListUserTorrents(ctx context.Context) ([]UserTorrent, error) {
-	cl := m.getClient()
-	if cl == nil || !cl.Enabled() {
+	clients := m.enabledClients()
+	if len(clients) == 0 {
 		return nil, nil
 	}
-	return cl.ListUserTorrents(ctx)
+	var all []UserTorrent
+	var firstErr error
+	anySucceeded := false
+	for _, cl := range clients {
+		items, err := cl.ListUserTorrents(ctx)
+		if err != nil {
+			slog.Warn("debrid list user torrents failed", "provider", cl.Name(), "err", err)
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		anySucceeded = true
+		for i := range items {
+			if items[i].Provider == "" {
+				items[i].Provider = cl.Name()
+			}
+		}
+		all = append(all, items...)
+	}
+	if !anySucceeded && firstErr != nil {
+		return nil, firstErr
+	}
+	return all, nil
+}
+
+func normalizeHashes(hashes []string) []string {
+	normalized := make([]string, 0, len(hashes))
+	seen := make(map[string]struct{}, len(hashes))
+	for _, h := range hashes {
+		nh := strings.ToLower(strings.TrimSpace(h))
+		if nh == "" {
+			continue
+		}
+		if _, ok := seen[nh]; !ok {
+			seen[nh] = struct{}{}
+			normalized = append(normalized, nh)
+		}
+	}
+	return normalized
 }

@@ -113,7 +113,11 @@ export function Layout() {
             </div>
             <div className="flex items-center justify-between">
               <span>Debrid</span>
-              <span className="text-slate-300">{overview.debridProvider || "Disabled"}</span>
+              <span className="truncate pl-2 text-slate-300">
+                {overview.debridProviders && overview.debridProviders.length > 0
+                  ? overview.debridProviders.join(", ")
+                  : overview.debridProvider || "Disabled"}
+              </span>
             </div>
           </div>
         )}

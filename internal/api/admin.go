@@ -53,6 +53,7 @@ func (s *Server) handleAdminOverview(w http.ResponseWriter, r *http.Request) {
 		"debridCacheLimitBytes": cfg.DebridCacheLimitBytes,
 		"storage":               usage,
 		"debridProvider":        s.debridProviderName(),
+		"debridProviders":       s.debridProviderNames(),
 		"stats":                 stats,
 		"repos":                 repoURLs(cfg.RepoDir, baseURL),
 	})
@@ -505,7 +506,7 @@ func (s *Server) handleAdminUpdateSettings(w http.ResponseWriter, r *http.Reques
 		s.nyaa.SetBaseURL(updatedCfg.NyaaURL)
 	}
 	if s.debrid != nil {
-		s.debrid.SetClient(debrid.NewTorBoxClient(updatedCfg.TorBoxURL, updatedCfg.ActiveTorBoxAPIKey(), updatedCfg.UserAgent, s.http))
+		s.debrid.SetClients(debrid.BuildClients(updatedCfg, s.http))
 	}
 	if s.p2p != nil {
 		s.p2p.UpdateConfig(updatedCfg)
@@ -546,6 +547,256 @@ func (s *Server) debridProviderName() string {
 		return ""
 	}
 	return s.debrid.ProviderName()
+}
+
+func (s *Server) debridProviderNames() []string {
+	if s.debrid == nil || !s.debrid.Enabled() {
+		return []string{}
+	}
+	names := s.debrid.ProviderNames()
+	if names == nil {
+		return []string{}
+	}
+	return names
+}
+
+type debridServiceView struct {
+	debrid.ProviderMetadata
+	Enabled           bool              `json:"enabled"`
+	Configured        bool              `json:"configured"`
+	Active            bool              `json:"active"`
+	MaskedCredentials map[string]string `json:"maskedCredentials"`
+}
+
+func buildOrderedServicesConfig(cfg config.Config) []config.DebridServiceConfig {
+	registered := debrid.ListProviders()
+	byID := make(map[string]config.DebridServiceConfig, len(cfg.DebridServices))
+	order := make([]string, 0, len(registered))
+	seen := make(map[string]struct{}, len(registered))
+
+	for _, svc := range cfg.DebridServices {
+		id := strings.ToLower(strings.TrimSpace(svc.ID))
+		if _, ok := debrid.GetProvider(id); !ok {
+			continue
+		}
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		byID[id] = svc
+		order = append(order, id)
+	}
+	for _, meta := range registered {
+		if _, ok := seen[meta.ID]; !ok {
+			seen[meta.ID] = struct{}{}
+			order = append(order, meta.ID)
+		}
+	}
+
+	out := make([]config.DebridServiceConfig, 0, len(order))
+	for _, id := range order {
+		if svc, ok := byID[id]; ok {
+			creds := make(map[string]string, len(svc.Credentials))
+			for k, v := range svc.Credentials {
+				if trimmed := strings.TrimSpace(v); trimmed != "" {
+					creds[k] = trimmed
+				}
+			}
+			out = append(out, config.DebridServiceConfig{
+				ID:          id,
+				Enabled:     svc.Enabled,
+				Credentials: creds,
+			})
+		} else {
+			out = append(out, config.DebridServiceConfig{
+				ID:          id,
+				Enabled:     false,
+				Credentials: map[string]string{},
+			})
+		}
+	}
+	return out
+}
+
+func (s *Server) buildServiceViews(cfg config.Config) []debridServiceView {
+	ordered := buildOrderedServicesConfig(cfg)
+	views := make([]debridServiceView, 0, len(ordered))
+	for _, svc := range ordered {
+		spec, ok := debrid.GetProvider(svc.ID)
+		if !ok {
+			continue
+		}
+		masked := make(map[string]string, len(spec.Metadata.Fields))
+		configured := true
+		for _, field := range spec.Metadata.Fields {
+			val := strings.TrimSpace(svc.Credentials[field.Key])
+			if val == "" {
+				if field.Required {
+					configured = false
+				}
+				continue
+			}
+			if field.Secret {
+				masked[field.Key] = maskSecret(val)
+			} else {
+				masked[field.Key] = val
+			}
+		}
+		if len(spec.Metadata.Fields) == 0 {
+			configured = true
+		}
+		views = append(views, debridServiceView{
+			ProviderMetadata:  spec.Metadata,
+			Enabled:           svc.Enabled,
+			Configured:        configured,
+			Active:            configured && svc.Enabled,
+			MaskedCredentials: masked,
+		})
+	}
+	return views
+}
+
+func (s *Server) persistAndReloadServices(ctx context.Context, services []config.DebridServiceConfig) (config.Config, error) {
+	if err := s.store.SetSetting(ctx, "debrid_services", services); err != nil {
+		return config.Config{}, err
+	}
+	// Keep legacy torbox settings synchronized for backward compatibility.
+	for _, svc := range services {
+		if svc.ID == "torbox" {
+			_ = s.store.SetSetting(ctx, "torbox_api_key", strings.TrimSpace(svc.Credentials["apiKey"]))
+			_ = s.store.SetSetting(ctx, "torbox_enabled", svc.Enabled)
+		}
+	}
+	allSettings, err := s.store.GetAllSettings(ctx)
+	if err != nil {
+		return config.Config{}, err
+	}
+	current := s.getConfig()
+	updatedCfg := config.Load().ApplySettings(allSettings)
+	updatedCfg.Addr = current.Addr
+	updatedCfg.DataDir = current.DataDir
+	updatedCfg.DBPath = current.DBPath
+	updatedCfg.TorrentDir = current.TorrentDir
+	updatedCfg.RepoDir = current.RepoDir
+	updatedCfg.AdminKey = current.AdminKey
+	updatedCfg.APIToken = current.APIToken
+	s.setConfig(updatedCfg)
+
+	if s.debrid != nil {
+		s.debrid.SetClients(debrid.BuildClients(updatedCfg, s.http))
+	}
+	if s.stream != nil {
+		s.stream.UpdateConfig(updatedCfg)
+	}
+	return updatedCfg, nil
+}
+
+func (s *Server) handleAdminListServices(w http.ResponseWriter, _ *http.Request) {
+	cfg := s.getConfig()
+	writeJSON(w, http.StatusOK, map[string]any{
+		"services": s.buildServiceViews(cfg),
+	})
+}
+
+func (s *Server) handleAdminUpdateService(w http.ResponseWriter, r *http.Request) {
+	id := strings.ToLower(strings.TrimSpace(r.PathValue("id")))
+	spec, ok := debrid.GetProvider(id)
+	if !ok {
+		writeError(w, http.StatusNotFound, "unknown debrid provider")
+		return
+	}
+
+	var body struct {
+		Enabled     *bool             `json:"enabled,omitempty"`
+		Credentials map[string]string `json:"credentials,omitempty"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json body")
+		return
+	}
+
+	allowedFields := make(map[string]struct{}, len(spec.Metadata.Fields))
+	for _, f := range spec.Metadata.Fields {
+		allowedFields[f.Key] = struct{}{}
+	}
+
+	services := buildOrderedServicesConfig(s.getConfig())
+	for i := range services {
+		if services[i].ID != id {
+			continue
+		}
+		if services[i].Credentials == nil {
+			services[i].Credentials = map[string]string{}
+		}
+		for k, v := range body.Credentials {
+			if _, allowed := allowedFields[k]; !allowed {
+				continue
+			}
+			trimmed := strings.TrimSpace(v)
+			if trimmed == "" {
+				delete(services[i].Credentials, k)
+			} else {
+				services[i].Credentials[k] = trimmed
+			}
+		}
+		if body.Enabled != nil {
+			services[i].Enabled = *body.Enabled
+		}
+		break
+	}
+
+	updatedCfg, err := s.persistAndReloadServices(r.Context(), services)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	slog.Info("admin updated debrid service", "provider", id, "activeProviders", s.debridProviderNames())
+	writeJSON(w, http.StatusOK, map[string]any{
+		"services": s.buildServiceViews(updatedCfg),
+	})
+}
+
+func (s *Server) handleAdminReorderServices(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Order []string `json:"order"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json body")
+		return
+	}
+
+	current := buildOrderedServicesConfig(s.getConfig())
+	byID := make(map[string]config.DebridServiceConfig, len(current))
+	for _, svc := range current {
+		byID[svc.ID] = svc
+	}
+
+	reordered := make([]config.DebridServiceConfig, 0, len(current))
+	seen := make(map[string]struct{}, len(current))
+	for _, rawID := range body.Order {
+		id := strings.ToLower(strings.TrimSpace(rawID))
+		if svc, ok := byID[id]; ok {
+			if _, dup := seen[id]; !dup {
+				seen[id] = struct{}{}
+				reordered = append(reordered, svc)
+			}
+		}
+	}
+	for _, svc := range current {
+		if _, ok := seen[svc.ID]; !ok {
+			reordered = append(reordered, svc)
+		}
+	}
+
+	updatedCfg, err := s.persistAndReloadServices(r.Context(), reordered)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	slog.Info("admin reordered debrid services", "activeProviders", s.debridProviderNames())
+	writeJSON(w, http.StatusOK, map[string]any{
+		"services": s.buildServiceViews(updatedCfg),
+	})
 }
 
 func maskSecret(s string) string {

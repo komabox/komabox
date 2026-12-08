@@ -41,6 +41,7 @@ export interface AdminOverview {
   debridCacheLimitBytes: number;
   storage: StorageUsage;
   debridProvider: string;
+  debridProviders?: string[];
   stats: CacheStats;
   repos: Record<string, string>;
 }
@@ -89,6 +90,7 @@ export interface DebridFile {
 }
 
 export interface DebridTorrent {
+  provider?: string;
   id: number;
   hash: string;
   name: string;
@@ -228,4 +230,29 @@ export interface AdminSettings {
   torboxApiKeyMasked: string;
   hasAdminKey: boolean;
   hasApiToken: boolean;
+}
+
+export interface CredentialField {
+  key: string;
+  label: string;
+  placeholder: string;
+  secret: boolean;
+  required: boolean;
+}
+
+export interface DebridServiceView {
+  id: string;
+  name: string;
+  description: string;
+  keyUrl?: string;
+  supportsCacheCheck: boolean;
+  fields: CredentialField[];
+  enabled: boolean;
+  configured: boolean;
+  active: boolean;
+  maskedCredentials: Record<string, string>;
+}
+
+export interface ServicesResponse {
+  services: DebridServiceView[];
 }

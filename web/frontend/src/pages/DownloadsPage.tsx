@@ -566,11 +566,18 @@ export function DownloadsPage() {
               const pct = Math.min(100, Math.round((d.progress || 0) * 100));
               return (
                 <div
-                  key={d.hash || d.id}
+                  key={`${d.provider || "debrid"}-${d.hash || d.id}`}
                   className="rounded-lg border border-slate-800 bg-slate-950/70 p-3"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-sm font-medium text-slate-100">{d.name || d.hash}</span>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {d.provider && (
+                        <span className="rounded bg-indigo-500/15 px-1.5 py-0.5 text-[11px] font-medium text-indigo-300">
+                          {d.provider}
+                        </span>
+                      )}
+                      <span className="text-sm font-medium text-slate-100">{d.name || d.hash}</span>
+                    </div>
                     <span
                       className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
                         d.ready

@@ -808,3 +808,83 @@ func TestReleaseFilterSettingsClientVsWebUI(t *testing.T) {
 		t.Fatalf("expected all 4 releases for client after disabling filters, got %+v", clientAllHashes)
 	}
 }
+
+func TestAdminServicesEndpoints(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "services.db"))
+	if err != nil {
+		t.Fatalf("Open store failed: %v", err)
+	}
+	defer st.Close()
+
+	debMgr := debrid.NewMultiManager(nil, st)
+	router := NewRouterWithDeps(Dependencies{
+		Config: config.Load(),
+		Store:  st,
+		Debrid: debMgr,
+	})
+
+	// 1. GET /admin/api/services lists registered TorBox provider as unconfigured.
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/admin/api/services", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on GET /admin/api/services, got %d body=%s", rec.Code, rec.Body.String())
+	}
+	var listResp struct {
+		Services []struct {
+			ID                string            `json:"id"`
+			Name              string            `json:"name"`
+			Enabled           bool              `json:"enabled"`
+			Configured        bool              `json:"configured"`
+			Active            bool              `json:"active"`
+			MaskedCredentials map[string]string `json:"maskedCredentials"`
+		} `json:"services"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &listResp); err != nil {
+		t.Fatalf("unmarshal services: %v", err)
+	}
+	if len(listResp.Services) == 0 || listResp.Services[0].ID != "torbox" || listResp.Services[0].Configured || listResp.Services[0].Active {
+		t.Fatalf("unexpected initial services: %+v", listResp.Services)
+	}
+
+	// 2. PUT /admin/api/services/torbox configures and activates TorBox.
+	putReq := httptest.NewRequest(http.MethodPut, "/admin/api/services/torbox", bytes.NewBufferString(`{"enabled":true,"credentials":{"apiKey":"tb-1234567890"}}`))
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, putReq)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on PUT /admin/api/services/torbox, got %d body=%s", rec.Code, rec.Body.String())
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &listResp); err != nil {
+		t.Fatalf("unmarshal updated services: %v", err)
+	}
+	if !listResp.Services[0].Configured || !listResp.Services[0].Active || listResp.Services[0].MaskedCredentials["apiKey"] == "" {
+		t.Fatalf("expected active configured TorBox, got %+v", listResp.Services[0])
+	}
+	if !debMgr.Enabled() || debMgr.ProviderName() != "torbox" {
+		t.Fatalf("expected live debrid manager enabled for torbox, got enabled=%v name=%q", debMgr.Enabled(), debMgr.ProviderName())
+	}
+
+	// 3. Toggling enabled=false disables TorBox without losing its saved key.
+	putReq = httptest.NewRequest(http.MethodPut, "/admin/api/services/torbox", bytes.NewBufferString(`{"enabled":false}`))
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, putReq)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on disable TorBox, got %d body=%s", rec.Code, rec.Body.String())
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &listResp); err != nil {
+		t.Fatalf("unmarshal disabled services: %v", err)
+	}
+	if !listResp.Services[0].Configured || listResp.Services[0].Active || listResp.Services[0].Enabled {
+		t.Fatalf("expected configured-but-disabled TorBox, got %+v", listResp.Services[0])
+	}
+	if debMgr.Enabled() {
+		t.Fatalf("expected live debrid manager disabled after toggle")
+	}
+
+	// 4. Unknown provider returns 404.
+	putReq = httptest.NewRequest(http.MethodPut, "/admin/api/services/unknown", bytes.NewBufferString(`{"enabled":true}`))
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, putReq)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 for unknown provider, got %d", rec.Code)
+	}
+}

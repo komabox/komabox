@@ -1,7 +1,7 @@
 // Copyright 2026 The Komabox Authors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
   ArrowLeft,
@@ -21,6 +21,9 @@ import type { PageInfo, PagesResult } from "../types/api";
 type ReaderMode = "single" | "strip";
 type ReaderFit = "width" | "height" | "original";
 
+const STRIP_LOAD_MARGIN = "2500px 0px";
+const STRIP_UNLOAD_MARGIN = "6000px 0px";
+
 function StripPage({
   page,
   src,
@@ -37,15 +40,16 @@ function StripPage({
   const [loaded, setLoaded] = useState(false);
   const [errored, setErrored] = useState(false);
   const [retryTick, setRetryTick] = useState(0);
+  const [naturalSize, setNaturalSize] = useState<{ width: number; height: number } | null>(null);
 
   useEffect(() => {
     setShouldLoad(false);
     setLoaded(false);
     setErrored(false);
+    setNaturalSize(null);
   }, [src]);
 
   useEffect(() => {
-    if (shouldLoad) return;
     const el = containerRef.current;
     if (!el) return;
 
@@ -54,31 +58,66 @@ function StripPage({
       return;
     }
 
-    const observer = new IntersectionObserver(
+    if (!shouldLoad) {
+      const loadObserver = new IntersectionObserver(
+        (entries) => {
+          if (entries.some((entry) => entry.isIntersecting)) {
+            setShouldLoad(true);
+            loadObserver.disconnect();
+          }
+        },
+        { rootMargin: STRIP_LOAD_MARGIN },
+      );
+      loadObserver.observe(el);
+      return () => loadObserver.disconnect();
+    }
+
+    const unloadObserver = new IntersectionObserver(
       (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) {
-          setShouldLoad(true);
-          observer.disconnect();
+        if (entries.every((entry) => !entry.isIntersecting)) {
+          setShouldLoad(false);
+          setLoaded(false);
+          unloadObserver.disconnect();
         }
       },
-      { rootMargin: "2500px 0px" },
+      { rootMargin: STRIP_UNLOAD_MARGIN },
     );
-
-    observer.observe(el);
-    return () => observer.disconnect();
+    unloadObserver.observe(el);
+    return () => unloadObserver.disconnect();
   }, [shouldLoad, src]);
 
   const effectiveSrc =
     retryTick > 0 ? `${src}${src.includes("?") ? "&" : "?"}retry=${retryTick}` : src;
 
-  const placeholderSizeClass =
-    fit === "height"
-      ? "h-[82vh] aspect-[2/3] max-w-full"
-      : "w-full max-w-[920px] aspect-[2/3]";
+  let placeholderSizeClass = "w-full max-w-[920px] aspect-[2/3]";
+  let placeholderStyle: CSSProperties | undefined;
+
+  if (naturalSize) {
+    const ratio = `${naturalSize.width} / ${naturalSize.height}`;
+    if (fit === "height") {
+      placeholderSizeClass = "max-w-full";
+      placeholderStyle = {
+        height: `min(82vh, ${naturalSize.height}px)`,
+        aspectRatio: ratio,
+      };
+    } else if (fit === "original") {
+      placeholderSizeClass = "max-w-none";
+      placeholderStyle = {
+        width: `${naturalSize.width}px`,
+        height: `${naturalSize.height}px`,
+      };
+    } else {
+      placeholderSizeClass = "w-full max-w-[920px]";
+      placeholderStyle = { aspectRatio: ratio };
+    }
+  } else if (fit === "height") {
+    placeholderSizeClass = "h-[82vh] aspect-[2/3] max-w-full";
+  }
 
   return (
     <div
       ref={containerRef}
+      style={loaded ? undefined : placeholderStyle}
       className={
         loaded
           ? "flex w-full justify-center"
@@ -90,7 +129,13 @@ function StripPage({
           src={effectiveSrc}
           alt={page.name}
           decoding="async"
-          onLoad={() => setLoaded(true)}
+          onLoad={(e) => {
+            const { naturalWidth, naturalHeight } = e.currentTarget;
+            if (naturalWidth > 0 && naturalHeight > 0) {
+              setNaturalSize({ width: naturalWidth, height: naturalHeight });
+            }
+            setLoaded(true);
+          }}
           onError={() => setErrored(true)}
           className={
             loaded

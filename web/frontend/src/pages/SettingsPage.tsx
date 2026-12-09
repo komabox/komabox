@@ -317,7 +317,7 @@ export function SettingsPage() {
                 />
               </span>
               <span className="text-[11px] text-slate-500">
-                When multiple torrents contain the same volume, only show the one with the highest seeds.
+                When multiple torrents contain the same volume, only show the one with the highest seeds. Ignored for Indexer Fallback entries.
               </span>
             </label>
 
@@ -337,7 +337,7 @@ export function SettingsPage() {
                 />
               </span>
               <span className="text-[11px] text-slate-500">
-                Only hides individual chapter releases in client apps; still shown in Admin/Web UI.
+                Only hides individual chapter releases in client apps; still shown in Admin/Web UI and Indexer Fallback entries.
               </span>
             </label>
           </div>

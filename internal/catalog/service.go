@@ -350,6 +350,12 @@ func (s *Service) GetReleases(ctx context.Context, seriesID string, opts Release
 	}
 
 	policy := config.NormalizeUncachedPolicy(opts.UncachedPolicy)
+	// Indexer fallback entries (nyaa:<slug>) have no matched canonical manga, so
+	// manga-level curation filters (HideChapters, DedupVolumes) are ignored to
+	// present the torrent's releases as-is.
+	isIndexerFallback := anilistID == 0
+	hideChapters := opts.HideChapters && !isIndexerFallback
+	dedupVolumes := opts.DedupVolumes && !isIndexerFallback
 
 	var filtered []store.TorrentRecord
 	for _, t := range torrents {
@@ -415,14 +421,14 @@ func (s *Service) GetReleases(ctx context.Context, seriesID string, opts Release
 			if opts.HideUncached && item.Availability == AvailUncached {
 				continue
 			}
-			if opts.HideChapters && isChapterRelease(item) {
+			if hideChapters && isChapterRelease(item) {
 				continue
 			}
 			items = append(items, item)
 		}
 	}
 
-	if opts.DedupVolumes {
+	if dedupVolumes {
 		items = dedupVolumeReleases(items)
 	}
 

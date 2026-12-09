@@ -738,6 +738,14 @@ func TestReleaseFilterSettingsClientVsWebUI(t *testing.T) {
 		t.Fatalf("UpsertTorrents failed: %v", err)
 	}
 
+	if err := st.UpsertTitleMapping(ctx, store.TitleMappingRecord{
+		NormalizedTitle: "sample series",
+		AniListID:       500,
+		ManualOverride:  true,
+	}); err != nil {
+		t.Fatalf("UpsertTitleMapping failed: %v", err)
+	}
+
 	cat := catalog.NewService(st, nil, nil)
 	cat.SetDebridChecker(stubDebridChecker{cached: map[string]bool{}})
 
@@ -783,20 +791,27 @@ func TestReleaseFilterSettingsClientVsWebUI(t *testing.T) {
 		return hashes
 	}
 
-	// 2. Client app request (default settings): hides 0-seed uncached Vol. 2 and Ch. 10; keeps highest-seeded Vol. 1 (100 seeds).
-	clientHashes := getReleaseHashes("/api/v1/manga/nyaa:sample-series/releases")
+	// 2. Client app request on matched series (default settings): hides 0-seed uncached Vol. 2 and Ch. 10; keeps highest-seeded Vol. 1 (100 seeds).
+	clientHashes := getReleaseHashes("/api/v1/manga/al:500/releases")
 	if len(clientHashes) != 1 || clientHashes[0] != hVol1HighSeeded {
 		t.Fatalf("unexpected client releases with defaults: %+v", clientHashes)
 	}
 
-	// 3. Web UI request (?view=web): shows 0-seed uncached Vol. 2 and Ch. 10, while deduping Vol. 1 to highest seeders (100).
-	webHashes := getReleaseHashes("/api/v1/manga/nyaa:sample-series/releases?view=web")
+	// 2b. Client app request on indexer fallback (nyaa:sample-series) with default settings:
+	// ignores HideChapters and DedupVolumes, still hides 0-seed uncached Vol. 2.
+	fallbackHashes := getReleaseHashes("/api/v1/manga/nyaa:sample-series/releases")
+	if len(fallbackHashes) != 3 {
+		t.Fatalf("expected 3 releases on indexer fallback (Ch. 10 + both Vol. 1), got %+v", fallbackHashes)
+	}
+
+	// 3. Web UI request (?view=web) on matched series: shows 0-seed uncached Vol. 2 and Ch. 10, while deduping Vol. 1 to highest seeders (100).
+	webHashes := getReleaseHashes("/api/v1/manga/al:500/releases?view=web")
 	if len(webHashes) != 3 || webHashes[0] != hChap1Seeded || webHashes[1] != hVol2ZeroSeedUncached || webHashes[2] != hVol1HighSeeded {
 		t.Fatalf("unexpected web UI releases with defaults: %+v", webHashes)
 	}
 
 	// 3b. Show All request (?view=all): bypasses HideUncached, DedupVolumes, and HideChapters, returning all 4 releases.
-	allViewHashes := getReleaseHashes("/api/v1/manga/nyaa:sample-series/releases?view=all")
+	allViewHashes := getReleaseHashes("/api/v1/manga/al:500/releases?view=all")
 	if len(allViewHashes) != 4 {
 		t.Fatalf("expected all 4 releases for ?view=all with defaults, got %+v", allViewHashes)
 	}
@@ -809,7 +824,7 @@ func TestReleaseFilterSettingsClientVsWebUI(t *testing.T) {
 		t.Fatalf("expected 200 on PUT /admin/api/settings, got %d body=%s", rec.Code, rec.Body.String())
 	}
 
-	clientAllHashes := getReleaseHashes("/api/v1/manga/nyaa:sample-series/releases")
+	clientAllHashes := getReleaseHashes("/api/v1/manga/al:500/releases")
 	if len(clientAllHashes) != 4 {
 		t.Fatalf("expected all 4 releases for client after disabling filters, got %+v", clientAllHashes)
 	}

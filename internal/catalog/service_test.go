@@ -1208,6 +1208,14 @@ func TestGetReleasesFilteringAndVolumeDedup(t *testing.T) {
 		t.Fatalf("UpsertTorrents failed: %v", err)
 	}
 
+	if err := st.UpsertTitleMapping(ctx, store.TitleMappingRecord{
+		NormalizedTitle: "sample series",
+		AniListID:       500,
+		ManualOverride:  true,
+	}); err != nil {
+		t.Fatalf("UpsertTitleMapping failed: %v", err)
+	}
+
 	svc := NewService(st, nil, nil)
 	svc.SetDebridChecker(&fakeDebrid{
 		cached: map[string]bool{
@@ -1215,8 +1223,8 @@ func TestGetReleasesFilteringAndVolumeDedup(t *testing.T) {
 		},
 	})
 
-	// 1. No filters: all 6 releases returned.
-	all, err := svc.GetReleases(ctx, "nyaa:sample-series", ReleasesOptions{UncachedPolicy: "p2p"})
+	// 1. No filters on matched series (al:500): all 6 releases returned.
+	all, err := svc.GetReleases(ctx, "al:500", ReleasesOptions{UncachedPolicy: "p2p"})
 	if err != nil {
 		t.Fatalf("GetReleases(all) failed: %v", err)
 	}
@@ -1224,8 +1232,8 @@ func TestGetReleasesFilteringAndVolumeDedup(t *testing.T) {
 		t.Fatalf("expected 6 releases without filters, got %d: %+v", len(all), all)
 	}
 
-	// 2. DedupVolumes only: Vol. 1 keeps highest seeders (100), Vol. 2, Vol. 3, and both chapters remain.
-	deduped, err := svc.GetReleases(ctx, "nyaa:sample-series", ReleasesOptions{
+	// 2. DedupVolumes only on matched series: Vol. 1 keeps highest seeders (100), Vol. 2, Vol. 3, and both chapters remain.
+	deduped, err := svc.GetReleases(ctx, "al:500", ReleasesOptions{
 		UncachedPolicy: "p2p",
 		DedupVolumes:   true,
 	})
@@ -1248,8 +1256,8 @@ func TestGetReleasesFilteringAndVolumeDedup(t *testing.T) {
 		t.Fatalf("expected highest-seeded Vol. 1 to be kept")
 	}
 
-	// 3. HideChapters only: hides Ch. 15 and Vol. 01 Ch. 03, keeps all 4 volume-only releases.
-	noChaps, err := svc.GetReleases(ctx, "nyaa:sample-series", ReleasesOptions{
+	// 3. HideChapters only on matched series: hides Ch. 15 and Vol. 01 Ch. 03, keeps all 4 volume-only releases.
+	noChaps, err := svc.GetReleases(ctx, "al:500", ReleasesOptions{
 		UncachedPolicy: "p2p",
 		HideChapters:   true,
 	})
@@ -1265,9 +1273,9 @@ func TestGetReleasesFilteringAndVolumeDedup(t *testing.T) {
 		}
 	}
 
-	// 4. All three enabled (HideUncached + DedupVolumes + HideChapters):
+	// 4. All three enabled on matched series (HideUncached + DedupVolumes + HideChapters):
 	// Zero-seed uncached Vol. 3 is hidden; zero-seed Debrid-cached Vol. 2 and seeded Vol. 1 (100 seeds) remain; chapters are hidden.
-	combined, err := svc.GetReleases(ctx, "nyaa:sample-series", ReleasesOptions{
+	combined, err := svc.GetReleases(ctx, "al:500", ReleasesOptions{
 		UncachedPolicy: "p2p",
 		HideUncached:   true,
 		DedupVolumes:   true,
@@ -1281,5 +1289,25 @@ func TestGetReleasesFilteringAndVolumeDedup(t *testing.T) {
 	}
 	if combined[0].InfoHash != hVol2ZeroSeedCached || combined[1].InfoHash != hVol1HighSeeded {
 		t.Fatalf("unexpected combined releases order/selection: %+v", combined)
+	}
+
+	// 5. Indexer fallback (nyaa:sample-series) ignores HideChapters and DedupVolumes so everything is presented as-is,
+	// while still honoring HideUncached (hiding 0-seed uncached Vol. 3).
+	fallbackRes, err := svc.GetReleases(ctx, "nyaa:sample-series", ReleasesOptions{
+		UncachedPolicy: "p2p",
+		HideUncached:   true,
+		DedupVolumes:   true,
+		HideChapters:   true,
+	})
+	if err != nil {
+		t.Fatalf("GetReleases(fallback) failed: %v", err)
+	}
+	if len(fallbackRes) != 5 {
+		t.Fatalf("expected 5 releases on indexer fallback (all except 0-seed uncached Vol. 3), got %d: %+v", len(fallbackRes), fallbackRes)
+	}
+	for _, r := range fallbackRes {
+		if r.InfoHash == hVol3ZeroSeedUncached {
+			t.Fatalf("expected 0-seed uncached torrent to still be hidden on indexer fallback")
+		}
 	}
 }

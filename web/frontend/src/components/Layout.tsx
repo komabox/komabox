@@ -4,7 +4,6 @@
 import { useEffect, useState } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
 import {
-  BookOpen,
   Cloud,
   Compass,
   Download,
@@ -74,9 +73,7 @@ export function Layout() {
     <div className="flex h-full flex-col gap-5 p-4">
       <div className="flex items-center justify-between px-1">
         <div className="flex items-center gap-3">
-          <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-600/20 text-indigo-400 ring-1 ring-indigo-500/40">
-            <BookOpen className="h-4 w-4" />
-          </span>
+          <img src="/favicon.svg" alt="Komabox" className="h-8 w-8 shrink-0" />
           <div>
             <h1 className="text-base font-bold tracking-tight text-slate-100">Komabox</h1>
           </div>

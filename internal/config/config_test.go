@@ -170,4 +170,11 @@ func TestLoadAddrAndPortFallback(t *testing.T) {
 			t.Fatalf("expected 127.0.0.1:7070, got %q", got)
 		}
 	})
+
+	t.Run("extension default url trimmed", func(t *testing.T) {
+		t.Setenv("EXTENSION_DEFAULT_URL", "https://komabox.example.test/")
+		if got := Load().ExtensionDefaultURL; got != "https://komabox.example.test" {
+			t.Fatalf("expected https://komabox.example.test, got %q", got)
+		}
+	})
 }

@@ -527,6 +527,7 @@ func (s *Server) handleAdminUpdateSettings(w http.ResponseWriter, r *http.Reques
 	updatedCfg.DBPath = current.DBPath
 	updatedCfg.TorrentDir = current.TorrentDir
 	updatedCfg.RepoDir = current.RepoDir
+	updatedCfg.ExtensionDefaultURL = current.ExtensionDefaultURL
 	updatedCfg.AdminKey = current.AdminKey
 	updatedCfg.APIToken = current.APIToken
 	s.setConfig(updatedCfg)
@@ -707,6 +708,7 @@ func (s *Server) persistAndReloadServices(ctx context.Context, services []config
 	updatedCfg.DBPath = current.DBPath
 	updatedCfg.TorrentDir = current.TorrentDir
 	updatedCfg.RepoDir = current.RepoDir
+	updatedCfg.ExtensionDefaultURL = current.ExtensionDefaultURL
 	updatedCfg.AdminKey = current.AdminKey
 	updatedCfg.APIToken = current.APIToken
 	s.setConfig(updatedCfg)

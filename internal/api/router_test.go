@@ -1105,3 +1105,84 @@ func TestAdminIndexerSearchAndImport(t *testing.T) {
 		t.Fatalf("expected inCatalog=true after import, got %+v", searchResp2.Items)
 	}
 }
+
+func TestRepoURLPriority(t *testing.T) {
+	tmp := t.TempDir()
+	st, err := store.Open(filepath.Join(tmp, "repo-priority.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	repoMihon := filepath.Join(tmp, "repo", "mihon")
+	if err := os.MkdirAll(repoMihon, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repoMihon, "index.min.json"), []byte(`{"baseUrl":"__BASE_URL__"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	makeRouter := func(extDefaultURL string) http.Handler {
+		cfg := config.Load()
+		cfg.DataDir = filepath.Join(tmp, "data")
+		cfg.TorrentDir = filepath.Join(tmp, "torrents")
+		cfg.RepoDir = filepath.Join(tmp, "repo")
+		cfg.ExtensionDefaultURL = extDefaultURL
+		return NewRouterWithDeps(Dependencies{
+			Config: cfg,
+			Store:  st,
+		})
+	}
+
+	// 1. EXTENSION_DEFAULT_URL takes precedence over incoming request host for local repos,
+	//    while missing local repos fall back to GitHub Pages.
+	rWithExt := makeRouter("https://komabox.example.test/")
+	req := httptest.NewRequest(http.MethodGet, "/admin/api/overview", nil)
+	req.Host = "internal.local:8080"
+	rec := httptest.NewRecorder()
+	rWithExt.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d body=%s", rec.Code, rec.Body.String())
+	}
+	var ov struct {
+		Repos map[string]string `json:"repos"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &ov); err != nil {
+		t.Fatalf("unmarshal overview: %v", err)
+	}
+	if got := ov.Repos["mihon"]; got != "https://komabox.example.test/repo/mihon/index.min.json" {
+		t.Fatalf("expected EXTENSION_DEFAULT_URL for mihon, got %q", got)
+	}
+	if got := ov.Repos["aidoku"]; got != publicRepoBaseURL+"/aidoku/index.json" {
+		t.Fatalf("expected GitHub Pages fallback for aidoku, got %q", got)
+	}
+
+	// Also verifies /repo/mihon/index.min.json substitutes EXTENSION_DEFAULT_URL.
+	reqRepo := httptest.NewRequest(http.MethodGet, "/repo/mihon/index.min.json", nil)
+	reqRepo.Host = "internal.local:8080"
+	recRepo := httptest.NewRecorder()
+	rWithExt.ServeHTTP(recRepo, reqRepo)
+	if recRepo.Code != http.StatusOK || !bytes.Contains(recRepo.Body.Bytes(), []byte(`"https://komabox.example.test"`)) {
+		t.Fatalf("expected EXTENSION_DEFAULT_URL in repo json, got code=%d body=%s", recRepo.Code, recRepo.Body.String())
+	}
+
+	// 2. When EXTENSION_DEFAULT_URL is unset, local repos use incoming HTTP request.
+	rNoExt := makeRouter("")
+	req2 := httptest.NewRequest(http.MethodGet, "/admin/api/overview", nil)
+	req2.Host = "lan.example.test:8080"
+	rec2 := httptest.NewRecorder()
+	rNoExt.ServeHTTP(rec2, req2)
+	if rec2.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", rec2.Code)
+	}
+	ov.Repos = nil
+	if err := json.Unmarshal(rec2.Body.Bytes(), &ov); err != nil {
+		t.Fatalf("unmarshal overview 2: %v", err)
+	}
+	if got := ov.Repos["mihon"]; got != "http://lan.example.test:8080/repo/mihon/index.min.json" {
+		t.Fatalf("expected request host URL for mihon, got %q", got)
+	}
+	if got := ov.Repos["aidoku"]; got != publicRepoBaseURL+"/aidoku/index.json" {
+		t.Fatalf("expected GitHub Pages fallback for aidoku, got %q", got)
+	}
+}

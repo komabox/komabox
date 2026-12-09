@@ -79,7 +79,7 @@ Useful local variables:
 | `KOMABOX_ACCESS_TOKEN` | unset | Protects `/api/v1/*` (and admin if `KOMABOX_ADMIN_KEY` is unset). |
 | `KOMABOX_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, or `error`. |
 
-Docker-only values in `.env` (`PUID`, `PGID`, `EXTENSION_DEFAULT_URL`) are ignored by the local server.
+Docker-only values in `.env` (`PUID`, `PGID`) are ignored by the local server.
 
 ### 2. Build the embedded dashboard
 

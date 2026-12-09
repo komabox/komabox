@@ -43,6 +43,7 @@ type Config struct {
 	DBPath                string
 	TorrentDir            string
 	RepoDir               string
+	ExtensionDefaultURL   string
 	AdminKey              string
 	APIToken              string
 	NyaaURL               string
@@ -121,6 +122,7 @@ func Load() Config {
 		DBPath:                envOrDefault("KOMABOX_DB_PATH", filepath.Join(dataDir, "komabox.db")),
 		TorrentDir:            envOrDefault("KOMABOX_TORRENT_DIR", "./torrents"),
 		RepoDir:               envOrDefault("KOMABOX_REPO_DIR", "./repo"),
+		ExtensionDefaultURL:   strings.TrimRight(strings.TrimSpace(os.Getenv("EXTENSION_DEFAULT_URL")), "/"),
 		AdminKey:              strings.TrimSpace(os.Getenv("KOMABOX_ADMIN_KEY")),
 		APIToken:              strings.TrimSpace(os.Getenv("KOMABOX_ACCESS_TOKEN")),
 		NyaaURL:               "",

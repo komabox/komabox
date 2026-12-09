@@ -20,13 +20,14 @@ export interface ConfirmOptions {
 
 interface AppContextValue {
   token: string;
-  saveToken: (next: string) => void;
+  authRevision: number;
+  saveToken: (next: string) => Promise<boolean>;
   openTokenModal: () => void;
   authRequired: boolean;
   overview: AdminOverview | null;
   overviewUpdatedAt: number;
   overviewError: string | null;
-  refreshOverview: () => Promise<void>;
+  refreshOverview: () => Promise<boolean>;
   notify: (message: string, tone?: ToastItem["tone"]) => void;
   confirm: (opts: ConfirmOptions) => Promise<boolean>;
 }
@@ -35,6 +36,7 @@ const AppContext = createContext<AppContextValue | null>(null);
 
 export function AppProvider({ children }: { children: React.ReactNode }) {
   const [token, setToken] = useState<string>(() => getStoredToken());
+  const [authRevision, setAuthRevision] = useState(0);
   const [tokenModalOpen, setTokenModalOpen] = useState(false);
   const [tokenDraft, setTokenDraft] = useState("");
   const [authRequired, setAuthRequired] = useState(false);
@@ -57,7 +59,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }, 3200);
   }, []);
 
-  const refreshOverview = useCallback(async () => {
+  const refreshOverview = useCallback(async (): Promise<boolean> => {
     const onPublicView =
       window.location.pathname.startsWith("/admin/series/") ||
       window.location.pathname.startsWith("/admin/reader/");
@@ -69,6 +71,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setOverviewUpdatedAt(Date.now());
       setOverviewError(null);
       setAuthRequired(false);
+      return true;
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Failed to connect";
       setOverview(null);
@@ -76,17 +79,22 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (err instanceof ApiError && err.status === 401) {
         setAuthRequired(true);
       }
+      return false;
     }
   }, []);
 
   const saveToken = useCallback(
-    (next: string) => {
+    async (next: string): Promise<boolean> => {
       const trimmed = next.trim();
       setStoredToken(trimmed);
       setToken(trimmed);
       setTokenModalOpen(false);
       setAuthRequired(false);
-      void refreshOverview();
+      const ok = await refreshOverview();
+      if (ok) {
+        setAuthRevision((n) => n + 1);
+      }
+      return ok;
     },
     [refreshOverview],
   );
@@ -171,6 +179,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     <AppContext.Provider
       value={{
         token,
+        authRevision,
         saveToken,
         openTokenModal,
         authRequired,
@@ -211,10 +220,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           }}
         >
           <form
-            onSubmit={(e) => {
+            onSubmit={async (e) => {
               e.preventDefault();
-              saveToken(tokenDraft);
-              notify("Access token updated", "success");
+              const ok = await saveToken(tokenDraft);
+              if (ok) {
+                notify("Access token updated", "success");
+              } else {
+                notify("Invalid access token", "error");
+              }
             }}
             className="w-full max-w-md rounded-xl border border-neutral-700 bg-neutral-900 p-5 shadow-2xl motion-safe:animate-dialog-panel"
           >

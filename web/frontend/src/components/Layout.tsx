@@ -41,7 +41,7 @@ const navLinkClass = ({ isActive }: { isActive: boolean }) =>
   }`;
 
 export function Layout() {
-  const { overview, overviewUpdatedAt, overviewError, authRequired, openTokenModal } = useApp();
+  const { overview, overviewUpdatedAt, overviewError, authRequired, authRevision, openTokenModal } = useApp();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const location = useLocation();
@@ -228,7 +228,7 @@ export function Layout() {
         )}
 
         <main className={`mx-auto w-full flex-1 ${isReaderRoute ? "max-w-7xl p-3 sm:p-5" : "max-w-6xl p-4 sm:p-6"}`}>
-          <Outlet />
+          <Outlet key={authRevision} />
         </main>
       </div>
     </div>

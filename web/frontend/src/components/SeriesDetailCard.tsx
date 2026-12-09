@@ -150,7 +150,7 @@ export function SeriesDetailCard({
               )}
               {showAdminBadges && detail.normalizedKey && (
                 <span className="rounded-full bg-slate-800 px-2.5 py-0.5 text-xs text-slate-400">
-                  key: {detail.normalizedKey}
+                  Key: {detail.normalizedKey}
                 </span>
               )}
             </div>

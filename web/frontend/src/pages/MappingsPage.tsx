@@ -219,11 +219,11 @@ export function MappingsPage() {
                           : "bg-slate-800 text-slate-300"
                       }`}
                     >
-                      {m.manualOverride ? "manual override" : "auto"}
+                      {m.manualOverride ? "Manual Override" : "Auto"}
                     </span>
                     {m.customCoverUrl && (
                       <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[11px] text-slate-300">
-                        custom cover
+                        Custom Cover
                       </span>
                     )}
                   </div>

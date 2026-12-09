@@ -234,6 +234,23 @@ export function fmtProviderName(provider?: string): string {
   }
 }
 
+export function fmtCatalogSource(source?: string): string {
+  const s = (source || "").trim();
+  if (!s) return "";
+  switch (s.toLowerCase()) {
+    case "cache":
+      return "Cache";
+    case "html":
+      return "HTML";
+    case "rss":
+      return "RSS";
+    case "local":
+      return "Local";
+    default:
+      return humanizeLabel(s);
+  }
+}
+
 export function fmtSeriesStatus(status?: string): string {
   const s = (status || "").trim();
   if (!s) return "";

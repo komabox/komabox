@@ -397,7 +397,7 @@ export function TorrentGroupsList({
                     </span>
                   )}
                   <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[11px] text-slate-300">
-                    {g.items.length} {g.items.length === 1 ? "file" : "files"}
+                    {g.items.length} {g.items.length === 1 ? "File" : "Files"}
                   </span>
                 </div>
 

@@ -6,7 +6,7 @@ import { Link, useLocation, useNavigate, useSearchParams } from "react-router-do
 import { ChevronLeft, ChevronRight, Search, Terminal } from "lucide-react";
 import { useApp } from "../context/AppContext";
 import { apiJSON, fetchHealthz } from "../lib/api";
-import { ANILIST_LOGO_URL, fmtCategory, fmtDate } from "../lib/format";
+import { ANILIST_LOGO_URL, fmtCatalogSource, fmtCategory, fmtDate } from "../lib/format";
 import type { BrowseResult, HealthzResponse } from "../types/api";
 
 export function BrowsePage() {
@@ -252,7 +252,7 @@ export function BrowsePage() {
             {result && (
               <>
                 <span className="rounded-full bg-slate-800 px-2 py-0.5 text-slate-300">
-                  source: {result.source || "-"}
+                  Source: {fmtCatalogSource(result.source) || "-"}
                 </span>
                 <span className="text-slate-400">{result.items.length} series</span>
               </>

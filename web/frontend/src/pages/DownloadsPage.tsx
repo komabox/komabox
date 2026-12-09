@@ -356,12 +356,12 @@ export function DownloadsPage() {
                       <div className="mt-1.5 flex flex-wrap gap-1.5">
                         {t.external && (
                           <span className="rounded-full bg-indigo-500/20 px-2 py-0.5 text-[11px] text-indigo-300">
-                            adopted
+                            Adopted
                           </span>
                         )}
                         {t.pinned && (
                           <span className="rounded-full bg-emerald-500/20 px-2 py-0.5 text-[11px] text-emerald-300">
-                            pinned
+                            Pinned
                           </span>
                         )}
                         <span

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Copy, Save } from "lucide-react";
+import { Copy, ExternalLink, Save } from "lucide-react";
 import { useApp } from "../context/AppContext";
 import { apiJSON } from "../lib/api";
 import type { AdminSettings } from "../types/api";
@@ -59,6 +59,39 @@ function formatRepoLabel(name: string): string {
       return "Paperback";
     default:
       return name ? name.charAt(0).toUpperCase() + name.slice(1) : name;
+  }
+}
+
+interface DirectAddConfig {
+  label: string;
+  href: string;
+  className: string;
+}
+
+function getRepoDirectAdd(name: string, url: string): DirectAddConfig | null {
+  switch (name.toLowerCase()) {
+    case "aidoku":
+      return {
+        label: "Add to Aidoku",
+        href: `aidoku://addSourceList?url=${url}`,
+        className: "border-[#FD3052] bg-[#FD3052] text-white hover:bg-[#FD3052]/90",
+      };
+    case "mihon":
+      return {
+        label: "Add to Mihon",
+        href: `mihon://extension-store?url=${encodeURIComponent(url)}`,
+        className: "border-[#0358A0] bg-[#0358A0] text-white hover:bg-[#0358A0]/90",
+      };
+    case "paperback": {
+      const repoBaseUrl = url.replace(/\/versioning\.json$/, "");
+      return {
+        label: "Add to Paperback",
+        href: `paperback://addRepo?displayName=${encodeURIComponent("Komabox")}&url=${encodeURIComponent(repoBaseUrl)}`,
+        className: "border-[#2B3142] bg-[#2B3142] text-white hover:bg-[#2B3142]/90",
+      };
+    }
+    default:
+      return null;
   }
 }
 
@@ -160,6 +193,7 @@ export function SettingsPage() {
         <div className="space-y-2">
           {Object.entries(repos).map(([name, url]) => {
             const label = formatRepoLabel(name);
+            const directAdd = getRepoDirectAdd(name, url);
             return (
               <div
                 key={name}
@@ -169,16 +203,26 @@ export function SettingsPage() {
                   <div className="text-xs font-bold text-neutral-100">{label}</div>
                   <div className="break-all text-xs text-neutral-400">{url}</div>
                 </div>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    await navigator.clipboard.writeText(url);
-                    notify(`Copied ${label} repo URL`, "success");
-                  }}
-                  className="inline-flex items-center gap-1 rounded-md border border-neutral-700 bg-neutral-800 px-2.5 py-1 text-xs text-neutral-200 hover:border-neutral-500"
-                >
-                  <Copy className="h-3 w-3" /> Copy URL
-                </button>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {directAdd && (
+                    <a
+                      href={directAdd.href}
+                      className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-xs font-medium ${directAdd.className}`}
+                    >
+                      <ExternalLink className="h-3 w-3" /> {directAdd.label}
+                    </a>
+                  )}
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await navigator.clipboard.writeText(url);
+                      notify(`Copied ${label} repo URL`, "success");
+                    }}
+                    className="inline-flex items-center gap-1 rounded-md border border-neutral-700 bg-neutral-800 px-2.5 py-1 text-xs text-neutral-200 hover:border-neutral-500"
+                  >
+                    <Copy className="h-3 w-3" /> Copy URL
+                  </button>
+                </div>
               </div>
             );
           })}

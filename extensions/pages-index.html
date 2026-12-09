@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Komabox Extension Repositories</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #ffffff;
+      --text: #111827;
+      --muted: #4b5563;
+      --card-bg: #ffffff;
+      --border: #e5e7eb;
+      --code-bg: #f3f4f6;
+      --code-text: #1f2937;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0a0a0a;
+        --text: #f5f5f5;
+        --muted: #a3a3a3;
+        --card-bg: #171717;
+        --border: #262626;
+        --code-bg: #262626;
+        --code-text: #d4d4d4;
+      }
+    }
+    body {
+      font-family: system-ui, -apple-system, sans-serif;
+      max-width: 720px;
+      margin: 3rem auto;
+      padding: 0 1rem;
+      line-height: 1.6;
+      background: var(--bg);
+      color: var(--text);
+    }
+    p {
+      color: var(--muted);
+    }
+    p strong {
+      color: var(--text);
+    }
+    code {
+      background: var(--code-bg);
+      color: var(--code-text);
+      padding: 0.15rem 0.4rem;
+      border-radius: 4px;
+      word-break: break-all;
+      font-size: 0.875rem;
+    }
+    ul {
+      list-style: none;
+      padding: 0;
+    }
+    li {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+      margin: 0.75rem 0;
+      padding: 0.75rem 1rem;
+      background: var(--card-bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+    }
+    .info {
+      min-width: 0;
+    }
+    .label {
+      font-weight: 700;
+      display: block;
+      margin-bottom: 0.15rem;
+    }
+    .btn {
+      display: inline-block;
+      padding: 0.4rem 0.85rem;
+      border-radius: 6px;
+      color: #fff;
+      text-decoration: none;
+      font-size: 0.875rem;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+    .btn:hover {
+      opacity: 0.9;
+    }
+    .btn-mihon {
+      background: #0358A0;
+    }
+    .btn-aidoku {
+      background: #FD3052;
+    }
+    .btn-paperback {
+      background: #2B3142;
+    }
+  </style>
+</head>
+<body>
+  <h1>Komabox Extension Repositories</h1>
+  <p>Add the repository URL for your client, then configure your <strong>Komabox Server URL</strong> in the extension settings.</p>
+  <ul>
+    <li>
+      <div class="info">
+        <span class="label">Mihon</span>
+        <code id="mihon-url">https://komabox.github.io/komabox/mihon/index.min.json</code>
+      </div>
+      <a id="mihon-btn" class="btn btn-mihon" href="mihon://extension-store?url=https%3A%2F%2Fkomabox.github.io%2Fkomabox%2Fmihon%2Findex.min.json">Add to Mihon</a>
+    </li>
+    <li>
+      <div class="info">
+        <span class="label">Aidoku</span>
+        <code id="aidoku-url">https://komabox.github.io/komabox/aidoku/index.json</code>
+      </div>
+      <a id="aidoku-btn" class="btn btn-aidoku" href="aidoku://addSourceList?url=https://komabox.github.io/komabox/aidoku/index.json">Add to Aidoku</a>
+    </li>
+    <li>
+      <div class="info">
+        <span class="label">Paperback 0.9</span>
+        <code id="paperback-url">https://komabox.github.io/komabox/paperback/versioning.json</code>
+      </div>
+      <a id="paperback-btn" class="btn btn-paperback" href="paperback://addRepo?displayName=Komabox&amp;url=https%3A%2F%2Fkomabox.github.io%2Fkomabox%2Fpaperback">Add to Paperback</a>
+    </li>
+  </ul>
+  <script>
+    if (window.location.protocol === "http:" || window.location.protocol === "https:") {
+      const base =
+        window.location.origin +
+        window.location.pathname.replace(/\/index\.html$/, "").replace(/\/$/, "");
+      const mihonUrl = `${base}/mihon/index.min.json`;
+      const aidokuUrl = `${base}/aidoku/index.json`;
+      const paperbackBase = `${base}/paperback`;
+
+      document.getElementById("mihon-url").textContent = mihonUrl;
+      document.getElementById("mihon-btn").href =
+        `mihon://extension-store?url=${encodeURIComponent(mihonUrl)}`;
+
+      document.getElementById("aidoku-url").textContent = aidokuUrl;
+      document.getElementById("aidoku-btn").href = `aidoku://addSourceList?url=${aidokuUrl}`;
+
+      document.getElementById("paperback-url").textContent = `${paperbackBase}/versioning.json`;
+      document.getElementById("paperback-btn").href =
+        `paperback://addRepo?displayName=Komabox&url=${encodeURIComponent(paperbackBase)}`;
+    }
+  </script>
+</body>
+</html>

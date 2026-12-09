@@ -104,6 +104,9 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
       - name: Setup Pages
         id: pages
         uses: actions/configure-pages@v6
@@ -137,30 +140,7 @@ jobs:
           done
 
           touch _site/.nojekyll
-          cat > _site/index.html <<EOF
-          <!doctype html>
-          <html lang="en">
-          <head>
-            <meta charset="utf-8">
-            <meta name="viewport" content="width=device-width, initial-scale=1">
-            <title>Komabox Extension Repositories</title>
-            <style>
-              body { font-family: system-ui, -apple-system, sans-serif; max-width: 720px; margin: 3rem auto; padding: 0 1rem; line-height: 1.6; }
-              code { background: #f3f4f6; padding: 0.15rem 0.4rem; border-radius: 4px; word-break: break-all; }
-              li { margin: 0.75rem 0; }
-            </style>
-          </head>
-          <body>
-            <h1>Komabox Extension Repositories</h1>
-            <p>Add the repository URL for your client, then configure your <strong>Komabox Server URL</strong> in the extension settings.</p>
-            <ul>
-              <li><strong>Mihon:</strong> <code>${BASE}/mihon/index.min.json</code></li>
-              <li><strong>Aidoku:</strong> <code>${BASE}/aidoku/index.json</code></li>
-              <li><strong>Paperback 0.9:</strong> <code>${BASE}/paperback/versioning.json</code></li>
-            </ul>
-          </body>
-          </html>
-          EOF
+          cp extensions/pages-index.html _site/index.html
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v5

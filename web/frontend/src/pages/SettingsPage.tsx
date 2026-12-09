@@ -43,6 +43,12 @@ function buildFormState(s: AdminSettings): FormState {
   };
 }
 
+const UNCACHED_POLICY_DESCRIPTIONS: Record<string, string> = {
+  p2p: "Streams from local storage or Debrid when cached; otherwise falls back to the embedded P2P BitTorrent engine.",
+  debrid: "Queues uncached releases on the configured Debrid provider and never falls back to P2P.",
+  hide: "Only shows releases already available locally or cached on Debrid, and blocks streaming uncached releases.",
+};
+
 function formatRepoLabel(name: string): string {
   switch (name.toLowerCase()) {
     case "aidoku":
@@ -279,6 +285,10 @@ export function SettingsPage() {
                 <option value="debrid">Debrid-Only</option>
                 <option value="hide">Hide Uncached</option>
               </select>
+              <span className="text-[11px] text-slate-500">
+                {UNCACHED_POLICY_DESCRIPTIONS[form.defaultUncachedPolicy] ??
+                  UNCACHED_POLICY_DESCRIPTIONS.p2p}
+              </span>
             </label>
 
             <label className="flex flex-col gap-1 text-xs text-slate-400">

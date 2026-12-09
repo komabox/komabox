@@ -205,7 +205,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       {/* Access Token Modal */}
       {tokenModalOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-[2px] motion-safe:animate-dialog-backdrop"
           onClick={(e) => {
             if (e.target === e.currentTarget) setTokenModalOpen(false);
           }}
@@ -216,7 +216,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
               saveToken(tokenDraft);
               notify("Access token updated", "success");
             }}
-            className="w-full max-w-md rounded-xl border border-neutral-700 bg-neutral-900 p-5 shadow-2xl"
+            className="w-full max-w-md rounded-xl border border-neutral-700 bg-neutral-900 p-5 shadow-2xl motion-safe:animate-dialog-panel"
           >
             <h3 className="text-base font-semibold text-neutral-100">
               {authRequired ? "Admin Authentication Required" : "Admin / Access Token"}
@@ -256,7 +256,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       {/* Confirm Modal */}
       {confirmState && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-[2px] motion-safe:animate-dialog-backdrop"
           onClick={(e) => {
             if (e.target === e.currentTarget) closeConfirm(false);
           }}
@@ -264,7 +264,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           <div
             role="dialog"
             aria-modal="true"
-            className="w-full max-w-md rounded-xl border border-neutral-700 bg-neutral-900 p-5 shadow-2xl"
+            className="w-full max-w-md rounded-xl border border-neutral-700 bg-neutral-900 p-5 shadow-2xl motion-safe:animate-dialog-panel"
           >
             <h3 className="text-base font-semibold text-neutral-100">{confirmState.opts.title}</h3>
             <p className="mt-2 text-sm text-neutral-300">{confirmState.opts.message}</p>

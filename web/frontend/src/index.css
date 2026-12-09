@@ -12,6 +12,28 @@
   --color-brand-800: #0c593a;
   --color-brand-900: #084029;
   --color-brand-950: #042417;
+  --animate-dialog-backdrop: dialog-backdrop-in 150ms ease-out both;
+  --animate-dialog-panel: dialog-panel-in 180ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes dialog-backdrop-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes dialog-panel-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
 }
 
 @layer base {

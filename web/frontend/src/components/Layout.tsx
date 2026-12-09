@@ -20,15 +20,15 @@ import { useApp } from "../context/AppContext";
 import { fmtDuration, fmtProviderName } from "../lib/format";
 
 const navItems = [
-  { to: "/downloads", label: "Downloads & Queue", icon: Download },
-  { to: "/browse", label: "Browse & Search", icon: Compass },
-  { to: "/services", label: "Services", icon: Cloud },
-  { to: "/storage", label: "Storage & Cache", icon: HardDrive },
-  { to: "/mappings", label: "Catalog & Mappings", icon: Link2 },
-  { to: "/explorer", label: "API Explorer", icon: Terminal },
+  { to: "/admin/downloads", label: "Downloads & Queue", icon: Download },
+  { to: "/admin/browse", label: "Browse & Search", icon: Compass },
+  { to: "/admin/services", label: "Services", icon: Cloud },
+  { to: "/admin/storage", label: "Storage & Cache", icon: HardDrive },
+  { to: "/admin/mappings", label: "Catalog & Mappings", icon: Link2 },
+  { to: "/admin/explorer", label: "API Explorer", icon: Terminal },
 ];
 
-const settingsItem = { to: "/settings", label: "Settings & Extensions", icon: Settings };
+const settingsItem = { to: "/admin/settings", label: "Settings & Extensions", icon: Settings };
 
 const navLinkClass = ({ isActive }: { isActive: boolean }) =>
   `flex items-center gap-2.5 rounded-lg border px-3 py-2 text-sm transition-colors ${
@@ -42,7 +42,7 @@ export function Layout() {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const location = useLocation();
-  const isReaderRoute = location.pathname.startsWith("/reader/");
+  const isReaderRoute = location.pathname.startsWith("/admin/reader/");
 
   useEffect(() => {
     if (!mobileOpen) return;

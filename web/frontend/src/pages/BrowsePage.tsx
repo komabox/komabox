@@ -101,7 +101,7 @@ export function BrowsePage() {
     }
   };
 
-  const explorerLink = `/explorer?${new URLSearchParams({
+  const explorerLink = `/admin/explorer?${new URLSearchParams({
     endpoint: q.trim() ? "search" : "browse",
     q: q.trim(),
     category,
@@ -222,7 +222,7 @@ export function BrowsePage() {
           onSubmit={(e) => {
             e.preventDefault();
             if (directId.trim()) {
-              navigate(`/series/${encodeURIComponent(directId.trim())}`, {
+              navigate(`/admin/series/${encodeURIComponent(directId.trim())}`, {
                 state: { from: currentRoute },
               });
             }
@@ -311,7 +311,7 @@ export function BrowsePage() {
             {result.items.map((item) => (
               <Link
                 key={item.id}
-                to={`/series/${encodeURIComponent(item.id)}`}
+                to={`/admin/series/${encodeURIComponent(item.id)}`}
                 state={{ from: currentRoute }}
                 className="group flex flex-col overflow-hidden rounded-xl border border-slate-800 bg-slate-900/80 transition hover:-translate-y-0.5 hover:border-indigo-500/60"
               >

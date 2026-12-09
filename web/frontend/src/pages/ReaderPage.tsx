@@ -468,10 +468,10 @@ export function ReaderPage() {
     const targetSeries = seriesParam || resolvedSeriesId;
     if (targetSeries) {
       const qs = uncached ? `?uncached=${encodeURIComponent(uncached)}` : "";
-      navigate(`/series/${encodeURIComponent(targetSeries)}${qs}`);
+      navigate(`/admin/series/${encodeURIComponent(targetSeries)}${qs}`);
       return;
     }
-    navigate("/browse");
+    navigate("/admin/browse");
   };
 
   return (
@@ -526,7 +526,7 @@ export function ReaderPage() {
             <Copy className="h-3 w-3" /> Token
           </button>
           <Link
-            to={`/explorer?${new URLSearchParams({
+            to={`/admin/explorer?${new URLSearchParams({
               endpoint: "pages",
               releaseToken: decodedToken,
               uncached,

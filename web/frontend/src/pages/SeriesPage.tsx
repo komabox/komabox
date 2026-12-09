@@ -22,7 +22,7 @@ export function SeriesPage() {
   const navigate = useNavigate();
   const { overview, notify } = useApp();
   const [searchParams, setSearchParams] = useSearchParams();
-  const backTo = (location.state as { from?: string } | null)?.from || "/browse";
+  const backTo = (location.state as { from?: string } | null)?.from || "/admin/browse";
 
   const uncached = searchParams.get("uncached") || "";
   const category = searchParams.get("category") || "";
@@ -167,7 +167,7 @@ export function SeriesPage() {
               </Link>
             )}
             <Link
-              to={`/explorer?${new URLSearchParams({ endpoint: "manga", seriesId: decodedId }).toString()}`}
+              to={`/admin/explorer?${new URLSearchParams({ endpoint: "manga", seriesId: decodedId }).toString()}`}
               className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs text-slate-200 hover:border-slate-500"
             >
               <Terminal className="h-3.5 w-3.5" />
@@ -208,7 +208,7 @@ export function SeriesPage() {
         renderFileActions={(r) => (
           <>
             <Link
-              to={`/reader/${encodeURIComponent(r.releaseToken)}${readerQS}`}
+              to={`/admin/reader/${encodeURIComponent(r.releaseToken)}${readerQS}`}
               state={{
                 backTo: `${location.pathname}${location.search}`,
                 browseFrom: backTo,
@@ -220,7 +220,7 @@ export function SeriesPage() {
             </Link>
             {overview && (
               <Link
-                to={`/explorer?${new URLSearchParams({
+                to={`/admin/explorer?${new URLSearchParams({
                   endpoint: "pages",
                   releaseToken: r.releaseToken,
                   uncached,
@@ -235,7 +235,7 @@ export function SeriesPage() {
         extraControls={
           overview ? (
             <Link
-              to={`/explorer?${new URLSearchParams({
+              to={`/admin/explorer?${new URLSearchParams({
                 endpoint: "releases",
                 seriesId: decodedId,
                 uncached,

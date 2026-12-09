@@ -59,8 +59,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const refreshOverview = useCallback(async () => {
     const onPublicView =
-      window.location.pathname.startsWith("/series/") ||
-      window.location.pathname.startsWith("/reader/");
+      window.location.pathname.startsWith("/admin/series/") ||
+      window.location.pathname.startsWith("/admin/reader/");
     try {
       const ov = await apiJSON<AdminOverview>("/admin/api/overview", {
         skipAuthPrompt: onPublicView,

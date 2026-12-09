@@ -19,19 +19,20 @@ function AdminRoutes() {
   return (
     <AppProvider>
       <Routes>
-        <Route element={<Layout />}>
-          <Route path="/" element={<Navigate to="/downloads" replace />} />
-          <Route path="/downloads" element={<DownloadsPage />} />
-          <Route path="/browse" element={<BrowsePage />} />
-          <Route path="/series/:seriesId" element={<SeriesPage />} />
-          <Route path="/reader/:releaseToken" element={<ReaderPage />} />
-          <Route path="/explorer" element={<ExplorerPage />} />
-          <Route path="/mappings" element={<MappingsPage />} />
-          <Route path="/storage" element={<StoragePage />} />
-          <Route path="/services" element={<ServicesPage />} />
-          <Route path="/settings" element={<SettingsPage />} />
-          <Route path="*" element={<Navigate to="/downloads" replace />} />
+        <Route path="/admin" element={<Layout />}>
+          <Route index element={<Navigate to="/admin/downloads" replace />} />
+          <Route path="downloads" element={<DownloadsPage />} />
+          <Route path="browse" element={<BrowsePage />} />
+          <Route path="series/:seriesId" element={<SeriesPage />} />
+          <Route path="reader/:releaseToken" element={<ReaderPage />} />
+          <Route path="explorer" element={<ExplorerPage />} />
+          <Route path="mappings" element={<MappingsPage />} />
+          <Route path="storage" element={<StoragePage />} />
+          <Route path="services" element={<ServicesPage />} />
+          <Route path="settings" element={<SettingsPage />} />
+          <Route path="*" element={<Navigate to="/admin/downloads" replace />} />
         </Route>
+        <Route path="*" element={<Navigate to="/admin/downloads" replace />} />
       </Routes>
     </AppProvider>
   );

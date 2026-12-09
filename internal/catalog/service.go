@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/komabox/komabox/internal/config"
@@ -32,6 +33,8 @@ const (
 	maxBrowseNyaaPages       = 25
 	maxSearchNyaaPages       = 3
 	maxReleaseTorrents       = 25
+	maxInspectConcurrency    = 5
+	maxEnrichConcurrency     = 3
 	recentTorrentWindow      = 400
 
 	// SortRecent lists series that have been downloaded/cached locally or triggered via Debrid, newest first.
@@ -136,17 +139,63 @@ func (s *Service) Browse(ctx context.Context, req BrowseRequest) (BrowseResult, 
 }
 
 func (s *Service) groupParsedTorrents(ctx context.Context, window []parsedTorrent) ([]SeriesSummary, []string) {
-	resolvedByNorm := make(map[string]resolvedSeries)
+	type normSample struct {
+		norm           string
+		rawSeriesTitle string
+		torrentTitle   string
+	}
+	seenNorm := make(map[string]struct{}, len(window))
+	unique := make([]normSample, 0, browsePageSize)
+	for _, pt := range window {
+		if _, ok := seenNorm[pt.norm]; ok {
+			continue
+		}
+		seenNorm[pt.norm] = struct{}{}
+		unique = append(unique, normSample{
+			norm:           pt.norm,
+			rawSeriesTitle: pt.rawSeriesTitle,
+			torrentTitle:   pt.rec.Title,
+		})
+	}
+
+	resolvedByNorm := make(map[string]resolvedSeries, len(unique))
+	if len(unique) <= 1 {
+		for _, u := range unique {
+			resolvedByNorm[u.norm] = s.resolveSeriesForTitle(ctx, u.rawSeriesTitle, u.torrentTitle, u.norm)
+		}
+	} else {
+		workers := min(maxEnrichConcurrency, len(unique))
+		jobs := make(chan normSample, len(unique))
+		for _, u := range unique {
+			jobs <- u
+		}
+		close(jobs)
+
+		var (
+			mu sync.Mutex
+			wg sync.WaitGroup
+		)
+		for i := 0; i < workers; i++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for u := range jobs {
+					res := s.resolveSeriesForTitle(ctx, u.rawSeriesTitle, u.torrentTitle, u.norm)
+					mu.Lock()
+					resolvedByNorm[u.norm] = res
+					mu.Unlock()
+				}
+			}()
+		}
+		wg.Wait()
+	}
+
 	var orderedKeys []string
 	grouped := make(map[string]*SeriesSummary)
 
 	for _, pt := range window {
 		rec := pt.rec
-		res, ok := resolvedByNorm[pt.norm]
-		if !ok {
-			res = s.resolveSeriesForTitle(ctx, pt.rawSeriesTitle, rec.Title, pt.norm)
-			resolvedByNorm[pt.norm] = res
-		}
+		res := resolvedByNorm[pt.norm]
 
 		summary, exists := grouped[res.ID]
 		if !exists {
@@ -366,8 +415,8 @@ func (s *Service) GetReleases(ctx context.Context, seriesID string, opts Release
 	}
 	catalogStatus, _ := s.store.GetTorrentCatalogStatus(ctx, candidateHashes)
 
-	var filtered []store.TorrentRecord
-	uninspectedCount := 0
+	var readyLocal []store.TorrentRecord
+	var uninspected []store.TorrentRecord
 	for _, t := range torrents {
 		if catFilter != "" && t.Category != "" && t.Category != catFilter {
 			continue
@@ -376,34 +425,58 @@ func (s *Service) GetReleases(ctx context.Context, seriesID string, opts Release
 		if isDisregardedRelease(pm) {
 			continue
 		}
-		// Skip single-chapter torrents before enforcing maxReleaseTorrents so
+		// Skip single-chapter torrents before enforcing torrent caps so
 		// newer chapter uploads cannot crowd out volume/batch releases.
 		if hideChapters && pm.Chapter != "" && !pm.IsBatch {
 			continue
 		}
-		isReadyLocal := catalogStatus.Inspected[t.InfoHash] || catalogStatus.P2PStates[t.InfoHash] != ""
-		if !isReadyLocal {
-			if uninspectedCount >= maxReleaseTorrents {
-				continue
-			}
-			uninspectedCount++
+		if catalogStatus.Inspected[t.InfoHash] || catalogStatus.P2PStates[t.InfoHash] != "" {
+			readyLocal = append(readyLocal, t)
+		} else {
+			uninspected = append(uninspected, t)
 		}
-		filtered = append(filtered, t)
 	}
 
-	hashes := make([]string, 0, len(filtered))
-	for _, t := range filtered {
-		hashes = append(hashes, t.InfoHash)
+	// Check Debrid cache once across filtered candidates before selecting top-N uninspected torrents,
+	// so uncached/hidden torrents do not waste Fast Mode or maxReleaseTorrents slots.
+	checkHashes := make([]string, 0, len(readyLocal)+len(uninspected))
+	for _, t := range readyLocal {
+		checkHashes = append(checkHashes, t.InfoHash)
+	}
+	for _, t := range uninspected {
+		checkHashes = append(checkHashes, t.InfoHash)
 	}
 	var debridCached map[string]bool
-	if s.debrid != nil && len(hashes) > 0 {
-		res, err := s.debrid.CheckCached(ctx, hashes)
+	if s.debrid != nil && len(checkHashes) > 0 {
+		res, err := s.debrid.CheckCached(ctx, checkHashes)
 		if err != nil {
-			logger.WarnContext(ctx, "debrid cache check failed during release listing", "seriesId", seriesID, "hashes", len(hashes), "err", err)
+			logger.WarnContext(ctx, "debrid cache check failed during release listing", "seriesId", seriesID, "hashes", len(checkHashes), "err", err)
 		} else {
 			debridCached = res
 		}
 	}
+
+	eligibleUninspected := make([]store.TorrentRecord, 0, len(uninspected))
+	for _, t := range uninspected {
+		isDebrid := debridCached[t.InfoHash]
+		if policy == config.UncachedPolicyHide && !isDebrid {
+			continue
+		}
+		if opts.HideUncached && !isDebrid && t.Seeders <= 0 {
+			continue
+		}
+		eligibleUninspected = append(eligibleUninspected, t)
+	}
+
+	if len(eligibleUninspected) > maxReleaseTorrents {
+		eligibleUninspected = eligibleUninspected[:maxReleaseTorrents]
+	}
+
+	filtered := make([]store.TorrentRecord, 0, len(readyLocal)+len(eligibleUninspected))
+	filtered = append(filtered, readyLocal...)
+	filtered = append(filtered, eligibleUninspected...)
+
+	prefetchedFiles := s.prefetchTorrentFiles(ctx, filtered, catalogStatus.Inspected)
 
 	var items []ReleaseItem
 	for _, t := range filtered {
@@ -419,7 +492,15 @@ func (s *Service) GetReleases(ctx context.Context, seriesID string, opts Release
 			continue
 		}
 
-		files, err := s.ensureTorrentFiles(ctx, t)
+		var (
+			files []store.TorrentFileRecord
+			err   error
+		)
+		if pf, ok := prefetchedFiles[t.InfoHash]; ok {
+			files = pf
+		} else {
+			files, err = s.ensureTorrentFiles(ctx, t)
+		}
 		var expanded []ReleaseItem
 		if err != nil || len(files) == 0 {
 			// Fall back to a single release entry from the torrent metadata itself.
@@ -1219,6 +1300,55 @@ func (s *Service) ensureTorrentFiles(ctx context.Context, t store.TorrentRecord)
 		_ = s.store.ReplaceTorrentFiles(ctx, t.InfoHash, fileRecs)
 	}
 	return fileRecs, nil
+}
+
+// prefetchTorrentFiles inspects uninspected torrents concurrently using a bounded worker pool.
+func (s *Service) prefetchTorrentFiles(
+	ctx context.Context,
+	torrents []store.TorrentRecord,
+	alreadyInspected map[string]bool,
+) map[string][]store.TorrentFileRecord {
+	var toFetch []store.TorrentRecord
+	for _, t := range torrents {
+		if !alreadyInspected[t.InfoHash] {
+			toFetch = append(toFetch, t)
+		}
+	}
+	if len(toFetch) <= 1 {
+		return nil
+	}
+
+	workers := min(maxInspectConcurrency, len(toFetch))
+	jobs := make(chan store.TorrentRecord, len(toFetch))
+	for _, t := range toFetch {
+		jobs <- t
+	}
+	close(jobs)
+
+	var (
+		mu      sync.Mutex
+		wg      sync.WaitGroup
+		results = make(map[string][]store.TorrentFileRecord, len(toFetch))
+	)
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for t := range jobs {
+				if ctx.Err() != nil {
+					return
+				}
+				files, err := s.ensureTorrentFiles(ctx, t)
+				if err == nil && len(files) > 0 {
+					mu.Lock()
+					results[t.InfoHash] = files
+					mu.Unlock()
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	return results
 }
 
 var nonSeriesFolderNorms = map[string]bool{

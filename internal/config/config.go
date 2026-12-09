@@ -76,9 +76,9 @@ type Config struct {
 	P2PMaxDownloadBps     int64
 	CacheBypass           bool
 	HideUncachedTorrents  bool
-	DedupVolumes    bool
-	HideChapters    bool
-	SeriesAdminMode string
+	DedupVolumes          bool
+	HideChapters          bool
+	SeriesAdminMode       string
 	LogLevel              string
 	LogFormat             string
 	LogColor              string
@@ -103,9 +103,9 @@ type RuntimeOverrides struct {
 	P2PMaxDownloadBps     *int64   `json:"p2pMaxDownloadBps,omitempty"`
 	CacheBypass           *bool    `json:"cacheBypass,omitempty"`
 	HideUncachedTorrents  *bool    `json:"hideUncachedTorrents,omitempty"`
-	DedupVolumes    *bool    `json:"dedupVolumes,omitempty"`
-	HideChapters    *bool    `json:"hideChapters,omitempty"`
-	SeriesAdminMode *string  `json:"seriesAdminMode,omitempty"`
+	DedupVolumes          *bool    `json:"dedupVolumes,omitempty"`
+	HideChapters          *bool    `json:"hideChapters,omitempty"`
+	SeriesAdminMode       *string  `json:"seriesAdminMode,omitempty"`
 	LogLevel              *string  `json:"logLevel,omitempty"`
 	LogFormat             *string  `json:"logFormat,omitempty"`
 }
@@ -160,9 +160,9 @@ func Load() Config {
 		P2PSeedRatio:          1.0,
 		P2PSeedMaxDuration:    24 * time.Hour,
 		HideUncachedTorrents:  true,
-		DedupVolumes:    true,
-		HideChapters:    true,
-		SeriesAdminMode: SeriesAdminModeShow,
+		DedupVolumes:          true,
+		HideChapters:          true,
+		SeriesAdminMode:       SeriesAdminModeShow,
 		LogLevel:              logging.NormalizeLevel(os.Getenv("KOMABOX_LOG_LEVEL")),
 		LogFormat:             logging.NormalizeFormat(os.Getenv("KOMABOX_LOG_FORMAT")),
 		LogColor:              envOrDefault("KOMABOX_LOG_COLOR", "auto"),

@@ -203,6 +203,14 @@ export interface MappingItem {
   matchedCover?: string;
 }
 
+export interface MappingsResponse {
+  mappings: MappingItem[];
+  total: number;
+  page: number;
+  limit: number;
+  hasNextPage: boolean;
+}
+
 export interface AniListResult {
   anilistId: number;
   title: string;

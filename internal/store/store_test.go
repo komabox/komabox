@@ -488,3 +488,103 @@ func TestRecentDownloadTorrentsOrderingAndAddedAt(t *testing.T) {
 		t.Fatalf("unexpected order: got [%s, %s, %s]", recent[0].InfoHash, recent[1].InfoHash, recent[2].InfoHash)
 	}
 }
+
+func TestQueryTitleMappings(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "query-mappings.db"))
+	if err != nil {
+		t.Fatalf("Open failed: %v", err)
+	}
+	defer s.Close()
+
+	ctx := context.Background()
+	if err := s.UpsertMetadata(ctx, MetadataRecord{
+		AniListID: 101,
+		Title:     "Sample Alpha Official",
+		CoverURL:  "https://mirror.example.test/cover101.jpg",
+		ExpiresAt: time.Now().Add(time.Hour).Unix(),
+	}); err != nil {
+		t.Fatalf("UpsertMetadata 101 failed: %v", err)
+	}
+	if err := s.UpsertMetadata(ctx, MetadataRecord{
+		AniListID: 202,
+		Title:     "Sample Beta Official",
+		CoverURL:  "https://mirror.example.test/cover202.jpg",
+		ExpiresAt: time.Now().Add(time.Hour).Unix(),
+	}); err != nil {
+		t.Fatalf("UpsertMetadata 202 failed: %v", err)
+	}
+
+	if err := s.UpsertTitleMapping(ctx, TitleMappingRecord{
+		NormalizedTitle: "sample alpha",
+		AniListID:       101,
+		ManualOverride:  false,
+		UpdatedAt:       100,
+	}); err != nil {
+		t.Fatalf("UpsertTitleMapping alpha failed: %v", err)
+	}
+	if err := s.UpsertTitleMapping(ctx, TitleMappingRecord{
+		NormalizedTitle: "sample beta",
+		AniListID:       202,
+		ManualOverride:  true,
+		UpdatedAt:       200,
+	}); err != nil {
+		t.Fatalf("UpsertTitleMapping beta failed: %v", err)
+	}
+	if err := s.UpsertTitleMapping(ctx, TitleMappingRecord{
+		NormalizedTitle: "sample gamma",
+		AniListID:       0,
+		ManualOverride:  false,
+		UpdatedAt:       300,
+	}); err != nil {
+		t.Fatalf("UpsertTitleMapping gamma failed: %v", err)
+	}
+
+	// Page 1 (limit 2): gamma (300), beta (200)
+	p1, err := s.QueryTitleMappings(ctx, TitleMappingQuery{Page: 1, Limit: 2})
+	if err != nil {
+		t.Fatalf("QueryTitleMappings page 1 failed: %v", err)
+	}
+	if p1.Total != 3 || !p1.HasNextPage || len(p1.Items) != 2 {
+		t.Fatalf("unexpected page 1: %+v", p1)
+	}
+	if p1.Items[0].NormalizedTitle != "sample gamma" || p1.Items[1].NormalizedTitle != "sample beta" {
+		t.Fatalf("unexpected page 1 order: %+v", p1.Items)
+	}
+	if p1.Items[1].MatchedTitle != "Sample Beta Official" {
+		t.Fatalf("expected joined matched title, got %q", p1.Items[1].MatchedTitle)
+	}
+
+	// Page 2 (limit 2): alpha (100)
+	p2, err := s.QueryTitleMappings(ctx, TitleMappingQuery{Page: 2, Limit: 2})
+	if err != nil {
+		t.Fatalf("QueryTitleMappings page 2 failed: %v", err)
+	}
+	if p2.Total != 3 || p2.HasNextPage || len(p2.Items) != 1 || p2.Items[0].NormalizedTitle != "sample alpha" {
+		t.Fatalf("unexpected page 2: %+v", p2)
+	}
+
+	// Filter: manual, auto, unmatched
+	for _, tc := range []struct {
+		filter string
+		want   string
+	}{
+		{"manual", "sample beta"},
+		{"auto", "sample alpha"},
+		{"unmatched", "sample gamma"},
+	} {
+		res, err := s.QueryTitleMappings(ctx, TitleMappingQuery{Filter: tc.filter})
+		if err != nil || res.Total != 1 || len(res.Items) != 1 || res.Items[0].NormalizedTitle != tc.want {
+			t.Fatalf("filter %q: got %+v err=%v", tc.filter, res, err)
+		}
+	}
+
+	// Search by joined AniList title and by numeric AniList ID
+	byTitle, err := s.QueryTitleMappings(ctx, TitleMappingQuery{Query: "Alpha Official"})
+	if err != nil || byTitle.Total != 1 || byTitle.Items[0].NormalizedTitle != "sample alpha" {
+		t.Fatalf("search by joined title: got %+v err=%v", byTitle, err)
+	}
+	byID, err := s.QueryTitleMappings(ctx, TitleMappingQuery{Query: "202"})
+	if err != nil || byID.Total != 1 || byID.Items[0].NormalizedTitle != "sample beta" {
+		t.Fatalf("search by anilist id: got %+v err=%v", byID, err)
+	}
+}

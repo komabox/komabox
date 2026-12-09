@@ -155,7 +155,7 @@ export function SeriesPage() {
           <div className="flex flex-wrap gap-2">
             {detail && (
               <Link
-                to={`/mappings?${new URLSearchParams({
+                to={`/admin/mappings?${new URLSearchParams({
                   norm: detail.normalizedKey || "",
                   anilistId: detail.anilistId ? String(detail.anilistId) : "",
                   cover: detail.coverUrl || "",

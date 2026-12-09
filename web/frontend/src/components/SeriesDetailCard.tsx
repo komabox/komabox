@@ -101,7 +101,7 @@ export function SeriesDetailCard({
                   className="inline-flex w-full items-center justify-center gap-1.5 border-t border-indigo-500/40 bg-indigo-600/80 px-2.5 py-1.5 font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
                 >
                   <Search className={`h-3 w-3 ${discovering ? "animate-pulse" : ""}`} />
-                  {discovering ? "Searching..." : "Search again"}
+                  {discovering ? "Rediscovering..." : "Rediscover"}
                 </button>
               </div>
             )}

@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -24,12 +25,6 @@ type downloadView struct {
 	p2p.TransferStatus
 	SelectedFiles []int                     `json:"selectedFiles"`
 	Files         []store.TorrentFileRecord `json:"files,omitempty"`
-}
-
-type mappingView struct {
-	store.TitleMappingRecord
-	MatchedTitle string `json:"matchedTitle,omitempty"`
-	MatchedCover string `json:"matchedCover,omitempty"`
 }
 
 func (s *Server) handleAdminOverview(w http.ResponseWriter, r *http.Request) {
@@ -300,24 +295,20 @@ func (s *Server) handleAdminCachePurge(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleAdminListMappings(w http.ResponseWriter, r *http.Request) {
-	rows, err := s.store.ListTitleMappings(r.Context())
+	q := r.URL.Query()
+	page, _ := strconv.Atoi(q.Get("page"))
+	limit, _ := strconv.Atoi(q.Get("limit"))
+	res, err := s.store.QueryTitleMappings(r.Context(), store.TitleMappingQuery{
+		Query:  q.Get("q"),
+		Filter: q.Get("filter"),
+		Page:   page,
+		Limit:  limit,
+	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	now := time.Now().UTC()
-	out := make([]mappingView, 0, len(rows))
-	for _, m := range rows {
-		view := mappingView{TitleMappingRecord: m}
-		if m.AniListID > 0 {
-			if meta, _, metaErr := s.store.GetMetadata(r.Context(), m.AniListID, now); metaErr == nil && meta != nil {
-				view.MatchedTitle = meta.Title
-				view.MatchedCover = meta.CoverURL
-			}
-		}
-		out = append(out, view)
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"mappings": out})
+	writeJSON(w, http.StatusOK, res)
 }
 
 func (s *Server) handleAdminUpsertMapping(w http.ResponseWriter, r *http.Request) {

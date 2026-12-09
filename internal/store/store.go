@@ -91,6 +91,30 @@ type TitleMappingRecord struct {
 	UpdatedAt       int64  `json:"updatedAt"`
 }
 
+// TitleMappingView joins a TitleMappingRecord with optional cached AniList metadata.
+type TitleMappingView struct {
+	TitleMappingRecord
+	MatchedTitle string `json:"matchedTitle,omitempty"`
+	MatchedCover string `json:"matchedCover,omitempty"`
+}
+
+// TitleMappingQuery filters and paginates title mappings.
+type TitleMappingQuery struct {
+	Query  string
+	Filter string
+	Page   int
+	Limit  int
+}
+
+// TitleMappingPage is a paginated result of title mapping views.
+type TitleMappingPage struct {
+	Items       []TitleMappingView `json:"mappings"`
+	Total       int                `json:"total"`
+	Page        int                `json:"page"`
+	Limit       int                `json:"limit"`
+	HasNextPage bool               `json:"hasNextPage"`
+}
+
 // DebridCacheRecord stores cached Debrid torrent availability and file metadata scoped per provider.
 type DebridCacheRecord struct {
 	Provider  string            `json:"provider"`
@@ -1159,6 +1183,102 @@ ORDER BY updated_at DESC, normalized_title ASC
 		out = append(out, rec)
 	}
 	return out, rows.Err()
+}
+
+func escapeLikePattern(raw string) string {
+	r := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+	return "%" + r.Replace(raw) + "%"
+}
+
+// QueryTitleMappings returns filtered, paginated title mappings joined with cached AniList metadata.
+func (s *Store) QueryTitleMappings(ctx context.Context, q TitleMappingQuery) (TitleMappingPage, error) {
+	page := q.Page
+	if page <= 0 {
+		page = 1
+	}
+	limit := q.Limit
+	if limit <= 0 {
+		limit = 50
+	} else if limit > 200 {
+		limit = 200
+	}
+
+	var where []string
+	var args []any
+
+	switch strings.ToLower(strings.TrimSpace(q.Filter)) {
+	case "manual":
+		where = append(where, "tm.manual_override != 0")
+	case "auto":
+		where = append(where, "tm.manual_override = 0 AND tm.anilist_id > 0")
+	case "unmatched":
+		where = append(where, "tm.anilist_id = 0")
+	}
+
+	if search := strings.ToLower(strings.TrimSpace(q.Query)); search != "" {
+		pat := escapeLikePattern(search)
+		where = append(where, `(LOWER(tm.normalized_title) LIKE ? ESCAPE '\' OR LOWER(COALESCE(mc.title, '')) LIKE ? ESCAPE '\' OR CAST(tm.anilist_id AS TEXT) = ?)`)
+		args = append(args, pat, pat, search)
+	}
+
+	whereClause := ""
+	if len(where) > 0 {
+		whereClause = "WHERE " + strings.Join(where, " AND ")
+	}
+
+	const fromClause = `
+FROM title_mappings tm
+LEFT JOIN metadata_cache mc ON mc.anilist_id = tm.anilist_id AND tm.anilist_id > 0
+`
+
+	var total int
+	countSQL := "SELECT COUNT(*)" + fromClause + whereClause
+	if err := s.db.QueryRowContext(ctx, countSQL, args...).Scan(&total); err != nil {
+		return TitleMappingPage{}, err
+	}
+
+	offset := (page - 1) * limit
+	selectSQL := `SELECT tm.normalized_title, tm.anilist_id, tm.manual_override, tm.custom_cover_url, tm.updated_at, COALESCE(mc.title, ''), COALESCE(mc.cover_url, '')` +
+		fromClause + whereClause + `
+ORDER BY tm.updated_at DESC, tm.normalized_title ASC
+LIMIT ? OFFSET ?`
+	queryArgs := append(append([]any{}, args...), limit, offset)
+
+	rows, err := s.db.QueryContext(ctx, selectSQL, queryArgs...)
+	if err != nil {
+		return TitleMappingPage{}, err
+	}
+	defer rows.Close()
+
+	items := make([]TitleMappingView, 0)
+	for rows.Next() {
+		var item TitleMappingView
+		var manualInt int
+		if err := rows.Scan(
+			&item.NormalizedTitle,
+			&item.AniListID,
+			&manualInt,
+			&item.CustomCoverURL,
+			&item.UpdatedAt,
+			&item.MatchedTitle,
+			&item.MatchedCover,
+		); err != nil {
+			return TitleMappingPage{}, err
+		}
+		item.ManualOverride = manualInt != 0
+		items = append(items, item)
+	}
+	if err := rows.Err(); err != nil {
+		return TitleMappingPage{}, err
+	}
+
+	return TitleMappingPage{
+		Items:       items,
+		Total:       total,
+		Page:        page,
+		Limit:       limit,
+		HasNextPage: offset+len(items) < total,
+	}, nil
 }
 
 // ListNormalizedTitlesForAniList returns all normalized_title keys mapped to anilistID.

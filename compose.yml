@@ -27,6 +27,3 @@ services:
       - ./data:/data
       - ./repo:/repo:ro
       - ./torrents:/torrents
-    dns:
-      - 1.1.1.1
-      - 8.8.8.8

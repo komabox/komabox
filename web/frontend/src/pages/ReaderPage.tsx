@@ -16,10 +16,113 @@ import {
 import { useApp } from "../context/AppContext";
 import { apiJSON } from "../lib/api";
 import { fmtProviderName, fmtRate, fmtTransferState, streamPageUrl } from "../lib/format";
-import type { PagesResult } from "../types/api";
+import type { PageInfo, PagesResult } from "../types/api";
 
 type ReaderMode = "single" | "strip";
 type ReaderFit = "width" | "height" | "original";
+
+function StripPage({
+  page,
+  src,
+  fit,
+  fitClass,
+}: {
+  page: PageInfo;
+  src: string;
+  fit: ReaderFit;
+  fitClass: string;
+}) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const [shouldLoad, setShouldLoad] = useState(false);
+  const [loaded, setLoaded] = useState(false);
+  const [errored, setErrored] = useState(false);
+  const [retryTick, setRetryTick] = useState(0);
+
+  useEffect(() => {
+    setShouldLoad(false);
+    setLoaded(false);
+    setErrored(false);
+  }, [src]);
+
+  useEffect(() => {
+    if (shouldLoad) return;
+    const el = containerRef.current;
+    if (!el) return;
+
+    if (typeof IntersectionObserver === "undefined") {
+      setShouldLoad(true);
+      return;
+    }
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setShouldLoad(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: "2500px 0px" },
+    );
+
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [shouldLoad, src]);
+
+  const effectiveSrc =
+    retryTick > 0 ? `${src}${src.includes("?") ? "&" : "?"}retry=${retryTick}` : src;
+
+  const placeholderSizeClass =
+    fit === "height"
+      ? "h-[82vh] aspect-[2/3] max-w-full"
+      : "w-full max-w-[920px] aspect-[2/3]";
+
+  return (
+    <div
+      ref={containerRef}
+      className={
+        loaded
+          ? "flex w-full justify-center"
+          : `relative flex items-center justify-center rounded bg-slate-900/80 ring-1 ring-slate-800/60 ${placeholderSizeClass}`
+      }
+    >
+      {shouldLoad && !errored && (
+        <img
+          src={effectiveSrc}
+          alt={page.name}
+          decoding="async"
+          onLoad={() => setLoaded(true)}
+          onError={() => setErrored(true)}
+          className={
+            loaded
+              ? `${fitClass} rounded bg-slate-900`
+              : "absolute inset-0 h-full w-full rounded object-contain opacity-0"
+          }
+        />
+      )}
+      {!loaded && !errored && (
+        <div className="select-none text-xs text-slate-500">
+          {shouldLoad ? `Loading page ${page.index + 1}...` : `Page ${page.index + 1}`}
+        </div>
+      )}
+      {errored && (
+        <div className="flex flex-col items-center gap-2 text-xs text-red-300">
+          <span>Failed to load page {page.index + 1}</span>
+          <button
+            type="button"
+            onClick={() => {
+              setErrored(false);
+              setLoaded(false);
+              setRetryTick((n) => n + 1);
+            }}
+            className="rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1 text-slate-200 hover:border-slate-500"
+          >
+            Retry
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
 
 export function ReaderPage() {
   const { releaseToken = "" } = useParams();
@@ -50,6 +153,7 @@ export function ReaderPage() {
   const stageRef = useRef<HTMLDivElement>(null);
   const wasPlaceholderRef = useRef(false);
   const prevPageIndexRef = useRef<number>(pageIndex);
+  const preloadedImagesRef = useRef<Map<string, HTMLImageElement>>(new Map());
 
   const pagesEndpoint = useMemo(() => {
     const qs = new URLSearchParams();
@@ -75,6 +179,11 @@ export function ReaderPage() {
     [setSearchParams],
   );
 
+  const updateParamRef = useRef(updateParam);
+  updateParamRef.current = updateParam;
+  const notifyRef = useRef(notify);
+  notifyRef.current = notify;
+
   const fetchPages = useCallback(
     async (silent: boolean) => {
       if (!silent) {
@@ -83,22 +192,25 @@ export function ReaderPage() {
       }
       try {
         const res = await apiJSON<PagesResult>(pagesEndpoint);
-        if (wasPlaceholderRef.current && res.ready) {
-          notify("Archive ready — loaded manga pages", "success");
-          updateParam({ page: "0" });
+        const wasPlaceholder = wasPlaceholderRef.current;
+        if (wasPlaceholder && res.ready) {
+          notifyRef.current("Archive ready — loaded manga pages", "success");
+          updateParamRef.current({ page: "0" });
         }
         wasPlaceholderRef.current = res.isPlaceholder;
         setResult(res);
-        setReloadTick((n) => n + 1);
+        if (res.isPlaceholder || wasPlaceholder) {
+          setReloadTick((n) => n + 1);
+        }
       } catch (err) {
         const msg = err instanceof Error ? err.message : "Failed to load stream";
         setError(msg);
-        if (!silent) notify(msg, "error");
+        if (!silent) notifyRef.current(msg, "error");
       } finally {
         setLoading(false);
       }
     },
-    [pagesEndpoint, notify, updateParam],
+    [pagesEndpoint],
   );
 
   useEffect(() => {
@@ -139,27 +251,62 @@ export function ReaderPage() {
   const activeToken = result?.releaseToken || decodedToken;
   const currentPage = pages[safePageIndex];
 
+  const pageCacheBust = result?.isPlaceholder || reloadTick ? reloadTick : undefined;
+
+  // Clear in-memory single-page image cache when stream identity or cache-bust changes.
+  useEffect(() => {
+    preloadedImagesRef.current.clear();
+  }, [activeToken, uncached, token, pageCacheBust]);
+
+  const getOrPreloadImage = useCallback((url: string): HTMLImageElement => {
+    const cache = preloadedImagesRef.current;
+    const existing = cache.get(url);
+    if (existing) {
+      // Refresh insertion order for simple LRU eviction.
+      cache.delete(url);
+      cache.set(url, existing);
+      return existing;
+    }
+
+    const img = new Image();
+    img.addEventListener(
+      "error",
+      () => {
+        if (cache.get(url) === img) {
+          cache.delete(url);
+        }
+      },
+      { once: true },
+    );
+    img.src = url;
+    cache.set(url, img);
+
+    const maxCachedImages = 24;
+    while (cache.size > maxCachedImages) {
+      const oldestKey = cache.keys().next().value;
+      if (!oldestKey) break;
+      cache.delete(oldestKey);
+    }
+
+    return img;
+  }, []);
+
   const targetSingleSrc = useMemo(() => {
     if (!currentPage) return "";
     return streamPageUrl(activeToken, currentPage.index, {
       uncached,
       token: token || undefined,
-      cacheBust: result?.isPlaceholder || reloadTick ? reloadTick : undefined,
+      cacheBust: pageCacheBust,
     });
-  }, [activeToken, currentPage, uncached, token, result?.isPlaceholder, reloadTick]);
+  }, [activeToken, currentPage, uncached, token, pageCacheBust]);
 
   // Double-buffer single-page image transitions so the page height and scrollbar never collapse while loading the next page.
   useEffect(() => {
     if (mode !== "single" || !targetSingleSrc || !currentPage) return;
     if (renderedSrc === targetSingleSrc) return;
 
-    let cancelled = false;
     const isPageTurn = prevPageIndexRef.current !== safePageIndex;
-    setPageLoading(true);
-
-    const img = new Image();
-    img.onload = () => {
-      if (cancelled) return;
+    const commitPage = () => {
       setRenderedSrc(targetSingleSrc);
       setRenderedAlt(currentPage.name);
       setPageLoading(false);
@@ -168,29 +315,53 @@ export function ReaderPage() {
         window.scrollTo({ top: 0, behavior: "smooth" });
       }
     };
-    img.onerror = () => {
+
+    const img = getOrPreloadImage(targetSingleSrc);
+    if (img.complete && img.naturalWidth > 0) {
+      commitPage();
+      return;
+    }
+
+    let cancelled = false;
+    setPageLoading(true);
+
+    const onLoad = () => {
+      if (cancelled) return;
+      commitPage();
+    };
+    const onError = () => {
       if (cancelled) return;
       setRenderedSrc(targetSingleSrc);
       setRenderedAlt(currentPage.name);
       setPageLoading(false);
       prevPageIndexRef.current = safePageIndex;
     };
-    img.src = targetSingleSrc;
+
+    img.addEventListener("load", onLoad, { once: true });
+    img.addEventListener("error", onError, { once: true });
 
     return () => {
       cancelled = true;
+      img.removeEventListener("load", onLoad);
+      img.removeEventListener("error", onError);
     };
-  }, [mode, targetSingleSrc, currentPage, renderedSrc, safePageIndex]);
+  }, [mode, targetSingleSrc, currentPage, renderedSrc, safePageIndex, getOrPreloadImage]);
 
-  // Preload next page when ready in single-page mode.
+  // Preload 3 pages ahead and 1 page behind when ready in single-page mode.
   useEffect(() => {
-    if (!result?.ready || mode !== "single" || safePageIndex + 1 >= pages.length) return;
-    const img = new Image();
-    img.src = streamPageUrl(activeToken, safePageIndex + 1, {
-      uncached,
-      token: token || undefined,
-    });
-  }, [result?.ready, mode, safePageIndex, pages.length, activeToken, uncached, token]);
+    if (!result?.ready || mode !== "single" || pages.length === 0) return;
+    const offsets = [1, 2, 3, -1];
+    for (const offset of offsets) {
+      const idx = safePageIndex + offset;
+      if (idx < 0 || idx >= pages.length) continue;
+      const url = streamPageUrl(activeToken, pages[idx].index, {
+        uncached,
+        token: token || undefined,
+        cacheBust: pageCacheBust,
+      });
+      getOrPreloadImage(url);
+    }
+  }, [result?.ready, mode, safePageIndex, pages, activeToken, uncached, token, pageCacheBust, getOrPreloadImage]);
 
   const stepPage = useCallback(
     (delta: number) => {
@@ -439,16 +610,16 @@ export function ReaderPage() {
         ) : mode === "strip" && !result?.isPlaceholder ? (
           <div className="flex w-full flex-col items-center gap-3">
             {pages.map((p) => (
-              <img
+              <StripPage
                 key={p.index}
+                page={p}
                 src={streamPageUrl(activeToken, p.index, {
                   uncached,
                   token: token || undefined,
                   cacheBust: reloadTick || undefined,
                 })}
-                alt={p.name}
-                loading="lazy"
-                className={`${fitClass} rounded bg-slate-900`}
+                fit={fit}
+                fitClass={fitClass}
               />
             ))}
           </div>

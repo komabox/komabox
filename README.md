@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/logo.svg" alt="Komabox" width="96" height="96" />
+</p>
+
 # Komabox
 
 Self-hosted manga torrent aggregation and streaming server written in Go, supporting **TorBox Debrid** (HTTP `Range` streaming) and **embedded P2P BitTorrent** (selective per-file & piece-prioritized streaming), exposed to **Mihon**, **Aidoku**, and **Paperback 0.9** with an embedded Web Admin Dashboard. The torrent indexer is configurable, so Komabox works with any compatible mirror.

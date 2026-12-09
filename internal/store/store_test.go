@@ -668,3 +668,78 @@ func TestSearchTorrentsByNormsAndCatalogStatus(t *testing.T) {
 		t.Fatalf("expected hMissing absent from catalog status: %+v", status)
 	}
 }
+
+func TestPruneUnusedTorrents(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "prune-unused.db"))
+	if err != nil {
+		t.Fatalf("Open failed: %v", err)
+	}
+	defer s.Close()
+
+	ctx := context.Background()
+	hP2P := "1111aaaa1111aaaa1111aaaa1111aaaa1111aaaa"
+	hDebrid := "2222bbbb2222bbbb2222bbbb2222bbbb2222bbbb"
+	hUnused := "3333cccc3333cccc3333cccc3333cccc3333cccc"
+
+	if err := s.UpsertTorrents(ctx, []TorrentRecord{
+		{InfoHash: hP2P, NyaaID: 4001, Title: "Sample Series Vol. 01", RawMetainfo: []byte("p2p-meta")},
+		{InfoHash: hDebrid, NyaaID: 4002, Title: "Sample Series Vol. 02", RawMetainfo: []byte("deb-meta")},
+		{InfoHash: hUnused, NyaaID: 4003, Title: "Unused Anthology Vol. 01", RawMetainfo: []byte("unused-meta")},
+	}); err != nil {
+		t.Fatalf("UpsertTorrents failed: %v", err)
+	}
+	if err := s.ReplaceTorrentFiles(ctx, hP2P, []TorrentFileRecord{
+		{InfoHash: hP2P, FileIndex: 0, Path: "Sample Vol 01.cbz", Size: 100, IsArchive: true},
+	}); err != nil {
+		t.Fatalf("ReplaceTorrentFiles(hP2P) failed: %v", err)
+	}
+	if err := s.ReplaceTorrentFiles(ctx, hUnused, []TorrentFileRecord{
+		{InfoHash: hUnused, FileIndex: 0, Path: "Unused Vol 01.cbz", Size: 200, IsArchive: true},
+	}); err != nil {
+		t.Fatalf("ReplaceTorrentFiles(hUnused) failed: %v", err)
+	}
+	if err := s.UpsertP2PTorrent(ctx, P2PTorrentRecord{InfoHash: hP2P, State: "seeding"}); err != nil {
+		t.Fatalf("UpsertP2PTorrent failed: %v", err)
+	}
+	if err := s.RecordDebridDownload(ctx, hDebrid, time.Now()); err != nil {
+		t.Fatalf("RecordDebridDownload failed: %v", err)
+	}
+	now := time.Now()
+	if err := s.SetNyaaQueryCache(ctx, "browse:3_1:seeders:1", []int64{4001, 4002, 4003}, false, now.Add(10*time.Minute)); err != nil {
+		t.Fatalf("SetNyaaQueryCache failed: %v", err)
+	}
+	if err := s.UpsertTitleMapping(ctx, TitleMappingRecord{
+		NormalizedTitle: "unused anthology",
+		AniListID:       999,
+		ManualOverride:  true,
+	}); err != nil {
+		t.Fatalf("UpsertTitleMapping failed: %v", err)
+	}
+
+	pruned, err := s.PruneUnusedTorrents(ctx)
+	if err != nil {
+		t.Fatalf("PruneUnusedTorrents failed: %v", err)
+	}
+	if pruned != 1 {
+		t.Fatalf("expected 1 pruned torrent, got %d", pruned)
+	}
+
+	if got, err := s.GetTorrentByInfoHash(ctx, hUnused); err != nil || got != nil {
+		t.Fatalf("expected unused torrent deleted, got %+v err=%v", got, err)
+	}
+	if files, err := s.GetTorrentFiles(ctx, hUnused); err != nil || len(files) != 0 {
+		t.Fatalf("expected unused torrent_files cascaded, got %+v err=%v", files, err)
+	}
+	if got, err := s.GetTorrentByInfoHash(ctx, hP2P); err != nil || got == nil {
+		t.Fatalf("expected P2P torrent preserved, got %+v err=%v", got, err)
+	}
+	if got, err := s.GetTorrentByInfoHash(ctx, hDebrid); err != nil || got == nil {
+		t.Fatalf("expected Debrid torrent preserved, got %+v err=%v", got, err)
+	}
+	if qc, err := s.GetNyaaQueryCache(ctx, "browse:3_1:seeders:1", now); err != nil || qc != nil {
+		t.Fatalf("expected nyaa_query_cache cleared, got qc=%+v err=%v", qc, err)
+	}
+	if m, err := s.GetTitleMapping(ctx, "unused anthology"); err != nil || m == nil || m.AniListID != 999 {
+		t.Fatalf("expected title_mappings preserved, got %+v err=%v", m, err)
+	}
+}

@@ -77,6 +77,37 @@ export function StoragePage() {
     }
   };
 
+  const pruneUnusedTorrents = async () => {
+    const ok = await confirm({
+      title: "Confirm Prune Unused Torrents",
+      message:
+        "Delete indexed torrents, cached .torrent blobs, and parsed file entries not referenced by active P2P or Debrid downloads? All downloads and title mappings are preserved.",
+      confirmLabel: "Prune",
+      danger: false,
+    });
+    if (!ok) return;
+
+    setPurgingScope("unused_torrents");
+    try {
+      const res = await apiJSON<{ purged: string; pruned: number }>("/admin/api/cache/purge", {
+        method: "POST",
+        body: JSON.stringify({ scope: "unused_torrents" }),
+      });
+      const count = res.pruned || 0;
+      notify(
+        count === 0
+          ? "No unused catalog torrents to prune"
+          : `Pruned ${count} unused ${count === 1 ? "torrent" : "torrents"}`,
+        "success",
+      );
+      await refreshOverview();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Prune failed", "error");
+    } finally {
+      setPurgingScope(null);
+    }
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -322,13 +353,24 @@ export function StoragePage() {
 
         {/* Persistent Catalog Index */}
         <div className="space-y-2.5 border-t border-neutral-800/80 pt-4">
-          <div>
-            <h4 className="text-xs font-semibold uppercase tracking-wider text-neutral-300">
-              Persistent Catalog Index
-            </h4>
-            <p className="text-[11px] text-neutral-500">
-              Stored torrent metadata and mappings (not cleared by cache purge)
-            </p>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h4 className="text-xs font-semibold uppercase tracking-wider text-neutral-300">
+                Persistent Catalog Index
+              </h4>
+              <p className="text-[11px] text-neutral-500">
+                Stored torrent metadata and mappings (not cleared by cache purge)
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={purgingScope !== null}
+              onClick={() => void pruneUnusedTorrents()}
+              className="inline-flex items-center gap-1 rounded-md border border-neutral-700 bg-neutral-800 px-2.5 py-1 text-xs text-neutral-200 hover:border-neutral-500 disabled:opacity-50"
+            >
+              <Trash2 className="h-3 w-3" />
+              Prune Unused Torrents
+            </button>
           </div>
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
             {[

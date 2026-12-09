@@ -1655,6 +1655,36 @@ func (s *Store) PurgeCache(ctx context.Context, scope string) error {
 	}
 }
 
+// PruneUnusedTorrents deletes catalog torrents (and cascaded torrent_files) not referenced by
+// p2p_torrents or debrid_downloads, and clears nyaa_query_cache so cached queries do not point
+// to deleted torrent IDs. Title mappings are never modified.
+func (s *Store) PruneUnusedTorrents(ctx context.Context) (int64, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	res, err := tx.ExecContext(ctx, `
+		DELETE FROM torrents
+		WHERE LOWER(info_hash) NOT IN (SELECT LOWER(info_hash) FROM p2p_torrents)
+		  AND LOWER(info_hash) NOT IN (SELECT LOWER(info_hash) FROM debrid_downloads)
+	`)
+	if err != nil {
+		return 0, err
+	}
+	pruned, _ := res.RowsAffected()
+
+	if _, err := tx.ExecContext(ctx, `DELETE FROM nyaa_query_cache`); err != nil {
+		return 0, err
+	}
+
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return pruned, nil
+}
+
 // MarkSeriesBrowsed records the last time each series appeared in a non-search browse listing.
 func (s *Store) MarkSeriesBrowsed(ctx context.Context, seriesIDs []string, at time.Time) error {
 	return s.markSeriesDiscovery(ctx, seriesIDs, false, at)

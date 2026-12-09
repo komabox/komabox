@@ -270,6 +270,19 @@ func (s *Server) handleAdminCachePurge(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	scope := strings.ToLower(strings.TrimSpace(body.Scope))
+	if scope == "unused_torrents" {
+		pruned, err := s.store.PruneUnusedTorrents(r.Context())
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		slog.Info("admin pruned unused catalog torrents", "pruned", pruned)
+		writeJSON(w, http.StatusOK, map[string]any{
+			"purged": scope,
+			"pruned": pruned,
+		})
+		return
+	}
 	if scope == "p2p_cache" || scope == "all" {
 		if s.p2p != nil {
 			if _, err := s.p2p.PurgeCacheTorrents(r.Context()); err != nil {

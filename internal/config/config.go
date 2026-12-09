@@ -21,6 +21,11 @@ const (
 	UncachedPolicyDebrid = "debrid"
 	UncachedPolicyHide   = "hide"
 
+	SortSeeders   = "seeders"
+	SortLatest    = "id"
+	SortLeechers  = "leechers"
+	SortDownloads = "downloads"
+
 	SeriesAdminModeShow  = "show"
 	SeriesAdminModeAdmin = "admin"
 	SeriesAdminModeHide  = "hide"
@@ -61,6 +66,7 @@ type Config struct {
 	UserAgent             string
 	RequestTimeout        time.Duration
 	DefaultUncachedPolicy string
+	DefaultSort           string
 	DefaultCategory       string
 	StorageLimitBytes     int64
 	DebridCacheLimitBytes int64
@@ -87,6 +93,7 @@ type RuntimeOverrides struct {
 	TorBoxAPIKey          *string  `json:"torboxApiKey,omitempty"`
 	TorBoxEnabled         *bool    `json:"torboxEnabled,omitempty"`
 	DefaultUncachedPolicy *string  `json:"defaultUncachedPolicy,omitempty"`
+	DefaultSort           *string  `json:"defaultSort,omitempty"`
 	DefaultCategory       *string  `json:"defaultCategory,omitempty"`
 	StorageLimitBytes     *int64   `json:"storageLimitBytes,omitempty"`
 	DebridCacheLimitBytes *int64   `json:"debridCacheLimitBytes,omitempty"`
@@ -146,6 +153,7 @@ func Load() Config {
 		UserAgent:             "komabox/0.1",
 		RequestTimeout:        30 * time.Second,
 		DefaultUncachedPolicy: UncachedPolicyP2P,
+		DefaultSort:           SortSeeders,
 		DefaultCategory:       CategoryEnglish,
 		StorageLimitBytes:     0,
 		DebridCacheLimitBytes: defaultDebridCacheLimitBytes,
@@ -286,6 +294,9 @@ func (c Config) ApplySettings(settings map[string]json.RawMessage) Config {
 	if v, ok := decodeSetting[string](settings, "default_uncached_policy"); ok && v != "" {
 		c.DefaultUncachedPolicy = NormalizeUncachedPolicy(v)
 	}
+	if v, ok := decodeSetting[string](settings, "default_sort"); ok && v != "" {
+		c.DefaultSort = NormalizeSort(v)
+	}
 	if v, ok := decodeSetting[string](settings, "default_category"); ok && v != "" {
 		c.DefaultCategory = NormalizeCategory(v)
 	}
@@ -340,6 +351,20 @@ func NormalizeUncachedPolicy(raw string) string {
 		return UncachedPolicyHide
 	default:
 		return UncachedPolicyP2P
+	}
+}
+
+// NormalizeSort canonicalizes the default browse/search sort order, defaulting invalid values to "seeders".
+func NormalizeSort(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case SortLatest, "latest", "date":
+		return SortLatest
+	case SortLeechers:
+		return SortLeechers
+	case SortDownloads, "completed":
+		return SortDownloads
+	default:
+		return SortSeeders
 	}
 }
 

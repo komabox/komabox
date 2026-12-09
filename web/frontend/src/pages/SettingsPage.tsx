@@ -12,6 +12,7 @@ import type { AdminSettings } from "../types/api";
 interface FormState {
   nyaaUrl: string;
   defaultUncachedPolicy: string;
+  defaultSort: string;
   defaultCategory: string;
   storageLimitGiB: string;
   debridCacheLimitGiB: string;
@@ -30,6 +31,7 @@ function buildFormState(s: AdminSettings): FormState {
   return {
     nyaaUrl: s.nyaaUrl || "",
     defaultUncachedPolicy: s.defaultUncachedPolicy || "p2p",
+    defaultSort: s.defaultSort || "seeders",
     defaultCategory: s.defaultCategory || "3_1",
     storageLimitGiB: ((s.storageLimitBytes || 0) / (1024 * 1024 * 1024)).toFixed(1),
     debridCacheLimitGiB: ((s.debridCacheLimitBytes || 0) / (1024 * 1024 * 1024)).toFixed(1),
@@ -58,6 +60,7 @@ export function SettingsPage() {
   const [form, setForm] = useState<FormState>({
     nyaaUrl: "",
     defaultUncachedPolicy: "p2p",
+    defaultSort: "seeders",
     defaultCategory: "3_1",
     storageLimitGiB: "0.0",
     debridCacheLimitGiB: "5.0",
@@ -103,6 +106,7 @@ export function SettingsPage() {
       const payload: Record<string, unknown> = {
         nyaaUrl: form.nyaaUrl.trim(),
         defaultUncachedPolicy: form.defaultUncachedPolicy,
+        defaultSort: form.defaultSort,
         defaultCategory: form.defaultCategory,
         storageLimitBytes: Math.round(Number(form.storageLimitGiB || 0) * 1024 * 1024 * 1024),
         debridCacheLimitBytes: Math.round(
@@ -236,6 +240,20 @@ export function SettingsPage() {
                 placeholder="https://your-indexer.example"
                 className="rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100 outline-none focus:border-brand-500"
               />
+            </label>
+
+            <label className="flex flex-col gap-1 text-xs text-neutral-400">
+              Default Sort
+              <select
+                value={form.defaultSort}
+                onChange={(e) => setForm({ ...form, defaultSort: e.target.value })}
+                className="rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100 outline-none focus:border-brand-500"
+              >
+                <option value="seeders">Popular (Seeders)</option>
+                <option value="id">Latest</option>
+                <option value="leechers">Active (Leechers)</option>
+                <option value="downloads">Most Completed</option>
+              </select>
             </label>
 
             <label className="flex flex-col gap-1 text-xs text-neutral-400">

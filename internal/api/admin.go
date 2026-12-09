@@ -398,6 +398,7 @@ func (s *Server) handleAdminGetSettings(w http.ResponseWriter, _ *http.Request) 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"nyaaUrl":               cfg.NyaaURL,
 		"defaultUncachedPolicy": cfg.DefaultUncachedPolicy,
+		"defaultSort":           cfg.DefaultSort,
 		"defaultCategory":       cfg.DefaultCategory,
 		"storageLimitBytes":     cfg.StorageLimitBytes,
 		"debridCacheLimitBytes": cfg.DebridCacheLimitBytes,
@@ -442,6 +443,12 @@ func (s *Server) handleAdminUpdateSettings(w http.ResponseWriter, r *http.Reques
 	}
 	if body.DefaultUncachedPolicy != nil {
 		if err := save("default_uncached_policy", config.NormalizeUncachedPolicy(*body.DefaultUncachedPolicy)); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
+	if body.DefaultSort != nil {
+		if err := save("default_sort", config.NormalizeSort(*body.DefaultSort)); err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
@@ -596,6 +603,7 @@ func (s *Server) handleAdminUpdateSettings(w http.ResponseWriter, r *http.Reques
 	adminLogger.InfoContext(ctx, "admin updated runtime settings",
 		"nyaaUrl", updatedCfg.NyaaURL,
 		"defaultUncachedPolicy", updatedCfg.DefaultUncachedPolicy,
+		"defaultSort", updatedCfg.DefaultSort,
 		"defaultCategory", updatedCfg.DefaultCategory,
 		"storageLimitBytes", updatedCfg.StorageLimitBytes,
 		"debridCacheLimitBytes", updatedCfg.DebridCacheLimitBytes,

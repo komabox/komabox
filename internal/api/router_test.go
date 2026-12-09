@@ -356,17 +356,17 @@ func TestAdminAPIRepoHostAndWebUI(t *testing.T) {
 	}
 
 	// Admin settings hot-update.
-	putReq := httptest.NewRequest(http.MethodPut, "/admin/api/settings", bytes.NewBufferString(`{"nyaaUrl":"https://mirror2.example.test","defaultUncachedPolicy":"hide","defaultCategory":"3_3","seriesAdminMode":"admin","storageLimitBytes":0,"debridCacheLimitBytes":0}`))
+	putReq := httptest.NewRequest(http.MethodPut, "/admin/api/settings", bytes.NewBufferString(`{"nyaaUrl":"https://mirror2.example.test","defaultUncachedPolicy":"hide","defaultSort":"latest","defaultCategory":"3_3","seriesAdminMode":"admin","storageLimitBytes":0,"debridCacheLimitBytes":0}`))
 	rec = httptest.NewRecorder()
 	router.ServeHTTP(rec, putReq)
-	if rec.Code != http.StatusOK || !bytes.Contains(rec.Body.Bytes(), []byte("mirror2.example.test")) || !bytes.Contains(rec.Body.Bytes(), []byte(`"defaultCategory":"3_3"`)) || !bytes.Contains(rec.Body.Bytes(), []byte(`"seriesAdminMode":"admin"`)) {
+	if rec.Code != http.StatusOK || !bytes.Contains(rec.Body.Bytes(), []byte("mirror2.example.test")) || !bytes.Contains(rec.Body.Bytes(), []byte(`"defaultSort":"id"`)) || !bytes.Contains(rec.Body.Bytes(), []byte(`"defaultCategory":"3_3"`)) || !bytes.Contains(rec.Body.Bytes(), []byte(`"seriesAdminMode":"admin"`)) {
 		t.Fatalf("unexpected settings update response: code=%d body=%s", rec.Code, rec.Body.String())
 	}
 
-	// /healthz reflects updated defaultCategory and seriesAdminMode.
+	// /healthz reflects updated defaultSort, defaultCategory, and seriesAdminMode.
 	rec = httptest.NewRecorder()
 	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
-	if rec.Code != http.StatusOK || !bytes.Contains(rec.Body.Bytes(), []byte(`"defaultCategory":"3_3"`)) || !bytes.Contains(rec.Body.Bytes(), []byte(`"seriesAdminMode":"admin"`)) {
+	if rec.Code != http.StatusOK || !bytes.Contains(rec.Body.Bytes(), []byte(`"defaultSort":"id"`)) || !bytes.Contains(rec.Body.Bytes(), []byte(`"defaultCategory":"3_3"`)) || !bytes.Contains(rec.Body.Bytes(), []byte(`"seriesAdminMode":"admin"`)) {
 		t.Fatalf("unexpected healthz response: code=%d body=%s", rec.Code, rec.Body.String())
 	}
 
@@ -415,23 +415,24 @@ func TestDefaultBrowseOrderFallback(t *testing.T) {
 
 	cfg := config.Load()
 	cfg.NyaaURL = "https://mirror.example.test"
+	cfg.DefaultSort = config.SortLatest
 	router := NewRouter(cfg, st, cat, nil)
 
-	// Omitting sort defaults to seeders.
+	// Omitting sort uses server DefaultSort ("id" -> Nyaa s=id).
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/browse?category=3_1&page=1", nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200 on default browse, got %d body=%s", rec.Code, rec.Body.String())
 	}
 
-	// Explicit sort overrides the default.
+	// Explicit sort overrides DefaultSort.
 	rec = httptest.NewRecorder()
-	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/browse?sort=latest&category=3_1&page=1", nil))
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/browse?sort=seeders&category=3_1&page=1", nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200 on explicit browse, got %d body=%s", rec.Code, rec.Body.String())
 	}
 
-	if len(seenSorts) != 2 || seenSorts[0] != nyaa.SortSeeders || seenSorts[1] != nyaa.SortLatest {
+	if len(seenSorts) != 2 || seenSorts[0] != nyaa.SortLatest || seenSorts[1] != nyaa.SortSeeders {
 		t.Fatalf("unexpected upstream sort queries: %+v", seenSorts)
 	}
 }

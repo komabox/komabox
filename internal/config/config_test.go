@@ -42,6 +42,9 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.DefaultUncachedPolicy != UncachedPolicyP2P {
 		t.Fatalf("expected default uncached policy %q, got %q", UncachedPolicyP2P, cfg.DefaultUncachedPolicy)
 	}
+	if cfg.DefaultSort != SortSeeders {
+		t.Fatalf("expected default sort %q, got %q", SortSeeders, cfg.DefaultSort)
+	}
 	if cfg.DefaultCategory != CategoryEnglish {
 		t.Fatalf("expected default category %q, got %q", CategoryEnglish, cfg.DefaultCategory)
 	}
@@ -94,6 +97,7 @@ func TestLoadFromEnvAndApplySettings(t *testing.T) {
 		"nyaa_url":                  json.RawMessage(`"https://mirror.example.net/"`),
 		"api_token":                 json.RawMessage(`"should-not-override"`),
 		"default_uncached_policy":   json.RawMessage(`"hide"`),
+		"default_sort":              json.RawMessage(`"latest"`),
 		"default_category":          json.RawMessage(`"3_3"`),
 		"storage_limit_bytes":       json.RawMessage(`1073741824`),
 		"debrid_cache_limit_bytes":  json.RawMessage(`2147483648`),
@@ -119,6 +123,9 @@ func TestLoadFromEnvAndApplySettings(t *testing.T) {
 	}
 	if merged.DefaultUncachedPolicy != UncachedPolicyHide {
 		t.Fatalf("expected hide policy, got %q", merged.DefaultUncachedPolicy)
+	}
+	if merged.DefaultSort != SortLatest {
+		t.Fatalf("expected latest default sort %q, got %q", SortLatest, merged.DefaultSort)
 	}
 	if merged.DefaultCategory != CategoryRaw {
 		t.Fatalf("expected raw default category, got %q", merged.DefaultCategory)

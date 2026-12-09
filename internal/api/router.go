@@ -161,6 +161,7 @@ func (s *Server) handleHealthz(w http.ResponseWriter, r *http.Request) {
 		"uptimeSec":          int64(time.Since(s.startedAt).Seconds()),
 		"nyaaUrl":            cfg.NyaaURL,
 		"storageLimitBytes":  cfg.StorageLimitBytes,
+		"defaultSort":        cfg.DefaultSort,
 		"defaultCategory":    cfg.DefaultCategory,
 		"seriesAdminMode":    cfg.SeriesAdminMode,
 	})
@@ -196,7 +197,7 @@ func (s *Server) serveBrowseOrSearch(w http.ResponseWriter, r *http.Request, que
 	cat := nyaa.NormalizeCategory(rawCat)
 	rawSort := strings.TrimSpace(q.Get("sort"))
 	if rawSort == "" || strings.EqualFold(rawSort, "default") {
-		rawSort = nyaa.SortSeeders
+		rawSort = s.getConfig().DefaultSort
 	}
 	sortKey := nyaa.NormalizeSort(rawSort)
 	if catalog.IsRecentSort(rawSort) {

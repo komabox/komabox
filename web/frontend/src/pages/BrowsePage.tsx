@@ -46,6 +46,16 @@ export function BrowsePage() {
   const defaultCategoryLabel = healthz?.defaultCategory
     ? fmtCategory(healthz.defaultCategory)
     : "";
+  const defaultSortLabel =
+    healthz?.defaultSort === "id"
+      ? "Latest"
+      : healthz?.defaultSort === "leechers"
+        ? "Leechers"
+        : healthz?.defaultSort === "downloads"
+          ? "Completed"
+          : healthz?.defaultSort === "seeders"
+            ? "Seeders"
+            : "";
 
   const apiEndpoint = useMemo(() => {
     const params = new URLSearchParams({ page: String(page) });
@@ -175,7 +185,7 @@ export function BrowsePage() {
               className="bg-transparent text-neutral-100 outline-none"
             >
               <option value="" className="bg-neutral-900 text-neutral-100">
-                Default (Seeders)
+                {defaultSortLabel ? `Default (${defaultSortLabel})` : "Default"}
               </option>
               <option value="seeders" className="bg-neutral-900 text-neutral-100">
                 Seeders

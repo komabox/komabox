@@ -107,8 +107,16 @@ func CacheBypassFromContext(ctx context.Context) bool {
 // Load reads bootstrap configuration from environment variables and applies hardcoded defaults for admin-managed settings.
 func Load() Config {
 	dataDir := envOrDefault("KOMABOX_DATA_DIR", "./data")
+	addr := strings.TrimSpace(os.Getenv("KOMABOX_ADDR"))
+	if addr == "" {
+		if port := strings.TrimSpace(os.Getenv("KOMABOX_PORT")); port != "" {
+			addr = ":" + strings.TrimPrefix(port, ":")
+		} else {
+			addr = ":8080"
+		}
+	}
 	return Config{
-		Addr:                  envOrDefault("KOMABOX_ADDR", ":8080"),
+		Addr:                  addr,
 		DataDir:               dataDir,
 		DBPath:                envOrDefault("KOMABOX_DB_PATH", filepath.Join(dataDir, "komabox.db")),
 		TorrentDir:            envOrDefault("KOMABOX_TORRENT_DIR", "./torrents"),

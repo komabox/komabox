@@ -12,6 +12,7 @@ import (
 
 func TestLoadDefaults(t *testing.T) {
 	t.Setenv("KOMABOX_ADDR", "")
+	t.Setenv("KOMABOX_PORT", "")
 	t.Setenv("KOMABOX_DATA_DIR", "")
 	t.Setenv("KOMABOX_TORRENT_DIR", "")
 	t.Setenv("KOMABOX_ADMIN_KEY", "")
@@ -143,4 +144,30 @@ func TestLoadFromEnvAndApplySettings(t *testing.T) {
 	if zeroQuota.StorageLimitBytes != 0 {
 		t.Fatalf("expected zero storage limit to disable auto-eviction, got %d", zeroQuota.StorageLimitBytes)
 	}
+}
+
+func TestLoadAddrAndPortFallback(t *testing.T) {
+	t.Run("port fallback", func(t *testing.T) {
+		t.Setenv("KOMABOX_ADDR", "")
+		t.Setenv("KOMABOX_PORT", "9090")
+		if got := Load().Addr; got != ":9090" {
+			t.Fatalf("expected :9090, got %q", got)
+		}
+	})
+
+	t.Run("port with leading colon", func(t *testing.T) {
+		t.Setenv("KOMABOX_ADDR", "")
+		t.Setenv("KOMABOX_PORT", ":9090")
+		if got := Load().Addr; got != ":9090" {
+			t.Fatalf("expected :9090, got %q", got)
+		}
+	})
+
+	t.Run("addr takes precedence over port", func(t *testing.T) {
+		t.Setenv("KOMABOX_ADDR", "127.0.0.1:7070")
+		t.Setenv("KOMABOX_PORT", "9090")
+		if got := Load().Addr; got != "127.0.0.1:7070" {
+			t.Fatalf("expected 127.0.0.1:7070, got %q", got)
+		}
+	})
 }

@@ -12,56 +12,56 @@ Self-hosted manga torrent aggregation and streaming server written in Go, suppor
 
 ## Quick Start
 
+### Launch Server with Docker Compose
 ```sh
 cp .env.example .env
+# edit .env if desired, then run:
 docker compose up --build -d
 ```
 
-`.env` only holds bootstrap settings (`KOMABOX_PORT`, optional `KOMABOX_ADMIN_KEY`, optional `KOMABOX_ACCESS_TOKEN`, optional non-Docker `KOMABOX_TORRENT_DIR`, and Docker `PUID`/`PGID`). Runtime settings (TorBox API key, Nyaa mirror, storage limits, P2P limits, Home browse order, etc.) are configured in the Web Admin Dashboard under **Settings & Extensions**.
+Then open `http://localhost:8080` in your browser. The default access key and admin key is unset, so you can set one in `.env` or leave it blank for no authentication.
+
+Runtime settings (TorBox API key, Nyaa mirror, storage limits, P2P limits, Home browse order, etc.) are configured in the Web Admin Dashboard under **Settings & Extensions**.
 
 > [!NOTE]
 > In Linux, you may run into permission issue for the torrent directory if you want to access it. If so, set `PUID`/`PGID` in `.env` (default `65532`) to your host `id -u` / `id -g` and ensure `./torrents` and `komabox_data` are owned by the same UID.
 
-Build extension repositories on demand (optionally set `EXTENSION_DEFAULT_URL` in `.env` first to pre-fill your Komabox Server URL in the built extensions):
+### Install Client Extensions
+
+Add the pre-built GitHub Pages repository URL for your reader app, then open the Komabox extension's settings in the app and set your **Komabox Server URL** (and optional **Access Token** if configured):
+
+| Client | Repository URL |
+| --- | --- |
+| **Mihon** | `https://komabox.github.io/komabox/mihon/index.min.json` |
+| **Aidoku** | `https://komabox.github.io/komabox/aidoku/index.json` |
+| **Paperback** | `https://komabox.github.io/komabox/paperback/versioning.json` |
+
+Prefer to build and self-host the extensions yourself via Docker Compose?
 
 ```sh
-# Mihon APK + repo (./repo/mihon/)
-docker compose --profile mihon run --rm --build mihon-builder
-
-# Aidoku WASM .aix + repo (./repo/aidoku/)
-docker compose --profile aidoku run --rm --build aidoku-builder
-
-# Paperback 0.9 bundle (./repo/paperback/)
-docker compose --profile paperback run --rm --build paperback-builder
-
-# Build all extensions alongside the server
+# Build all extensions alongside the server (or use --profile mihon|aidoku|paperback)
 docker compose --profile all up --build -d
 ```
+
+See [EXTENSION.md](EXTENSION.md) for individual builder commands, pre-filling `EXTENSION_DEFAULT_URL`, signing keystores, and self-hosted `/repo/{client}` URLs.
 
 ## Run Locally (without Docker)
 
 ### Prerequisites
 
 - **Go 1.27+**
-- **Node.js 26+** with **pnpm** (only needed to build the embedded dashboard)
-- Optional: a TorBox API key for Debrid playback
+- **Node.js 22.12+** (to build the embedded dashboard)
 
-The Go server embeds the compiled dashboard from `web/dist` (`//go:embed`), so a fresh checkout must build the frontend before `go build`/`go run`.
+The Go server embeds the compiled dashboard from `web/dist`, so a fresh checkout must build the frontend before `go build`/`go run`.
 
 ### 1. Configure environment
 
-The local server reads environment variables directly and **does not load `.env` automatically** (`.env` is for Docker Compose). Either export variables yourself or source the file:
+The local server reads environment variables directly and **does not load `.env` automatically**. Either export variables yourself or source the file:
 
 ```sh
 cp .env.example .env
 
-# Option A: one-off environment
-KOMABOX_ADMIN_KEY=change-me CGO_ENABLED=0 go run ./cmd/server
-
-# Option B: export everything in .env for this shell
-set -a
-source .env
-set +a
+set -a; source .env; set +a
 CGO_ENABLED=0 go run ./cmd/server
 ```
 
@@ -69,22 +69,19 @@ Useful local variables:
 
 | Variable | Default | Notes |
 | --- | --- | --- |
-| `KOMABOX_ADDR` | `:8080` | HTTP listen address. `KOMABOX_PORT` is Docker-only. |
-| `KOMABOX_DATA_DIR` | `./data` | SQLite DB, bolt piece-completion DB, and Debrid RAR cache. |
-| `KOMABOX_DB_PATH` | `./data/komabox.db` | Override the SQLite path independently. |
+| `KOMABOX_PORT` | `8080` | HTTP listen port (set `KOMABOX_ADDR` to override the full bind address, e.g. `127.0.0.1:8080`). |
 | `KOMABOX_TORRENT_DIR` | `./torrents` | Single managed torrent library. |
-| `KOMABOX_REPO_DIR` | `./repo` | Generated extension repositories served at `/repo/...`. |
-| `KOMABOX_ADMIN_KEY` | unset | Protects `/admin/api/*` and the dashboard. Falls back to `KOMABOX_ACCESS_TOKEN` if unset. |
-| `KOMABOX_ACCESS_TOKEN` | unset | Protects `/api/v1/*`; the admin key is also accepted. |
+| `KOMABOX_ADMIN_KEY` | unset | Protects `/admin/api/*` and the dashboard. |
+| `KOMABOX_ACCESS_TOKEN` | unset | Protects `/api/v1/*` (and admin if `KOMABOX_ADMIN_KEY` is unset). |
 | `KOMABOX_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, or `error`. |
 
-Docker-only values in `.env` (`PUID`, `PGID`, `KOMABOX_PORT`, `EXTENSION_DEFAULT_URL`) are ignored by the local server.
+Docker-only values in `.env` (`PUID`, `PGID`, `EXTENSION_DEFAULT_URL`) are ignored by the local server.
 
 ### 2. Build the embedded dashboard
 
 ```sh
-pnpm --dir web/frontend install
-pnpm --dir web/frontend build
+npm --prefix web/frontend install
+npm --prefix web/frontend run build
 ```
 
 This writes `web/dist`, which is embedded into the Go binary. Re-run it after frontend changes.
@@ -96,7 +93,7 @@ For active UI development, run Vite separately instead of rebuilding each time:
 CGO_ENABLED=0 go run ./cmd/server
 
 # Terminal 2: Vite dev server (proxies /api, /admin, /healthz, /repo to :8080)
-pnpm --dir web/frontend dev
+npm --prefix web/frontend run dev
 ```
 
 Open the Vite URL (usually `http://localhost:5173`) for the live UI, or `http://localhost:8080` for the built dashboard served by Go.

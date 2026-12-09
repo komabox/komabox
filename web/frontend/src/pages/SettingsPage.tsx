@@ -282,7 +282,7 @@ export function SettingsPage() {
             </label>
 
             <label className="flex flex-col gap-1 text-xs text-slate-400">
-              Hide Uncached Torrents (Client App)
+              Hide Uncached Torrents
               <span className="flex items-center justify-between rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100">
                 <span>
                   {form.hideUncachedTorrents
@@ -322,7 +322,7 @@ export function SettingsPage() {
             </label>
 
             <label className="flex flex-col gap-1 text-xs text-slate-400">
-              Hide Chapters (Client App)
+              Hide Chapters
               <span className="flex items-center justify-between rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100">
                 <span>
                   {form.hideChapters

@@ -2,12 +2,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { useEffect, useState } from "react";
-import { NavLink, Outlet, useLocation } from "react-router-dom";
+import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 import {
   Cloud,
   Compass,
   Download,
   HardDrive,
+  Home,
   KeyRound,
   Link2,
   Menu,
@@ -20,13 +21,14 @@ import { useApp } from "../context/AppContext";
 import { fmtDuration, fmtProviderName } from "../lib/format";
 
 const navItems = [
-  { to: "/admin/downloads", label: "Downloads & Queue", icon: Download },
-  { to: "/admin/browse", label: "Browse & Search", icon: Compass },
-  { to: "/admin/indexer", label: "Indexer Search", icon: Search },
-  { to: "/admin/services", label: "Services", icon: Cloud },
-  { to: "/admin/storage", label: "Storage & Cache", icon: HardDrive },
-  { to: "/admin/mappings", label: "Catalog & Mappings", icon: Link2 },
-  { to: "/admin/explorer", label: "API Explorer", icon: Terminal },
+  { to: "/admin", label: "Home", icon: Home, end: true },
+  { to: "/admin/downloads", label: "Downloads & Queue", icon: Download, end: false },
+  { to: "/admin/browse", label: "Browse & Search", icon: Compass, end: false },
+  { to: "/admin/indexer", label: "Indexer Search", icon: Search, end: false },
+  { to: "/admin/services", label: "Services", icon: Cloud, end: false },
+  { to: "/admin/storage", label: "Storage & Cache", icon: HardDrive, end: false },
+  { to: "/admin/mappings", label: "Catalog & Mappings", icon: Link2, end: false },
+  { to: "/admin/explorer", label: "API Explorer", icon: Terminal, end: false },
 ];
 
 const settingsItem = { to: "/admin/settings", label: "Settings & Extensions", icon: Settings };
@@ -72,12 +74,16 @@ export function Layout() {
   const sidebarContent = (
     <div className="flex h-full flex-col gap-5 p-4">
       <div className="flex items-center justify-between px-1">
-        <div className="flex items-center gap-3">
+        <Link
+          to="/admin"
+          onClick={() => setMobileOpen(false)}
+          className="flex items-center gap-3 hover:opacity-90"
+        >
           <img src="/favicon.svg" alt="Komabox" className="h-8 w-8 shrink-0" />
           <div>
             <h1 className="text-base font-bold tracking-tight text-neutral-100">Komabox</h1>
           </div>
-        </div>
+        </Link>
         <button
           type="button"
           onClick={() => setMobileOpen(false)}
@@ -95,6 +101,7 @@ export function Layout() {
             <NavLink
               key={item.to}
               to={item.to}
+              end={item.end}
               onClick={() => setMobileOpen(false)}
               className={navLinkClass}
             >
@@ -172,14 +179,27 @@ export function Layout() {
       </aside>
 
       {/* Mobile drawer */}
-      {mobileOpen && (
-        <div className="fixed inset-0 z-40 flex lg:hidden">
-          <div className="fixed inset-0 bg-black/60" onClick={() => setMobileOpen(false)} />
-          <aside className="relative z-50 w-64 border-r border-neutral-800 bg-neutral-900">
-            {sidebarContent}
-          </aside>
-        </div>
-      )}
+      <div
+        aria-hidden={!mobileOpen}
+        inert={!mobileOpen}
+        className={`fixed inset-0 z-40 flex lg:hidden ${
+          mobileOpen ? "pointer-events-auto" : "pointer-events-none"
+        }`}
+      >
+        <div
+          className={`fixed inset-0 bg-black/60 transition-opacity duration-200 ease-out ${
+            mobileOpen ? "opacity-100" : "opacity-0"
+          }`}
+          onClick={() => setMobileOpen(false)}
+        />
+        <aside
+          className={`relative z-50 h-full w-64 overflow-y-auto border-r border-neutral-800 bg-neutral-900 transition-transform duration-200 ease-out ${
+            mobileOpen ? "translate-x-0" : "-translate-x-full"
+          }`}
+        >
+          {sidebarContent}
+        </aside>
+      </div>
 
       <div className="flex min-w-0 flex-1 flex-col">
         {!isReaderRoute && (
@@ -192,7 +212,9 @@ export function Layout() {
               <Menu className="h-4 w-4" />
               Menu
             </button>
-            <span className="text-sm font-semibold">Komabox</span>
+            <Link to="/admin" className="text-sm font-semibold hover:text-white">
+              Komabox
+            </Link>
             <button
               type="button"
               onClick={openTokenModal}

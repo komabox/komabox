@@ -7,6 +7,7 @@ import { AppProvider } from "./context/AppContext";
 import { BrowsePage } from "./pages/BrowsePage";
 import { DownloadsPage } from "./pages/DownloadsPage";
 import { ExplorerPage } from "./pages/ExplorerPage";
+import { HomePage } from "./pages/HomePage";
 import { IndexerPage } from "./pages/IndexerPage";
 import { MappingsPage } from "./pages/MappingsPage";
 import { MangaPage, MangaReleaseRedirectPage } from "./pages/MangaPage";
@@ -21,7 +22,7 @@ function AdminRoutes() {
     <AppProvider>
       <Routes>
         <Route path="/admin" element={<Layout />}>
-          <Route index element={<Navigate to="/admin/downloads" replace />} />
+          <Route index element={<HomePage />} />
           <Route path="downloads" element={<DownloadsPage />} />
           <Route path="browse" element={<BrowsePage />} />
           <Route path="indexer" element={<IndexerPage />} />
@@ -32,9 +33,9 @@ function AdminRoutes() {
           <Route path="storage" element={<StoragePage />} />
           <Route path="services" element={<ServicesPage />} />
           <Route path="settings" element={<SettingsPage />} />
-          <Route path="*" element={<Navigate to="/admin/downloads" replace />} />
+          <Route path="*" element={<Navigate to="/admin" replace />} />
         </Route>
-        <Route path="*" element={<Navigate to="/admin/downloads" replace />} />
+        <Route path="*" element={<Navigate to="/admin" replace />} />
       </Routes>
     </AppProvider>
   );

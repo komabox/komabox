@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Copy, ExternalLink, Save } from "lucide-react";
 import { useApp } from "../context/AppContext";
 import { apiJSON } from "../lib/api";
+import { formatRepoLabel, getRepoDirectAdd } from "../lib/repos";
 import type { AdminSettings } from "../types/api";
 
 interface FormState {
@@ -48,52 +49,6 @@ const UNCACHED_POLICY_DESCRIPTIONS: Record<string, string> = {
   debrid: "Queues uncached releases on the configured Debrid provider and never falls back to P2P.",
   hide: "Only shows releases already available locally or cached on Debrid, and blocks streaming uncached releases.",
 };
-
-function formatRepoLabel(name: string): string {
-  switch (name.toLowerCase()) {
-    case "aidoku":
-      return "Aidoku";
-    case "mihon":
-      return "Mihon";
-    case "paperback":
-      return "Paperback";
-    default:
-      return name ? name.charAt(0).toUpperCase() + name.slice(1) : name;
-  }
-}
-
-interface DirectAddConfig {
-  label: string;
-  href: string;
-  className: string;
-}
-
-function getRepoDirectAdd(name: string, url: string): DirectAddConfig | null {
-  switch (name.toLowerCase()) {
-    case "aidoku":
-      return {
-        label: "Add to Aidoku",
-        href: `aidoku://addSourceList?url=${url}`,
-        className: "border-[#FD3052] bg-[#FD3052] text-white hover:bg-[#FD3052]/90",
-      };
-    case "mihon":
-      return {
-        label: "Add to Mihon",
-        href: `mihon://extension-store?url=${encodeURIComponent(url)}`,
-        className: "border-[#0358A0] bg-[#0358A0] text-white hover:bg-[#0358A0]/90",
-      };
-    case "paperback": {
-      const repoBaseUrl = url.replace(/\/versioning\.json$/, "");
-      return {
-        label: "Add to Paperback",
-        href: `paperback://addRepo?displayName=${encodeURIComponent("Komabox")}&url=${encodeURIComponent(repoBaseUrl)}`,
-        className: "border-[#2B3142] bg-[#2B3142] text-white hover:bg-[#2B3142]/90",
-      };
-    }
-    default:
-      return null;
-  }
-}
 
 export function SettingsPage() {
   const { overview, refreshOverview, notify } = useApp();

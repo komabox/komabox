@@ -18,9 +18,9 @@ import {
 } from "lucide-react";
 import { useApp } from "../context/AppContext";
 import { apiJSON } from "../lib/api";
-import { fmtBytes, fmtDuration, fmtProviderName, fmtRate, fmtTransferState } from "../lib/format";
+import { fmtBytes, fmtDate, fmtDuration, fmtProviderName, fmtRate, fmtTransferState } from "../lib/format";
 import { formatRepoLabel, getRepoDirectAdd } from "../lib/repos";
-import type { DownloadsResponse, P2PDownload } from "../types/api";
+import type { BrowseResult, DownloadsResponse, P2PDownload, SeriesSummary } from "../types/api";
 
 function effectiveProgress(t: P2PDownload): number {
   const isSelective =
@@ -37,6 +37,8 @@ export function HomePage() {
   const [query, setQuery] = useState("");
   const [downloads, setDownloads] = useState<DownloadsResponse>({ p2p: [], debrid: [] });
   const [loadingDownloads, setLoadingDownloads] = useState(true);
+  const [recentSeries, setRecentSeries] = useState<SeriesSummary[]>([]);
+  const [loadingRecent, setLoadingRecent] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [scanning, setScanning] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -58,9 +60,21 @@ export function HomePage() {
     }
   }, []);
 
+  const fetchRecent = useCallback(async () => {
+    try {
+      const res = await apiJSON<BrowseResult>("/api/v1/browse?sort=recent&page=1");
+      setRecentSeries(res.items || []);
+    } catch {
+      // Avoid noisy toasts on home load.
+    } finally {
+      setLoadingRecent(false);
+    }
+  }, []);
+
   useEffect(() => {
     void fetchDownloads(false);
-  }, [fetchDownloads]);
+    void fetchRecent();
+  }, [fetchDownloads, fetchRecent]);
 
   useEffect(() => {
     if (!overview) return;
@@ -160,7 +174,7 @@ export function HomePage() {
   };
 
   const handleRefreshAll = async () => {
-    await Promise.all([refreshOverview(), fetchDownloads(false)]);
+    await Promise.all([refreshOverview(), fetchDownloads(false), fetchRecent()]);
   };
 
   const handleRescan = async () => {
@@ -530,6 +544,83 @@ export function HomePage() {
           </div>
         </section>
       </div>
+
+      {/* Recently Added */}
+      <section className="rounded-xl border border-neutral-800 bg-neutral-900/80 p-4">
+        <div className="mb-3 flex items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-semibold text-neutral-100">Recently Added</h3>
+            <p className="text-[11px] text-neutral-400">
+              Latest series added or updated in your catalog
+            </p>
+          </div>
+          <Link
+            to="/admin/browse?sort=recent"
+            className="inline-flex items-center gap-1 text-xs font-medium text-brand-400 hover:text-brand-300"
+          >
+            View all
+            <ArrowRight className="h-3.5 w-3.5" />
+          </Link>
+        </div>
+
+        {loadingRecent ? (
+          <div className="flex gap-3 overflow-x-auto pb-2">
+            {Array.from({ length: 7 }).map((_, i) => (
+              <div
+                key={i}
+                className="w-32 shrink-0 sm:w-36"
+              >
+                <div className="aspect-[2/3] w-full animate-pulse rounded-lg border border-neutral-800 bg-neutral-950/70" />
+                <div className="mt-2 h-3 w-4/5 animate-pulse rounded bg-neutral-800" />
+              </div>
+            ))}
+          </div>
+        ) : recentSeries.length === 0 ? (
+          <div className="rounded-lg border border-dashed border-neutral-800 bg-neutral-950/50 px-4 py-6 text-center text-xs text-neutral-500">
+            No recently added series yet. Browse or import from the indexer to populate your catalog.
+          </div>
+        ) : (
+          <div className="flex gap-3 overflow-x-auto pb-2">
+            {recentSeries.map((item) => (
+              <Link
+                key={item.id}
+                to={`/admin/series/${encodeURIComponent(item.id)}`}
+                state={{ from: "/admin" }}
+                className="group flex w-32 shrink-0 flex-col overflow-hidden rounded-lg border border-neutral-800 bg-neutral-950/70 transition hover:-translate-y-0.5 hover:border-brand-500/60 sm:w-36"
+              >
+                <div className="relative aspect-[2/3] w-full overflow-hidden bg-neutral-950">
+                  {item.coverUrl ? (
+                    <img
+                      src={item.coverUrl}
+                      alt={item.title}
+                      loading="lazy"
+                      className="h-full w-full object-cover transition duration-200 group-hover:scale-[1.03]"
+                      onError={(e) => {
+                        (e.currentTarget as HTMLImageElement).style.display = "none";
+                      }}
+                    />
+                  ) : (
+                    <div className="flex h-full items-center justify-center p-2 text-center text-[11px] text-neutral-500">
+                      No Cover
+                    </div>
+                  )}
+                </div>
+                <div className="flex flex-1 flex-col justify-between gap-1 p-2">
+                  <div className="line-clamp-2 text-xs font-medium leading-snug text-neutral-100">
+                    {item.title}
+                  </div>
+                  <div className="flex items-center justify-between text-[10px] text-neutral-500">
+                    <span>
+                      {item.releaseCount} {item.releaseCount === 1 ? "rel" : "rels"}
+                    </span>
+                    {item.latestAt > 0 && <span>{fmtDate(item.latestAt)}</span>}
+                  </div>
+                </div>
+              </Link>
+            ))}
+          </div>
+        )}
+      </section>
 
       {/* Client Extension Repositories */}
       {repoEntries.length > 0 && (

@@ -189,6 +189,9 @@ export function BrowsePage() {
               <option value="id" className="bg-neutral-900 text-neutral-100">
                 Latest
               </option>
+              <option value="recent" className="bg-neutral-900 text-neutral-100">
+                Recently Added
+              </option>
               <option value="leechers" className="bg-neutral-900 text-neutral-100">
                 Leechers
               </option>

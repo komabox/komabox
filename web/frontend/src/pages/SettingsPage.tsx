@@ -24,8 +24,6 @@ interface FormState {
   hideUncachedTorrents: boolean;
   dedupVolumes: boolean;
   hideChapters: boolean;
-  logLevel: string;
-  logFormat: string;
 }
 
 function buildFormState(s: AdminSettings): FormState {
@@ -44,8 +42,6 @@ function buildFormState(s: AdminSettings): FormState {
     hideUncachedTorrents: s.hideUncachedTorrents ?? true,
     dedupVolumes: s.dedupVolumes ?? true,
     hideChapters: s.hideChapters ?? true,
-    logLevel: s.logLevel || "info",
-    logFormat: s.logFormat || "text",
   };
 }
 
@@ -74,8 +70,6 @@ export function SettingsPage() {
     hideUncachedTorrents: true,
     dedupVolumes: true,
     hideChapters: true,
-    logLevel: "info",
-    logFormat: "text",
   });
   const [saving, setSaving] = useState(false);
 
@@ -123,8 +117,6 @@ export function SettingsPage() {
         hideUncachedTorrents: form.hideUncachedTorrents,
         dedupVolumes: form.dedupVolumes,
         hideChapters: form.hideChapters,
-        logLevel: form.logLevel,
-        logFormat: form.logFormat,
       };
 
       await apiJSON("/admin/api/settings", {
@@ -478,68 +470,6 @@ export function SettingsPage() {
                 className="rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100 outline-none focus:border-brand-500"
               />
             </label>
-          </div>
-        </section>
-
-        {/* Logging */}
-        <section className="space-y-3 border-t border-neutral-800/80 pt-4">
-          <div>
-            <h4 className="text-xs font-semibold uppercase tracking-wider text-neutral-300">
-              Logging
-            </h4>
-            <p className="text-[11px] text-neutral-500">
-              Runtime log verbosity, console output format, and dashboard log viewer policy
-            </p>
-          </div>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <label className="flex flex-col gap-1 text-xs text-neutral-400">
-              Log Level
-              <select
-                value={form.logLevel}
-                onChange={(e) => setForm({ ...form, logLevel: e.target.value })}
-                className="rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100 outline-none focus:border-brand-500"
-              >
-                <option value="trace">Trace (most verbose)</option>
-                <option value="debug">Debug</option>
-                <option value="info">Info (default)</option>
-                <option value="warn">Warn</option>
-                <option value="error">Error</option>
-                <option value="fatal">Fatal</option>
-                <option value="silent">Silent</option>
-              </select>
-            </label>
-
-            <label className="flex flex-col gap-1 text-xs text-neutral-400">
-              Console Format
-              <select
-                value={form.logFormat}
-                onChange={(e) => setForm({ ...form, logFormat: e.target.value })}
-                className="rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100 outline-none focus:border-brand-500"
-              >
-                <option value="text">Text (human-readable)</option>
-                <option value="json">JSON (structured)</option>
-              </select>
-            </label>
-
-            <div className="flex flex-col gap-1 text-xs text-neutral-400">
-              Secret Redaction (KOMABOX_LOG_SENSITIVE_INFO)
-              <div className="flex items-center justify-between rounded-lg border border-neutral-800 bg-neutral-950/70 px-3 py-2 text-sm">
-                <span className={meta?.logSensitiveInfo ? "text-amber-300" : "text-emerald-300"}>
-                  {meta?.logSensitiveInfo ? "Disabled (unredacted)" : "Active (redacted)"}
-                </span>
-                <span className="text-[11px] text-neutral-500">Set in .env</span>
-              </div>
-            </div>
-
-            <div className="flex flex-col gap-1 text-xs text-neutral-400">
-              Log Viewer Retention (KOMABOX_LOG_VIEWER_MAX_MB)
-              <div className="flex items-center justify-between rounded-lg border border-neutral-800 bg-neutral-950/70 px-3 py-2 text-sm">
-                <span className={(meta?.logViewerMaxMb ?? 20) > 0 ? "text-neutral-200" : "text-neutral-400"}>
-                  {(meta?.logViewerMaxMb ?? 20) > 0 ? `${meta?.logViewerMaxMb ?? 20} MiB rolling` : "Disabled"}
-                </span>
-                <span className="text-[11px] text-neutral-500">Set in .env</span>
-              </div>
-            </div>
           </div>
         </section>
 

@@ -243,43 +243,43 @@ export function DownloadsPage() {
       {/* Header & Live Refresh Controls */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-xl font-bold text-slate-100">Downloads &amp; Queue</h2>
-          <p className="text-xs text-slate-400">
+          <h2 className="text-xl font-bold text-neutral-100">Downloads &amp; Queue</h2>
+          <p className="text-xs text-neutral-400">
             Live P2P BitTorrent and Debrid transfer monitor
             {lastUpdated ? ` • Updated ${lastUpdated.toLocaleTimeString()}` : ""}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex items-center gap-2 rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 text-xs text-slate-300">
+          <div className="inline-flex items-center gap-2 rounded-lg border border-neutral-800 bg-neutral-900 px-3 py-1.5 text-xs text-neutral-300">
             <span
               className={`h-2 w-2 rounded-full ${
                 effectiveIntervalMs === 0
-                  ? "bg-slate-500"
+                  ? "bg-neutral-500"
                   : hasActiveTransfer
                     ? "animate-pulse bg-emerald-400"
-                    : "bg-indigo-400"
+                    : "bg-brand-400"
               }`}
             />
             <span>Auto-refresh:</span>
             <select
               value={pollSetting}
               onChange={(e) => setPollSetting(e.target.value as PollSetting)}
-              className="bg-transparent text-xs font-medium text-slate-100 outline-none"
+              className="bg-transparent text-xs font-medium text-neutral-100 outline-none"
             >
-              <option value="auto" className="bg-slate-900">
+              <option value="auto" className="bg-neutral-900">
                 Smart ({hasActiveTransfer ? "2s" : "15s"})
               </option>
-              <option value="2000" className="bg-slate-900">
+              <option value="2000" className="bg-neutral-900">
                 Every 2s
               </option>
-              <option value="5000" className="bg-slate-900">
+              <option value="5000" className="bg-neutral-900">
                 Every 5s
               </option>
-              <option value="10000" className="bg-slate-900">
+              <option value="10000" className="bg-neutral-900">
                 Every 10s
               </option>
-              <option value="off" className="bg-slate-900">
+              <option value="off" className="bg-neutral-900">
                 Paused
               </option>
             </select>
@@ -288,7 +288,7 @@ export function DownloadsPage() {
             type="button"
             onClick={() => void fetchDownloads(false, true)}
             disabled={refreshing}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-slate-500 disabled:opacity-60"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-700 bg-neutral-800 px-3 py-1.5 text-xs font-medium text-neutral-200 hover:border-neutral-500 disabled:opacity-60"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} />
             Refresh
@@ -298,38 +298,38 @@ export function DownloadsPage() {
 
       {/* Live Metrics Summary */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <div className="rounded-xl border border-slate-800 bg-slate-900/80 p-3.5">
-          <div className="text-[11px] uppercase tracking-wider text-slate-400">Tracked P2P</div>
-          <div className="mt-1 text-lg font-semibold text-slate-100">
+        <div className="rounded-xl border border-neutral-800 bg-neutral-900/80 p-3.5">
+          <div className="text-[11px] uppercase tracking-wider text-neutral-400">Tracked P2P</div>
+          <div className="mt-1 text-lg font-semibold text-neutral-100">
             {p2pList.length}{" "}
-            <span className="text-xs font-normal text-slate-400">({totals.activeCount} downloading)</span>
+            <span className="text-xs font-normal text-neutral-400">({totals.activeCount} downloading)</span>
           </div>
         </div>
-        <div className="rounded-xl border border-slate-800 bg-slate-900/80 p-3.5">
-          <div className="text-[11px] uppercase tracking-wider text-slate-400">Download Speed</div>
+        <div className="rounded-xl border border-neutral-800 bg-neutral-900/80 p-3.5">
+          <div className="text-[11px] uppercase tracking-wider text-neutral-400">Download Speed</div>
           <div className="mt-1 text-lg font-semibold text-sky-300">↓ {fmtRate(totals.downBps)}</div>
         </div>
-        <div className="rounded-xl border border-slate-800 bg-slate-900/80 p-3.5">
-          <div className="text-[11px] uppercase tracking-wider text-slate-400">Upload Speed</div>
+        <div className="rounded-xl border border-neutral-800 bg-neutral-900/80 p-3.5">
+          <div className="text-[11px] uppercase tracking-wider text-neutral-400">Upload Speed</div>
           <div className="mt-1 text-lg font-semibold text-emerald-300">↑ {fmtRate(totals.upBps)}</div>
         </div>
-        <div className="rounded-xl border border-slate-800 bg-slate-900/80 p-3.5">
-          <div className="text-[11px] uppercase tracking-wider text-slate-400">Debrid Queue</div>
-          <div className="mt-1 text-lg font-semibold text-slate-100">{debridList.length}</div>
+        <div className="rounded-xl border border-neutral-800 bg-neutral-900/80 p-3.5">
+          <div className="text-[11px] uppercase tracking-wider text-neutral-400">Debrid Queue</div>
+          <div className="mt-1 text-lg font-semibold text-neutral-100">{debridList.length}</div>
         </div>
       </div>
 
       {/* P2P Torrents */}
-      <section className="rounded-xl border border-slate-800 bg-slate-900/80 p-4">
+      <section className="rounded-xl border border-neutral-800 bg-neutral-900/80 p-4">
         <div className="mb-3 flex items-center justify-between">
-          <h3 className="text-sm font-semibold text-slate-100">P2P Torrents</h3>
-          <span className="text-xs text-slate-400">{p2pList.length} tracked</span>
+          <h3 className="text-sm font-semibold text-neutral-100">P2P Torrents</h3>
+          <span className="text-xs text-neutral-400">{p2pList.length} tracked</span>
         </div>
 
         {loading ? (
-          <div className="text-sm text-slate-400">Loading transfers...</div>
+          <div className="text-sm text-neutral-400">Loading transfers...</div>
         ) : p2pList.length === 0 ? (
-          <div className="rounded-lg border border-dashed border-slate-800 p-6 text-center text-sm text-slate-400">
+          <div className="rounded-lg border border-dashed border-neutral-800 p-6 text-center text-sm text-neutral-400">
             No active or cached P2P torrents. Stream an uncached release to start a transfer.
           </div>
         ) : (
@@ -346,16 +346,16 @@ export function DownloadsPage() {
               return (
                 <div
                   key={t.infoHash}
-                  className="rounded-lg border border-slate-800 bg-slate-950/70 p-3.5"
+                  className="rounded-lg border border-neutral-800 bg-neutral-950/70 p-3.5"
                 >
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div className="min-w-0 flex-1">
-                      <div className="break-words text-sm font-semibold text-slate-100">
+                      <div className="break-words text-sm font-semibold text-neutral-100">
                         {t.name || t.infoHash}
                       </div>
                       <div className="mt-1.5 flex flex-wrap gap-1.5">
                         {t.external && (
-                          <span className="rounded-full bg-indigo-500/20 px-2 py-0.5 text-[11px] text-indigo-300">
+                          <span className="rounded-full bg-brand-500/20 px-2 py-0.5 text-[11px] text-brand-300">
                             Adopted
                           </span>
                         )}
@@ -368,7 +368,7 @@ export function DownloadsPage() {
                           className={`rounded-full px-2 py-0.5 text-[11px] ${
                             t.missing
                               ? "bg-red-500/20 text-red-300"
-                              : "bg-slate-800 text-slate-300"
+                              : "bg-neutral-800 text-neutral-300"
                           }`}
                         >
                           {fmtTransferState(t.missing ? "missing" : t.state)}
@@ -392,7 +392,7 @@ export function DownloadsPage() {
                         type="button"
                         disabled={isBusy}
                         onClick={() => void togglePauseResume(t)}
-                        className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs text-slate-200 hover:border-slate-500 disabled:opacity-50"
+                        className="inline-flex items-center gap-1 rounded-md border border-neutral-700 bg-neutral-800 px-2.5 py-1 text-xs text-neutral-200 hover:border-neutral-500 disabled:opacity-50"
                       >
                         {t.state === "paused" ? (
                           <>
@@ -409,7 +409,7 @@ export function DownloadsPage() {
                         type="button"
                         disabled={isBusy}
                         onClick={() => void togglePin(t)}
-                        className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs text-slate-200 hover:border-slate-500 disabled:opacity-50"
+                        className="inline-flex items-center gap-1 rounded-md border border-neutral-700 bg-neutral-800 px-2.5 py-1 text-xs text-neutral-200 hover:border-neutral-500 disabled:opacity-50"
                       >
                         {t.pinned ? (
                           <>
@@ -434,21 +434,21 @@ export function DownloadsPage() {
                   </div>
 
                   {/* Progress bar */}
-                  <div className="my-2.5 h-2 w-full overflow-hidden rounded-full bg-slate-800">
+                  <div className="my-2.5 h-2 w-full overflow-hidden rounded-full bg-neutral-800">
                     <div
                       className={`h-full transition-all duration-300 ${
                         t.state === "paused"
-                          ? "bg-slate-500"
+                          ? "bg-neutral-500"
                           : pct >= 100
                             ? "bg-emerald-500"
-                            : "bg-indigo-500"
+                            : "bg-brand-500"
                       }`}
                       style={{ width: `${pct}%` }}
                     />
                   </div>
 
-                  <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-slate-400">
-                    <span className="font-medium text-slate-200">{pct}%</span>
+                  <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-neutral-400">
+                    <span className="font-medium text-neutral-200">{pct}%</span>
                     <span>
                       {fmtBytes(eff.bytesDone)}
                       {eff.totalBytes > 0 ? ` / ${fmtBytes(eff.totalBytes)}` : ""}
@@ -463,7 +463,7 @@ export function DownloadsPage() {
                   </div>
 
                   {t.files && t.files.length > 1 && (
-                    <div className="mt-2.5 border-t border-slate-800 pt-2">
+                    <div className="mt-2.5 border-t border-neutral-800 pt-2">
                       <button
                         type="button"
                         onClick={() =>
@@ -472,7 +472,7 @@ export function DownloadsPage() {
                             [t.infoHash]: !isExpanded,
                           }))
                         }
-                        className="inline-flex items-center gap-1 text-xs text-slate-400 hover:text-slate-200"
+                        className="inline-flex items-center gap-1 text-xs text-neutral-400 hover:text-neutral-200"
                       >
                         {isExpanded ? (
                           <ChevronDown className="h-3.5 w-3.5" />
@@ -488,16 +488,16 @@ export function DownloadsPage() {
                             {t.files.map((f) => (
                               <label
                                 key={f.fileIndex}
-                                className="flex cursor-pointer items-center gap-2 text-xs text-slate-300 hover:text-white"
+                                className="flex cursor-pointer items-center gap-2 text-xs text-neutral-300 hover:text-white"
                               >
                                 <input
                                   type="checkbox"
                                   checked={selectedSet.includes(f.fileIndex)}
                                   onChange={() => toggleFileCheckbox(t, f.fileIndex)}
-                                  className="rounded border-slate-600 bg-slate-900 text-indigo-500"
+                                  className="rounded border-neutral-600 bg-neutral-900 text-brand-500"
                                 />
                                 <span className="truncate">{f.path}</span>
-                                <span className="shrink-0 text-slate-500">({fmtBytes(f.size)})</span>
+                                <span className="shrink-0 text-neutral-500">({fmtBytes(f.size)})</span>
                               </label>
                             ))}
                           </div>
@@ -506,7 +506,7 @@ export function DownloadsPage() {
                               type="button"
                               disabled={isBusy || !hasDraft}
                               onClick={() => void applyFileSelection(t)}
-                              className="rounded-md border border-indigo-500/40 bg-indigo-500/20 px-2.5 py-1 text-xs font-medium text-indigo-200 hover:bg-indigo-500/30 disabled:opacity-40"
+                              className="rounded-md border border-brand-500/40 bg-brand-500/20 px-2.5 py-1 text-xs font-medium text-brand-200 hover:bg-brand-500/30 disabled:opacity-40"
                             >
                               Apply File Selection
                             </button>
@@ -519,7 +519,7 @@ export function DownloadsPage() {
                                   [t.infoHash]: (t.files || []).map((f) => f.fileIndex),
                                 }))
                               }
-                              className="rounded-md border border-slate-700 bg-slate-800 px-2 py-1 text-xs text-slate-300 hover:border-slate-500 disabled:opacity-40"
+                              className="rounded-md border border-neutral-700 bg-neutral-800 px-2 py-1 text-xs text-neutral-300 hover:border-neutral-500 disabled:opacity-40"
                             >
                               Select All
                             </button>
@@ -532,7 +532,7 @@ export function DownloadsPage() {
                                   [t.infoHash]: [],
                                 }))
                               }
-                              className="rounded-md border border-slate-700 bg-slate-800 px-2 py-1 text-xs text-slate-300 hover:border-slate-500 disabled:opacity-40"
+                              className="rounded-md border border-neutral-700 bg-neutral-800 px-2 py-1 text-xs text-neutral-300 hover:border-neutral-500 disabled:opacity-40"
                             >
                               Select None
                             </button>
@@ -549,16 +549,16 @@ export function DownloadsPage() {
       </section>
 
       {/* Debrid Queue */}
-      <section className="rounded-xl border border-slate-800 bg-slate-900/80 p-4">
+      <section className="rounded-xl border border-neutral-800 bg-neutral-900/80 p-4">
         <div className="mb-3 flex items-center justify-between">
-          <h3 className="text-sm font-semibold text-slate-100">Debrid Queue &amp; Library</h3>
-          <span className="text-xs text-slate-400">
+          <h3 className="text-sm font-semibold text-neutral-100">Debrid Queue &amp; Library</h3>
+          <span className="text-xs text-neutral-400">
             {data.debridError ? data.debridError : `${debridList.length} torrents`}
           </span>
         </div>
 
         {debridList.length === 0 ? (
-          <div className="text-sm text-slate-400">
+          <div className="text-sm text-neutral-400">
             {data.debridError ? data.debridError : "No Debrid transfers."}
           </div>
         ) : (
@@ -568,16 +568,16 @@ export function DownloadsPage() {
               return (
                 <div
                   key={`${d.provider || "debrid"}-${d.hash || d.id}`}
-                  className="rounded-lg border border-slate-800 bg-slate-950/70 p-3"
+                  className="rounded-lg border border-neutral-800 bg-neutral-950/70 p-3"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-2">
                       {d.provider && (
-                        <span className="rounded bg-indigo-500/15 px-1.5 py-0.5 text-[11px] font-medium text-indigo-300">
+                        <span className="rounded bg-brand-500/15 px-1.5 py-0.5 text-[11px] font-medium text-brand-300">
                           {fmtProviderName(d.provider)}
                         </span>
                       )}
-                      <span className="text-sm font-medium text-slate-100">{d.name || d.hash}</span>
+                      <span className="text-sm font-medium text-neutral-100">{d.name || d.hash}</span>
                     </div>
                     <span
                       className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
@@ -589,7 +589,7 @@ export function DownloadsPage() {
                       {fmtTransferState(d.state)} ({pct}%)
                     </span>
                   </div>
-                  <div className="mt-1 text-xs text-slate-400">
+                  <div className="mt-1 text-xs text-neutral-400">
                     {fmtBytes(d.size)} • {(d.files || []).length} files
                   </div>
                 </div>

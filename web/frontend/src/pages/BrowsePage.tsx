@@ -114,14 +114,14 @@ export function BrowsePage() {
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-xl font-bold text-slate-100">Browse &amp; Search</h2>
-          <p className="text-xs text-slate-400">
+          <h2 className="text-xl font-bold text-neutral-100">Browse &amp; Search</h2>
+          <p className="text-xs text-neutral-400">
             Grouped manga catalog with AniList metadata enrichment
           </p>
         </div>
         <Link
           to={explorerLink}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs text-slate-200 hover:border-slate-500"
+          className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-700 bg-neutral-800 px-3 py-1.5 text-xs text-neutral-200 hover:border-neutral-500"
         >
           <Terminal className="h-3.5 w-3.5" />
           Inspect in API Explorer
@@ -129,7 +129,7 @@ export function BrowsePage() {
       </div>
 
       {/* Search & Filters Card */}
-      <div className="rounded-xl border border-slate-800 bg-slate-900/80 p-4">
+      <div className="rounded-xl border border-neutral-800 bg-neutral-900/80 p-4">
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -138,83 +138,83 @@ export function BrowsePage() {
           className="flex flex-wrap gap-2"
         >
           <div className="relative min-w-[220px] flex-1">
-            <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-500" />
+            <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-neutral-500" />
             <input
               type="search"
               value={queryInput}
               onChange={(e) => setQueryInput(e.target.value)}
               placeholder="Search manga title or release group (empty to browse)..."
-              className="w-full rounded-lg border border-slate-700 bg-slate-950 py-2 pl-9 pr-3 text-sm text-slate-100 outline-none focus:border-indigo-500"
+              className="w-full rounded-lg border border-neutral-700 bg-neutral-950 py-2 pl-9 pr-3 text-sm text-neutral-100 outline-none focus:border-brand-500"
             />
           </div>
-          <label className="inline-flex items-center gap-2 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus-within:border-indigo-500">
-            <span className="text-xs text-slate-400">Category</span>
+          <label className="inline-flex items-center gap-2 rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm focus-within:border-brand-500">
+            <span className="text-xs text-neutral-400">Category</span>
             <select
               value={category}
               onChange={(e) => updateParams({ category: e.target.value, page: "1" })}
               aria-label="Category"
-              className="bg-transparent text-slate-100 outline-none"
+              className="bg-transparent text-neutral-100 outline-none"
             >
-              <option value="" className="bg-slate-900 text-slate-100">
+              <option value="" className="bg-neutral-900 text-neutral-100">
                 {defaultCategoryLabel ? `Default (${defaultCategoryLabel})` : "Default"}
               </option>
-              <option value="3_1" className="bg-slate-900 text-slate-100">
+              <option value="3_1" className="bg-neutral-900 text-neutral-100">
                 English Literature
               </option>
-              <option value="3_0" className="bg-slate-900 text-slate-100">
+              <option value="3_0" className="bg-neutral-900 text-neutral-100">
                 All Literature
               </option>
-              <option value="3_2" className="bg-slate-900 text-slate-100">
+              <option value="3_2" className="bg-neutral-900 text-neutral-100">
                 Non-English Literature
               </option>
-              <option value="3_3" className="bg-slate-900 text-slate-100">
+              <option value="3_3" className="bg-neutral-900 text-neutral-100">
                 Raw Literature
               </option>
             </select>
           </label>
-          <label className="inline-flex items-center gap-2 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm focus-within:border-indigo-500">
-            <span className="text-xs text-slate-400">Sort</span>
+          <label className="inline-flex items-center gap-2 rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm focus-within:border-brand-500">
+            <span className="text-xs text-neutral-400">Sort</span>
             <select
               value={sort}
               onChange={(e) => updateParams({ sort: e.target.value, page: "1" })}
               aria-label="Sort"
-              className="bg-transparent text-slate-100 outline-none"
+              className="bg-transparent text-neutral-100 outline-none"
             >
-              <option value="" className="bg-slate-900 text-slate-100">
+              <option value="" className="bg-neutral-900 text-neutral-100">
                 {defaultOrderLabel ? `Default (${defaultOrderLabel})` : "Default"}
               </option>
-              <option value="seeders" className="bg-slate-900 text-slate-100">
+              <option value="seeders" className="bg-neutral-900 text-neutral-100">
                 Seeders
               </option>
-              <option value="id" className="bg-slate-900 text-slate-100">
+              <option value="id" className="bg-neutral-900 text-neutral-100">
                 Latest
               </option>
-              <option value="leechers" className="bg-slate-900 text-slate-100">
+              <option value="leechers" className="bg-neutral-900 text-neutral-100">
                 Leechers
               </option>
-              <option value="downloads" className="bg-slate-900 text-slate-100">
+              <option value="downloads" className="bg-neutral-900 text-neutral-100">
                 Downloads
               </option>
             </select>
           </label>
           <button
             type="submit"
-            className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500"
+            className="rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-500"
           >
             Search
           </button>
-          <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-300">
+          <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-xs text-neutral-300">
             <input
               type="checkbox"
               checked={nocache}
               onChange={(e) => updateParams({ nocache: e.target.checked ? "1" : "", page: "1" })}
-              className="rounded border-slate-600 bg-slate-900 text-indigo-500"
+              className="rounded border-neutral-600 bg-neutral-900 text-brand-500"
             />
             Bypass cache
           </label>
         </form>
 
-        <p className="mt-2 text-[11px] text-slate-400">
+        <p className="mt-2 text-[11px] text-neutral-400">
           Search queries indexer torrent titles directly — use romaji, Japanese, or foreign keywords for Raw / Non-English releases, or leave empty to browse by category.
         </p>
 
@@ -234,27 +234,27 @@ export function BrowsePage() {
             value={directId}
             onChange={(e) => setDirectId(e.target.value)}
             placeholder="Or open seriesId directly (e.g. al:12345 or nyaa:sample-series)"
-            className="min-w-[220px] flex-1 rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-1.5 text-xs text-slate-200 outline-none focus:border-indigo-500"
+            className="min-w-[220px] flex-1 rounded-lg border border-neutral-800 bg-neutral-950/70 px-3 py-1.5 text-xs text-neutral-200 outline-none focus:border-brand-500"
           />
           <button
             type="submit"
-            className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs text-slate-200 hover:border-slate-500"
+            className="rounded-lg border border-neutral-700 bg-neutral-800 px-3 py-1.5 text-xs text-neutral-200 hover:border-neutral-500"
           >
             Open Series
           </button>
         </form>
 
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-800 pt-3">
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-neutral-800 pt-3">
           <div className="flex flex-wrap items-center gap-2 text-xs">
-            <span className="rounded-full bg-indigo-500/20 px-2.5 py-0.5 font-mono text-indigo-300">
+            <span className="rounded-full bg-brand-500/20 px-2.5 py-0.5 font-mono text-brand-300">
               GET {apiEndpoint}
             </span>
             {result && (
               <>
-                <span className="rounded-full bg-slate-800 px-2 py-0.5 text-slate-300">
+                <span className="rounded-full bg-neutral-800 px-2 py-0.5 text-neutral-300">
                   Source: {fmtCatalogSource(result.source) || "-"}
                 </span>
-                <span className="text-slate-400">{result.items.length} series</span>
+                <span className="text-neutral-400">{result.items.length} series</span>
               </>
             )}
           </div>
@@ -264,17 +264,17 @@ export function BrowsePage() {
               type="button"
               disabled={page <= 1 || loading}
               onClick={() => updateParams({ page: String(page - 1) }, true)}
-              className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs text-slate-200 hover:border-slate-500 disabled:opacity-40"
+              className="inline-flex items-center gap-1 rounded-md border border-neutral-700 bg-neutral-800 px-2.5 py-1 text-xs text-neutral-200 hover:border-neutral-500 disabled:opacity-40"
             >
               <ChevronLeft className="h-3.5 w-3.5" />
               Prev
             </button>
-            <span className="text-xs text-slate-400">Page {page}</span>
+            <span className="text-xs text-neutral-400">Page {page}</span>
             <button
               type="button"
               disabled={!result?.hasNextPage || loading}
               onClick={() => updateParams({ page: String(page + 1) }, true)}
-              className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs text-slate-200 hover:border-slate-500 disabled:opacity-40"
+              className="inline-flex items-center gap-1 rounded-md border border-neutral-700 bg-neutral-800 px-2.5 py-1 text-xs text-neutral-200 hover:border-neutral-500 disabled:opacity-40"
             >
               Next
               <ChevronRight className="h-3.5 w-3.5" />
@@ -289,7 +289,7 @@ export function BrowsePage() {
           {Array.from({ length: 10 }).map((_, i) => (
             <div
               key={i}
-              className="aspect-[2/3] animate-pulse rounded-xl border border-slate-800 bg-slate-900/60"
+              className="aspect-[2/3] animate-pulse rounded-xl border border-neutral-800 bg-neutral-900/60"
             />
           ))}
         </div>
@@ -298,7 +298,7 @@ export function BrowsePage() {
           {error}
         </div>
       ) : !result || result.items.length === 0 ? (
-        <div className="rounded-xl border border-dashed border-slate-800 p-8 text-center text-sm text-slate-400">
+        <div className="rounded-xl border border-dashed border-neutral-800 p-8 text-center text-sm text-neutral-400">
           No series found for this query and filter.
         </div>
       ) : (
@@ -313,9 +313,9 @@ export function BrowsePage() {
                 key={item.id}
                 to={`/admin/series/${encodeURIComponent(item.id)}`}
                 state={{ from: currentRoute }}
-                className="group flex flex-col overflow-hidden rounded-xl border border-slate-800 bg-slate-900/80 transition hover:-translate-y-0.5 hover:border-indigo-500/60"
+                className="group flex flex-col overflow-hidden rounded-xl border border-neutral-800 bg-neutral-900/80 transition hover:-translate-y-0.5 hover:border-brand-500/60"
               >
-                <div className="relative aspect-[2/3] w-full overflow-hidden bg-slate-950">
+                <div className="relative aspect-[2/3] w-full overflow-hidden bg-neutral-950">
                   {item.coverUrl ? (
                     <img
                       src={item.coverUrl}
@@ -327,7 +327,7 @@ export function BrowsePage() {
                       }}
                     />
                   ) : (
-                    <div className="flex h-full items-center justify-center p-3 text-center text-xs text-slate-500">
+                    <div className="flex h-full items-center justify-center p-3 text-center text-xs text-neutral-500">
                       No Cover
                     </div>
                   )}
@@ -352,7 +352,7 @@ export function BrowsePage() {
                 </div>
 
                 <div className="flex flex-1 flex-col gap-1.5 p-2.5">
-                  <div className="line-clamp-2 text-xs font-semibold leading-snug text-slate-100">
+                  <div className="line-clamp-2 text-xs font-semibold leading-snug text-neutral-100">
                     {item.title}
                   </div>
                   {item.genres && item.genres.length > 0 && (
@@ -360,14 +360,14 @@ export function BrowsePage() {
                       {item.genres.slice(0, 2).map((g) => (
                         <span
                           key={g}
-                          className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300"
+                          className="rounded bg-neutral-800 px-1.5 py-0.5 text-[10px] text-neutral-300"
                         >
                           {g}
                         </span>
                       ))}
                     </div>
                   )}
-                  <div className="mt-auto pt-1 text-[11px] text-slate-400">
+                  <div className="mt-auto pt-1 text-[11px] text-neutral-400">
                     {item.releaseCount} rel • {item.maxSeeders} seeds • {fmtDate(item.latestAt)}
                   </div>
                 </div>
@@ -380,17 +380,17 @@ export function BrowsePage() {
               type="button"
               disabled={page <= 1 || loading}
               onClick={() => updateParams({ page: String(page - 1) }, true)}
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs text-slate-200 hover:border-slate-500 disabled:opacity-40"
+              className="inline-flex items-center gap-1 rounded-lg border border-neutral-700 bg-neutral-800 px-3 py-1.5 text-xs text-neutral-200 hover:border-neutral-500 disabled:opacity-40"
             >
               <ChevronLeft className="h-3.5 w-3.5" />
               Prev Page
             </button>
-            <span className="text-xs text-slate-400">Page {page}</span>
+            <span className="text-xs text-neutral-400">Page {page}</span>
             <button
               type="button"
               disabled={!result.hasNextPage || loading}
               onClick={() => updateParams({ page: String(page + 1) }, true)}
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs text-slate-200 hover:border-slate-500 disabled:opacity-40"
+              className="inline-flex items-center gap-1 rounded-lg border border-neutral-700 bg-neutral-800 px-3 py-1.5 text-xs text-neutral-200 hover:border-neutral-500 disabled:opacity-40"
             >
               Next Page
               <ChevronRight className="h-3.5 w-3.5" />

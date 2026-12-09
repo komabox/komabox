@@ -278,10 +278,10 @@ export function availabilityBadgeTone(avail: string): string {
     case "downloading":
       return "bg-sky-500/20 text-sky-300 border-sky-500/30";
     case "p2p_seeded":
-      return "bg-indigo-500/20 text-indigo-300 border-indigo-500/30";
+      return "bg-brand-500/20 text-brand-300 border-brand-500/30";
     case "uncached":
       return "bg-amber-500/20 text-amber-300 border-amber-500/30";
     default:
-      return "bg-slate-700/60 text-slate-300 border-slate-600";
+      return "bg-neutral-700/60 text-neutral-300 border-neutral-600";
   }
 }

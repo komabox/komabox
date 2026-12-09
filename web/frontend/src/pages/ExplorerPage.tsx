@@ -135,18 +135,18 @@ export function ExplorerPage() {
   return (
     <div className="space-y-5">
       <div>
-        <h2 className="text-xl font-bold text-slate-100">API Explorer</h2>
-        <p className="text-xs text-slate-400">
+        <h2 className="text-xl font-bold text-neutral-100">API Explorer</h2>
+        <p className="text-xs text-neutral-400">
           Test every public Komabox REST &amp; streaming endpoint interactively
         </p>
       </div>
 
-      <div className="rounded-xl border border-slate-800 bg-slate-900/80 p-4 space-y-4">
+      <div className="rounded-xl border border-neutral-800 bg-neutral-900/80 p-4 space-y-4">
         <div className="flex flex-wrap gap-2">
           <select
             value={endpoint}
             onChange={(e) => setParam("endpoint", e.target.value)}
-            className="min-w-[260px] flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-indigo-500"
+            className="min-w-[260px] flex-1 rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100 outline-none focus:border-brand-500"
           >
             <option value="healthz">GET /healthz — Service health &amp; storage mode</option>
             <option value="browse">GET /api/v1/browse — Browse grouped manga series</option>
@@ -167,7 +167,7 @@ export function ExplorerPage() {
             type="button"
             disabled={running}
             onClick={() => void sendRequest()}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500 disabled:opacity-60"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-500 disabled:opacity-60"
           >
             <Play className="h-3.5 w-3.5" />
             {running ? "Sending..." : "Send Request"}
@@ -177,24 +177,24 @@ export function ExplorerPage() {
         {visibleParams.length > 0 && (
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {visibleParams.includes("q") && (
-              <label className="flex flex-col gap-1 text-xs text-slate-400">
+              <label className="flex flex-col gap-1 text-xs text-neutral-400">
                 Query (q)
                 <input
                   type="text"
                   value={q}
                   onChange={(e) => setParam("q", e.target.value)}
                   placeholder="e.g. sample series"
-                  className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-indigo-500"
+                  className="rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100 outline-none focus:border-brand-500"
                 />
               </label>
             )}
             {visibleParams.includes("category") && (
-              <label className="flex flex-col gap-1 text-xs text-slate-400">
+              <label className="flex flex-col gap-1 text-xs text-neutral-400">
                 Category
                 <select
                   value={category}
                   onChange={(e) => setParam("category", e.target.value)}
-                  className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-indigo-500"
+                  className="rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100 outline-none focus:border-brand-500"
                 >
                   <option value="">Default</option>
                   <option value="3_1">English Literature</option>
@@ -205,12 +205,12 @@ export function ExplorerPage() {
               </label>
             )}
             {visibleParams.includes("sort") && (
-              <label className="flex flex-col gap-1 text-xs text-slate-400">
+              <label className="flex flex-col gap-1 text-xs text-neutral-400">
                 Sort
                 <select
                   value={sort}
                   onChange={(e) => setParam("sort", e.target.value)}
-                  className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-indigo-500"
+                  className="rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100 outline-none focus:border-brand-500"
                 >
                   <option value="">Default</option>
                   <option value="seeders">seeders</option>
@@ -221,36 +221,36 @@ export function ExplorerPage() {
               </label>
             )}
             {visibleParams.includes("page") && (
-              <label className="flex flex-col gap-1 text-xs text-slate-400">
+              <label className="flex flex-col gap-1 text-xs text-neutral-400">
                 Page
                 <input
                   type="number"
                   min={1}
                   value={page}
                   onChange={(e) => setParam("page", e.target.value)}
-                  className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-indigo-500"
+                  className="rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100 outline-none focus:border-brand-500"
                 />
               </label>
             )}
             {visibleParams.includes("seriesId") && (
-              <label className="flex flex-col gap-1 text-xs text-slate-400">
+              <label className="flex flex-col gap-1 text-xs text-neutral-400">
                 Series ID (seriesId)
                 <input
                   type="text"
                   value={seriesId}
                   onChange={(e) => setParam("seriesId", e.target.value)}
                   placeholder="al:12345 or nyaa:sample-series"
-                  className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-indigo-500"
+                  className="rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100 outline-none focus:border-brand-500"
                 />
               </label>
             )}
             {visibleParams.includes("uncached") && (
-              <label className="flex flex-col gap-1 text-xs text-slate-400">
+              <label className="flex flex-col gap-1 text-xs text-neutral-400">
                 Uncached Policy
                 <select
                   value={uncached}
                   onChange={(e) => setParam("uncached", e.target.value)}
-                  className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-indigo-500"
+                  className="rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100 outline-none focus:border-brand-500"
                 >
                   <option value="">Default</option>
                   <option value="p2p">p2p</option>
@@ -260,12 +260,12 @@ export function ExplorerPage() {
               </label>
             )}
             {visibleParams.includes("discover") && (
-              <label className="flex flex-col gap-1 text-xs text-slate-400">
+              <label className="flex flex-col gap-1 text-xs text-neutral-400">
                 Indexer Discover (discover)
                 <select
                   value={discover}
                   onChange={(e) => setParam("discover", e.target.value)}
-                  className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-indigo-500"
+                  className="rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100 outline-none focus:border-brand-500"
                 >
                   <option value="">Off (cached only)</option>
                   <option value="seeders">seeders</option>
@@ -274,39 +274,39 @@ export function ExplorerPage() {
               </label>
             )}
             {visibleParams.includes("releaseToken") && (
-              <label className="flex flex-col gap-1 text-xs text-slate-400 sm:col-span-2">
+              <label className="flex flex-col gap-1 text-xs text-neutral-400 sm:col-span-2">
                 Release Token (releaseToken)
                 <input
                   type="text"
                   value={releaseToken}
                   onChange={(e) => setParam("releaseToken", e.target.value)}
                   placeholder="Base64url releaseToken from /releases"
-                  className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-indigo-500"
+                  className="rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100 outline-none focus:border-brand-500"
                 />
               </label>
             )}
             {visibleParams.includes("pageIndex") && (
-              <label className="flex flex-col gap-1 text-xs text-slate-400">
+              <label className="flex flex-col gap-1 text-xs text-neutral-400">
                 Page Index
                 <input
                   type="number"
                   min={0}
                   value={pageIndex}
                   onChange={(e) => setParam("pageIndex", e.target.value)}
-                  className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-indigo-500"
+                  className="rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100 outline-none focus:border-brand-500"
                 />
               </label>
             )}
             {visibleParams.includes("nocache") && (
-              <label className="flex flex-col gap-1 text-xs text-slate-400">
+              <label className="flex flex-col gap-1 text-xs text-neutral-400">
                 Cache Bypass (nocache)
-                <span className="flex items-center justify-between rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100">
+                <span className="flex items-center justify-between rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100">
                   <span>{nocache === "1" ? "Bypass caches (nocache=1)" : "Use caches"}</span>
                   <input
                     type="checkbox"
                     checked={nocache === "1"}
                     onChange={(e) => setParam("nocache", e.target.checked ? "1" : "")}
-                    className="h-4 w-4 rounded border-slate-600 bg-slate-900 text-indigo-500"
+                    className="h-4 w-4 rounded border-neutral-600 bg-neutral-900 text-brand-500"
                   />
                 </span>
               </label>
@@ -314,9 +314,9 @@ export function ExplorerPage() {
           </div>
         )}
 
-        <div className="rounded-lg border border-slate-800 bg-slate-950 p-3">
+        <div className="rounded-lg border border-neutral-800 bg-neutral-950 p-3">
           <div className="mb-1.5 flex items-center justify-between gap-2">
-            <span className="text-xs text-slate-400">Request Preview</span>
+            <span className="text-xs text-neutral-400">Request Preview</span>
             <div className="flex gap-2">
               <button
                 type="button"
@@ -324,7 +324,7 @@ export function ExplorerPage() {
                   await navigator.clipboard.writeText(fullUrl);
                   notify("Copied URL", "success");
                 }}
-                className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-800 px-2 py-0.5 text-[11px] text-slate-200"
+                className="inline-flex items-center gap-1 rounded border border-neutral-700 bg-neutral-800 px-2 py-0.5 text-[11px] text-neutral-200"
               >
                 <Copy className="h-3 w-3" /> URL
               </button>
@@ -334,21 +334,21 @@ export function ExplorerPage() {
                   await navigator.clipboard.writeText(curlCmd);
                   notify("Copied cURL", "success");
                 }}
-                className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-800 px-2 py-0.5 text-[11px] text-slate-200"
+                className="inline-flex items-center gap-1 rounded border border-neutral-700 bg-neutral-800 px-2 py-0.5 text-[11px] text-neutral-200"
               >
                 <Copy className="h-3 w-3" /> cURL
               </button>
             </div>
           </div>
-          <code className="block break-all font-mono text-xs text-indigo-300">{curlCmd}</code>
+          <code className="block break-all font-mono text-xs text-brand-300">{curlCmd}</code>
         </div>
       </div>
 
       {/* Response Panel */}
-      <div className="rounded-xl border border-slate-800 bg-slate-900/80 p-4">
+      <div className="rounded-xl border border-neutral-800 bg-neutral-900/80 p-4">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">
-            <h3 className="text-sm font-semibold text-slate-100">Response</h3>
+            <h3 className="text-sm font-semibold text-neutral-100">Response</h3>
             {response && (
               <>
                 <span
@@ -360,10 +360,10 @@ export function ExplorerPage() {
                 >
                   HTTP {response.status}
                 </span>
-                <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[11px] text-slate-300">
+                <span className="rounded-full bg-neutral-800 px-2 py-0.5 text-[11px] text-neutral-300">
                   {response.elapsedMs} ms
                 </span>
-                <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[11px] text-slate-300">
+                <span className="rounded-full bg-neutral-800 px-2 py-0.5 text-[11px] text-neutral-300">
                   {response.contentType}
                 </span>
               </>
@@ -376,7 +376,7 @@ export function ExplorerPage() {
                 await navigator.clipboard.writeText(response.bodyText || "");
                 notify("Copied response body", "success");
               }}
-              className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs text-slate-200"
+              className="inline-flex items-center gap-1 rounded border border-neutral-700 bg-neutral-800 px-2.5 py-1 text-xs text-neutral-200"
             >
               <Copy className="h-3 w-3" /> Copy Body
             </button>
@@ -384,22 +384,22 @@ export function ExplorerPage() {
         </div>
 
         {!response ? (
-          <div className="text-sm text-slate-400">
+          <div className="text-sm text-neutral-400">
             Click &quot;Send Request&quot; to inspect the live response.
           </div>
         ) : response.blobUrl ? (
           <div className="space-y-2">
-            <div className="text-xs text-slate-400">
+            <div className="text-xs text-neutral-400">
               Image payload ({fmtBytes(response.blobSize)}) • Cache-Control: {response.cacheControl}
             </div>
             <img
               src={response.blobUrl}
               alt="Streamed page preview"
-              className="max-h-[560px] rounded-lg border border-slate-800"
+              className="max-h-[560px] rounded-lg border border-neutral-800"
             />
           </div>
         ) : (
-          <pre className="max-h-[540px] overflow-auto whitespace-pre-wrap break-words rounded-lg border border-slate-800 bg-slate-950 p-3 font-mono text-xs leading-relaxed text-slate-200">
+          <pre className="max-h-[540px] overflow-auto whitespace-pre-wrap break-words rounded-lg border border-neutral-800 bg-neutral-950 p-3 font-mono text-xs leading-relaxed text-neutral-200">
             {response.bodyText}
           </pre>
         )}

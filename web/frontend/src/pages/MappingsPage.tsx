@@ -125,40 +125,40 @@ export function MappingsPage() {
   return (
     <div className="space-y-6">
       <div>
-        <h2 className="text-xl font-bold text-slate-100">Catalog &amp; Mappings</h2>
-        <p className="text-xs text-slate-400">
+        <h2 className="text-xl font-bold text-neutral-100">Catalog &amp; Mappings</h2>
+        <p className="text-xs text-neutral-400">
           Override automatic indexer-to-AniList matching and assign custom covers
         </p>
       </div>
 
       {/* Override + AniList Search */}
-      <div className="rounded-xl border border-slate-800 bg-slate-900/80 p-4 space-y-4">
-        <h3 className="text-sm font-semibold text-slate-100">Search AniList &amp; Override Mapping</h3>
+      <div className="rounded-xl border border-neutral-800 bg-neutral-900/80 p-4 space-y-4">
+        <h3 className="text-sm font-semibold text-neutral-100">Search AniList &amp; Override Mapping</h3>
         <form onSubmit={saveMapping} className="grid grid-cols-1 gap-2.5 sm:grid-cols-4">
           <input
             type="text"
             value={normTitle}
             onChange={(e) => setNormTitle(e.target.value)}
             placeholder="Normalized indexer key (e.g. sample series)"
-            className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-indigo-500"
+            className="rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100 outline-none focus:border-brand-500"
           />
           <input
             type="number"
             value={anilistId}
             onChange={(e) => setAnilistId(e.target.value)}
             placeholder="AniList ID"
-            className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-indigo-500"
+            className="rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100 outline-none focus:border-brand-500"
           />
           <input
             type="text"
             value={customCover}
             onChange={(e) => setCustomCover(e.target.value)}
             placeholder="Optional custom cover URL"
-            className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-indigo-500"
+            className="rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100 outline-none focus:border-brand-500"
           />
           <button
             type="submit"
-            className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500"
+            className="rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-500"
           >
             Save Override
           </button>
@@ -166,19 +166,19 @@ export function MappingsPage() {
 
         <form onSubmit={searchAniList} className="flex gap-2">
           <div className="relative flex-1">
-            <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-500" />
+            <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-neutral-500" />
             <input
               type="text"
               value={alQuery}
               onChange={(e) => setAlQuery(e.target.value)}
               placeholder="Search AniList manga title..."
-              className="w-full rounded-lg border border-slate-700 bg-slate-950 py-2 pl-9 pr-3 text-sm text-slate-100 outline-none focus:border-indigo-500"
+              className="w-full rounded-lg border border-neutral-700 bg-neutral-950 py-2 pl-9 pr-3 text-sm text-neutral-100 outline-none focus:border-brand-500"
             />
           </div>
           <button
             type="submit"
             disabled={searchingAl}
-            className="rounded-lg border border-slate-700 bg-slate-800 px-4 py-2 text-sm text-slate-200 hover:border-slate-500"
+            className="rounded-lg border border-neutral-700 bg-neutral-800 px-4 py-2 text-sm text-neutral-200 hover:border-neutral-500"
           >
             {searchingAl ? "Searching..." : "Search AniList"}
           </button>
@@ -189,22 +189,22 @@ export function MappingsPage() {
             {alResults.map((m) => (
               <div
                 key={m.anilistId}
-                className="flex items-center gap-3 rounded-lg border border-slate-800 bg-slate-950/70 p-2.5"
+                className="flex items-center gap-3 rounded-lg border border-neutral-800 bg-neutral-950/70 p-2.5"
               >
                 <img
                   src={m.coverUrl}
                   alt={m.title}
-                  className="h-16 w-11 shrink-0 rounded bg-slate-900 object-cover"
+                  className="h-16 w-11 shrink-0 rounded bg-neutral-900 object-cover"
                 />
                 <div className="min-w-0 flex-1">
-                  <div className="truncate text-xs font-semibold text-slate-100">{m.title}</div>
-                  <div className="text-[11px] text-slate-400">
+                  <div className="truncate text-xs font-semibold text-neutral-100">{m.title}</div>
+                  <div className="text-[11px] text-neutral-400">
                     ID #{m.anilistId} • {fmtSeriesStatus(m.status)}
                   </div>
                   <button
                     type="button"
                     onClick={() => setAnilistId(String(m.anilistId))}
-                    className="mt-1.5 rounded border border-slate-700 bg-slate-800 px-2 py-0.5 text-[11px] text-slate-200 hover:border-indigo-500"
+                    className="mt-1.5 rounded border border-neutral-700 bg-neutral-800 px-2 py-0.5 text-[11px] text-neutral-200 hover:border-brand-500"
                   >
                     Use ID
                   </button>
@@ -216,25 +216,25 @@ export function MappingsPage() {
       </div>
 
       {/* Saved Mappings */}
-      <div className="rounded-xl border border-slate-800 bg-slate-900/80 p-4 space-y-3">
+      <div className="rounded-xl border border-neutral-800 bg-neutral-900/80 p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-sm font-semibold text-slate-100">Series Mappings ({total})</h3>
+          <h3 className="text-sm font-semibold text-neutral-100">Series Mappings ({total})</h3>
 
           <div className="flex flex-wrap items-center gap-2">
             <form onSubmit={applySearch} className="flex items-center gap-1.5">
               <div className="relative">
-                <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-slate-500" />
+                <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-neutral-500" />
                 <input
                   type="text"
                   value={filterInput}
                   onChange={(e) => setFilterInput(e.target.value)}
                   placeholder="Filter title or ID..."
-                  className="w-44 rounded-lg border border-slate-700 bg-slate-950 py-1.5 pl-8 pr-2.5 text-xs text-slate-100 outline-none focus:border-indigo-500 sm:w-56"
+                  className="w-44 rounded-lg border border-neutral-700 bg-neutral-950 py-1.5 pl-8 pr-2.5 text-xs text-neutral-100 outline-none focus:border-brand-500 sm:w-56"
                 />
               </div>
               <button
                 type="submit"
-                className="rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs text-slate-200 hover:border-slate-500"
+                className="rounded-lg border border-neutral-700 bg-neutral-800 px-2.5 py-1.5 text-xs text-neutral-200 hover:border-neutral-500"
               >
                 Filter
               </button>
@@ -246,7 +246,7 @@ export function MappingsPage() {
                     setActiveQuery("");
                     setPage(1);
                   }}
-                  className="rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs text-slate-400 hover:text-slate-200"
+                  className="rounded-lg border border-neutral-700 bg-neutral-800 px-2.5 py-1.5 text-xs text-neutral-400 hover:text-neutral-200"
                 >
                   Clear
                 </button>
@@ -259,7 +259,7 @@ export function MappingsPage() {
                 setActiveFilter(e.target.value as "all" | "manual" | "auto" | "unmatched");
                 setPage(1);
               }}
-              className="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-200 outline-none focus:border-indigo-500"
+              className="rounded-lg border border-neutral-700 bg-neutral-950 px-2.5 py-1.5 text-xs text-neutral-200 outline-none focus:border-brand-500"
             >
               <option value="all">All Mappings</option>
               <option value="manual">Manual Overrides</option>
@@ -270,9 +270,9 @@ export function MappingsPage() {
         </div>
 
         {loading ? (
-          <div className="text-sm text-slate-400">Loading mappings...</div>
+          <div className="text-sm text-neutral-400">Loading mappings...</div>
         ) : mappings.length === 0 ? (
-          <div className="text-sm text-slate-400">
+          <div className="text-sm text-neutral-400">
             {activeQuery || activeFilter !== "all"
               ? "No mappings match the current filter."
               : "No cached or manual series mappings yet."}
@@ -283,10 +283,10 @@ export function MappingsPage() {
               {mappings.map((m) => (
                 <div
                   key={m.normalizedTitle}
-                  className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-800 bg-slate-950/70 p-3"
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-neutral-800 bg-neutral-950/70 p-3"
                 >
                   <div>
-                    <div className="text-sm font-semibold text-slate-100">
+                    <div className="text-sm font-semibold text-neutral-100">
                       {m.normalizedTitle} →{" "}
                       {m.anilistId
                         ? `AniList #${m.anilistId} (${m.matchedTitle || "Matched"})`
@@ -296,14 +296,14 @@ export function MappingsPage() {
                       <span
                         className={`rounded-full px-2 py-0.5 text-[11px] ${
                           m.manualOverride
-                            ? "bg-indigo-500/20 text-indigo-300"
-                            : "bg-slate-800 text-slate-300"
+                            ? "bg-brand-500/20 text-brand-300"
+                            : "bg-neutral-800 text-neutral-300"
                         }`}
                       >
                         {m.manualOverride ? "Manual Override" : "Auto"}
                       </span>
                       {m.customCoverUrl && (
-                        <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[11px] text-slate-300">
+                        <span className="rounded-full bg-neutral-800 px-2 py-0.5 text-[11px] text-neutral-300">
                           Custom Cover
                         </span>
                       )}
@@ -318,7 +318,7 @@ export function MappingsPage() {
                         setAnilistId(m.anilistId ? String(m.anilistId) : "");
                         setCustomCover(m.customCoverUrl || "");
                       }}
-                      className="rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs text-slate-200 hover:border-slate-500"
+                      className="rounded-md border border-neutral-700 bg-neutral-800 px-2.5 py-1 text-xs text-neutral-200 hover:border-neutral-500"
                     >
                       Edit
                     </button>
@@ -335,7 +335,7 @@ export function MappingsPage() {
             </div>
 
             {totalPages > 1 && (
-              <div className="flex items-center justify-between border-t border-slate-800/80 pt-3 text-xs text-slate-400">
+              <div className="flex items-center justify-between border-t border-neutral-800/80 pt-3 text-xs text-neutral-400">
                 <span>
                   Page {page} of {totalPages} ({total} total)
                 </span>
@@ -344,7 +344,7 @@ export function MappingsPage() {
                     type="button"
                     disabled={page <= 1}
                     onClick={() => setPage((p) => Math.max(1, p - 1))}
-                    className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs text-slate-200 hover:border-slate-500 disabled:opacity-40"
+                    className="inline-flex items-center gap-1 rounded-md border border-neutral-700 bg-neutral-800 px-2.5 py-1 text-xs text-neutral-200 hover:border-neutral-500 disabled:opacity-40"
                   >
                     <ChevronLeft className="h-3.5 w-3.5" />
                     Prev
@@ -353,7 +353,7 @@ export function MappingsPage() {
                     type="button"
                     disabled={!hasNextPage}
                     onClick={() => setPage((p) => p + 1)}
-                    className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs text-slate-200 hover:border-slate-500 disabled:opacity-40"
+                    className="inline-flex items-center gap-1 rounded-md border border-neutral-700 bg-neutral-800 px-2.5 py-1 text-xs text-neutral-200 hover:border-neutral-500 disabled:opacity-40"
                   >
                     Next
                     <ChevronRight className="h-3.5 w-3.5" />

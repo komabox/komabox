@@ -252,10 +252,10 @@ export function IndexerPage() {
   const hiddenDisregardedCount = (result?.items?.length || 0) - visibleItems.length;
 
   const paginationBar = (
-    <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
+    <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-neutral-400">
       <div className="flex flex-wrap items-center gap-2">
         <span>
-          Indexer Page <strong className="text-slate-200">{result?.page ?? page}</strong>
+          Indexer Page <strong className="text-neutral-200">{result?.page ?? page}</strong>
           {result ? ` · ${visibleItems.length} shown` : ""}
           {hiddenDisregardedCount > 0 ? ` (${hiddenDisregardedCount} non-manga hidden)` : ""}
           {result?.source ? ` · via ${fmtCatalogSource(result.source)}` : ""}
@@ -266,7 +266,7 @@ export function IndexerPage() {
           type="button"
           disabled={page <= 1 || loading}
           onClick={() => updateParams({ page: String(Math.max(1, page - 1)) }, true)}
-          className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs text-slate-200 hover:border-slate-500 disabled:opacity-40"
+          className="inline-flex items-center gap-1 rounded-lg border border-neutral-700 bg-neutral-800 px-2.5 py-1.5 text-xs text-neutral-200 hover:border-neutral-500 disabled:opacity-40"
         >
           <ChevronLeft className="h-3.5 w-3.5" />
           Prev
@@ -280,19 +280,19 @@ export function IndexerPage() {
           }}
           className="inline-flex items-center gap-1"
         >
-          <span className="text-[11px] text-slate-500">Page</span>
+          <span className="text-[11px] text-neutral-500">Page</span>
           <input
             type="number"
             min={1}
             value={pageJumpInput}
             onChange={(e) => setPageJumpInput(e.target.value)}
             aria-label="Go to indexer page"
-            className="w-16 rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-center text-xs text-slate-100 outline-none focus:border-indigo-500"
+            className="w-16 rounded-lg border border-neutral-700 bg-neutral-950 px-2 py-1 text-center text-xs text-neutral-100 outline-none focus:border-brand-500"
           />
           <button
             type="submit"
             disabled={loading}
-            className="rounded-lg border border-slate-700 bg-slate-800 px-2 py-1 text-xs text-slate-200 hover:border-slate-500 disabled:opacity-40"
+            className="rounded-lg border border-neutral-700 bg-neutral-800 px-2 py-1 text-xs text-neutral-200 hover:border-neutral-500 disabled:opacity-40"
           >
             Go
           </button>
@@ -302,7 +302,7 @@ export function IndexerPage() {
           type="button"
           disabled={!result?.hasNextPage || loading}
           onClick={() => updateParams({ page: String(page + 1) }, true)}
-          className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs text-slate-200 hover:border-slate-500 disabled:opacity-40"
+          className="inline-flex items-center gap-1 rounded-lg border border-neutral-700 bg-neutral-800 px-2.5 py-1.5 text-xs text-neutral-200 hover:border-neutral-500 disabled:opacity-40"
         >
           Next
           <ChevronRight className="h-3.5 w-3.5" />
@@ -315,15 +315,15 @@ export function IndexerPage() {
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-xl font-bold text-slate-100">Indexer Search</h2>
-          <p className="text-xs text-slate-400">
+          <h2 className="text-xl font-bold text-neutral-100">Indexer Search</h2>
+          <p className="text-xs text-neutral-400">
             Direct 1:1 indexer pagination without series grouping or AniList overhead — import any torrent from any page into Komabox
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {isBulkRunning ? (
             <>
-              <span className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-500/40 bg-indigo-500/15 px-3 py-1.5 text-xs font-medium text-indigo-200">
+              <span className="inline-flex items-center gap-1.5 rounded-lg border border-brand-500/40 bg-brand-500/15 px-3 py-1.5 text-xs font-medium text-brand-200">
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
                 Importing {bulkProgress.done} / {bulkProgress.total}…
               </span>
@@ -344,7 +344,7 @@ export function IndexerPage() {
               onClick={() => void handleBulkImport()}
               disabled={loading || importingHash !== null || importableItems.length === 0}
               title="Sequentially import and inspect all uninspected manga torrents on this page (skips already-inspected and unsupported items)"
-              className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-500/40 bg-indigo-600/20 px-3 py-1.5 text-xs font-medium text-indigo-200 hover:bg-indigo-600/35 disabled:opacity-40"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-brand-500/40 bg-brand-600/20 px-3 py-1.5 text-xs font-medium text-brand-200 hover:bg-brand-600/35 disabled:opacity-40"
             >
               <Download className="h-3.5 w-3.5" />
               Import &amp; Inspect Page ({importableItems.length})
@@ -355,7 +355,7 @@ export function IndexerPage() {
             type="button"
             onClick={() => void fetchPage()}
             disabled={loading || isBulkRunning}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs text-slate-200 hover:border-slate-500 disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-700 bg-neutral-800 px-3 py-1.5 text-xs text-neutral-200 hover:border-neutral-500 disabled:opacity-50"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
             Reload Page
@@ -364,7 +364,7 @@ export function IndexerPage() {
       </div>
 
       {/* Search & Filter Controls */}
-      <div className="rounded-xl border border-slate-800 bg-slate-900/80 p-4">
+      <div className="rounded-xl border border-neutral-800 bg-neutral-900/80 p-4">
         <form
           onSubmit={(e) => {
             e.preventDefault();
@@ -373,13 +373,13 @@ export function IndexerPage() {
           className="flex flex-wrap gap-2"
         >
           <div className="relative min-w-[220px] flex-1">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-neutral-500" />
             <input
               type="text"
               value={queryInput}
               onChange={(e) => setQueryInput(e.target.value)}
               placeholder="Search raw indexer torrents (e.g. series title, batch, group)..."
-              className="w-full rounded-lg border border-slate-700 bg-slate-950 py-2 pl-9 pr-3 text-sm text-slate-100 outline-none focus:border-indigo-500"
+              className="w-full rounded-lg border border-neutral-700 bg-neutral-950 py-2 pl-9 pr-3 text-sm text-neutral-100 outline-none focus:border-brand-500"
             />
           </div>
 
@@ -387,7 +387,7 @@ export function IndexerPage() {
             value={category}
             onChange={(e) => updateParams({ category: e.target.value, page: "1" })}
             aria-label="Category"
-            className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-indigo-500"
+            className="rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100 outline-none focus:border-brand-500"
           >
             <option value="">
               Default{defaultCategoryLabel ? ` (${defaultCategoryLabel})` : ""}
@@ -402,7 +402,7 @@ export function IndexerPage() {
             value={sort}
             onChange={(e) => updateParams({ sort: e.target.value, page: "1" })}
             aria-label="Sort order"
-            className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-indigo-500"
+            className="rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100 outline-none focus:border-brand-500"
           >
             <option value="seeders">Sort: Seeders</option>
             <option value="latest">Sort: Latest</option>
@@ -412,13 +412,13 @@ export function IndexerPage() {
 
           <button
             type="submit"
-            className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500"
+            className="rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-500"
           >
             Search
           </button>
         </form>
 
-        <div className="mt-3 flex flex-wrap items-center gap-4 border-t border-slate-800/80 pt-3 text-xs text-slate-300">
+        <div className="mt-3 flex flex-wrap items-center gap-4 border-t border-neutral-800/80 pt-3 text-xs text-neutral-300">
           <label className="inline-flex cursor-pointer items-center gap-2">
             <input
               type="checkbox"
@@ -426,7 +426,7 @@ export function IndexerPage() {
               onChange={(e) =>
                 updateParams({ checkDebrid: e.target.checked ? "1" : "" })
               }
-              className="h-3.5 w-3.5 rounded border-slate-600 bg-slate-900 text-indigo-500"
+              className="h-3.5 w-3.5 rounded border-neutral-600 bg-neutral-900 text-brand-500"
             />
             <span className="inline-flex items-center gap-1">
               <Cloud className="h-3.5 w-3.5 text-sky-400" />
@@ -439,7 +439,7 @@ export function IndexerPage() {
               type="checkbox"
               checked={hideDisregarded}
               onChange={(e) => setHideDisregarded(e.target.checked)}
-              className="h-3.5 w-3.5 rounded border-slate-600 bg-slate-900 text-indigo-500"
+              className="h-3.5 w-3.5 rounded border-neutral-600 bg-neutral-900 text-brand-500"
             />
             <span>Hide unsupported formats / non-manga</span>
           </label>
@@ -457,16 +457,16 @@ export function IndexerPage() {
       )}
 
       {loading ? (
-        <div className="flex items-center justify-center gap-2 rounded-xl border border-slate-800 bg-slate-900/60 py-14 text-sm text-slate-400">
-          <Loader2 className="h-4 w-4 animate-spin text-indigo-400" />
+        <div className="flex items-center justify-center gap-2 rounded-xl border border-neutral-800 bg-neutral-900/60 py-14 text-sm text-neutral-400">
+          <Loader2 className="h-4 w-4 animate-spin text-brand-400" />
           Fetching indexer page {page}...
         </div>
       ) : visibleItems.length === 0 ? (
-        <div className="rounded-xl border border-slate-800 bg-slate-900/60 py-14 text-center text-sm text-slate-400">
+        <div className="rounded-xl border border-neutral-800 bg-neutral-900/60 py-14 text-center text-sm text-neutral-400">
           No torrents found on indexer page {page}.
         </div>
       ) : (
-        <div className="divide-y divide-slate-800/80 overflow-hidden rounded-xl border border-slate-800 bg-slate-900/80">
+        <div className="divide-y divide-neutral-800/80 overflow-hidden rounded-xl border border-neutral-800 bg-neutral-900/80">
           {visibleItems.map((item) => {
             const isBusy = importingHash === item.infoHash;
             const imported = importedByHash[item.infoHash];
@@ -474,13 +474,13 @@ export function IndexerPage() {
             return (
               <div
                 key={item.infoHash}
-                className={`flex flex-col gap-3 p-3.5 transition-colors hover:bg-slate-800/40 lg:flex-row lg:items-center lg:justify-between ${
+                className={`flex flex-col gap-3 p-3.5 transition-colors hover:bg-neutral-800/40 lg:flex-row lg:items-center lg:justify-between ${
                   item.disregarded ? "opacity-65" : ""
                 }`}
               >
                 <div className="min-w-0 flex-1 space-y-1.5">
                   <div className="flex flex-wrap items-start gap-2">
-                    <span className="break-words text-sm font-medium text-slate-100">
+                    <span className="break-words text-sm font-medium text-neutral-100">
                       {item.title}
                     </span>
                     {indexerBaseUrl && item.nyaaId > 0 && (
@@ -489,7 +489,7 @@ export function IndexerPage() {
                         target="_blank"
                         rel="noreferrer"
                         title="Open on indexer"
-                        className="mt-0.5 inline-flex shrink-0 items-center text-slate-500 hover:text-indigo-400"
+                        className="mt-0.5 inline-flex shrink-0 items-center text-neutral-500 hover:text-brand-400"
                       >
                         <ExternalLink className="h-3.5 w-3.5" />
                       </a>
@@ -498,26 +498,26 @@ export function IndexerPage() {
 
                   {/* Badges & Stats */}
                   <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                    <span className="rounded bg-slate-800 px-1.5 py-0.5 text-slate-300">
+                    <span className="rounded bg-neutral-800 px-1.5 py-0.5 text-neutral-300">
                       {fmtCategory(item.category)}
                     </span>
                     {item.isBatch && (
-                      <span className="rounded bg-indigo-500/20 px-1.5 py-0.5 font-medium text-indigo-300">
+                      <span className="rounded bg-brand-500/20 px-1.5 py-0.5 font-medium text-brand-300">
                         Batch
                       </span>
                     )}
                     {item.volume && (
-                      <span className="rounded bg-slate-800 px-1.5 py-0.5 text-slate-300">
+                      <span className="rounded bg-neutral-800 px-1.5 py-0.5 text-neutral-300">
                         Vol. {item.volume}
                       </span>
                     )}
                     {item.chapter && (
-                      <span className="rounded bg-slate-800 px-1.5 py-0.5 text-slate-300">
+                      <span className="rounded bg-neutral-800 px-1.5 py-0.5 text-neutral-300">
                         Ch. {item.chapter}
                       </span>
                     )}
                     {item.format && (
-                      <span className="rounded bg-slate-800 px-1.5 py-0.5 uppercase text-slate-400">
+                      <span className="rounded bg-neutral-800 px-1.5 py-0.5 uppercase text-neutral-400">
                         {item.format}
                       </span>
                     )}
@@ -537,7 +537,7 @@ export function IndexerPage() {
                       </span>
                     )}
                     {item.debridCached === false && (
-                      <span className="rounded bg-slate-800 px-1.5 py-0.5 text-slate-500">
+                      <span className="rounded bg-neutral-800 px-1.5 py-0.5 text-neutral-500">
                         Not Cached
                       </span>
                     )}
@@ -547,7 +547,7 @@ export function IndexerPage() {
                         Inspected
                       </span>
                     ) : item.inCatalog ? (
-                      <span className="rounded bg-slate-800 px-1.5 py-0.5 text-slate-300">
+                      <span className="rounded bg-neutral-800 px-1.5 py-0.5 text-neutral-300">
                         In Catalog
                       </span>
                     ) : null}
@@ -555,16 +555,16 @@ export function IndexerPage() {
                       className={`rounded px-1.5 py-0.5 ${
                         item.matched
                           ? "bg-violet-500/15 text-violet-300"
-                          : "bg-slate-800/80 text-slate-400"
+                          : "bg-neutral-800/80 text-neutral-400"
                       }`}
                     >
                       {item.matched ? item.seriesId : "Indexer Fallback"}
                     </span>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-3 text-xs text-slate-400">
+                  <div className="flex flex-wrap items-center gap-3 text-xs text-neutral-400">
                     <span>{item.sizeLabel || fmtBytes(item.size)}</span>
-                    <span className={item.seeders > 0 ? "text-emerald-400" : "text-slate-500"}>
+                    <span className={item.seeders > 0 ? "text-emerald-400" : "text-neutral-500"}>
                       {item.seeders} seed{item.seeders === 1 ? "" : "s"}
                     </span>
                     <span>{item.leechers} leech</span>
@@ -579,7 +579,7 @@ export function IndexerPage() {
                     type="button"
                     disabled={isBusy || isBulkRunning}
                     onClick={() => void handleImport(item, false)}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-500/40 bg-indigo-600/20 px-2.5 py-1.5 text-xs font-medium text-indigo-200 hover:bg-indigo-600/35 disabled:opacity-50"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-brand-500/40 bg-brand-600/20 px-2.5 py-1.5 text-xs font-medium text-brand-200 hover:bg-brand-600/35 disabled:opacity-50"
                   >
                     {isBusy ? (
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -592,7 +592,7 @@ export function IndexerPage() {
                   {firstRelease && (
                     <Link
                       to={`/admin/reader/${encodeURIComponent(firstRelease.releaseToken)}?series=${encodeURIComponent(item.seriesId)}`}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-indigo-500"
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-brand-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-brand-500"
                     >
                       <BookOpen className="h-3.5 w-3.5" />
                       Read
@@ -603,7 +603,7 @@ export function IndexerPage() {
                     <Link
                       to={`/admin/series/${encodeURIComponent(item.seriesId)}`}
                       state={{ from: currentRoute }}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs text-slate-200 hover:border-slate-500"
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-700 bg-neutral-800 px-2.5 py-1.5 text-xs text-neutral-200 hover:border-neutral-500"
                     >
                       <FolderOpen className="h-3.5 w-3.5" />
                       Open Series
@@ -613,7 +613,7 @@ export function IndexerPage() {
                       type="button"
                       disabled={isBusy || isBulkRunning}
                       onClick={() => void handleImport(item, true)}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs text-slate-200 hover:border-slate-500 disabled:opacity-50"
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-700 bg-neutral-800 px-2.5 py-1.5 text-xs text-neutral-200 hover:border-neutral-500 disabled:opacity-50"
                     >
                       <FolderOpen className="h-3.5 w-3.5" />
                       Import &amp; Open
@@ -626,7 +626,7 @@ export function IndexerPage() {
                         norm: item.normalizedTitle,
                       }).toString()}`}
                       title="Map normalized title to an AniList manga"
-                      className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2 py-1.5 text-xs text-slate-300 hover:border-slate-500"
+                      className="inline-flex items-center gap-1 rounded-lg border border-neutral-700 bg-neutral-800 px-2 py-1.5 text-xs text-neutral-300 hover:border-neutral-500"
                     >
                       <Link2 className="h-3.5 w-3.5" />
                       Map

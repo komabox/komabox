@@ -121,7 +121,7 @@ function StripPage({
       className={
         loaded
           ? "flex w-full justify-center"
-          : `relative flex items-center justify-center rounded bg-slate-900/80 ring-1 ring-slate-800/60 ${placeholderSizeClass}`
+          : `relative flex items-center justify-center rounded bg-neutral-900/80 ring-1 ring-neutral-800/60 ${placeholderSizeClass}`
       }
     >
       {shouldLoad && !errored && (
@@ -139,13 +139,13 @@ function StripPage({
           onError={() => setErrored(true)}
           className={
             loaded
-              ? `${fitClass} rounded bg-slate-900`
+              ? `${fitClass} rounded bg-neutral-900`
               : "absolute inset-0 h-full w-full rounded object-contain opacity-0"
           }
         />
       )}
       {!loaded && !errored && (
-        <div className="select-none text-xs text-slate-500">
+        <div className="select-none text-xs text-neutral-500">
           {shouldLoad ? `Loading page ${page.index + 1}...` : `Page ${page.index + 1}`}
         </div>
       )}
@@ -159,7 +159,7 @@ function StripPage({
               setLoaded(false);
               setRetryTick((n) => n + 1);
             }}
-            className="rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1 text-slate-200 hover:border-slate-500"
+            className="rounded-md border border-neutral-700 bg-neutral-800 px-2.5 py-1 text-neutral-200 hover:border-neutral-500"
           >
             Retry
           </button>
@@ -475,21 +475,21 @@ export function ReaderPage() {
   };
 
   return (
-    <div ref={stageRef} className="space-y-3 rounded-xl bg-slate-950 p-1">
+    <div ref={stageRef} className="space-y-3 rounded-xl bg-neutral-950 p-1">
       {/* Top Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-900/90 px-3.5 py-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-neutral-800 bg-neutral-900/90 px-3.5 py-2.5">
         <div className="flex items-center gap-2.5">
           <button
             type="button"
             onClick={goBack}
-            className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs text-slate-200 hover:border-slate-500"
+            className="inline-flex items-center gap-1 rounded-lg border border-neutral-700 bg-neutral-800 px-2.5 py-1.5 text-xs text-neutral-200 hover:border-neutral-500"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
             Back
           </button>
           <div>
-            <h2 className="text-sm font-semibold text-slate-100">Stream Reader</h2>
-            <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-400">
+            <h2 className="text-sm font-semibold text-neutral-100">Stream Reader</h2>
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-neutral-400">
               {result && (
                 <>
                   <span
@@ -502,7 +502,7 @@ export function ReaderPage() {
                     {result.ready ? "Ready" : "Placeholder Active"}
                   </span>
                   {result.provider && (
-                    <span className="rounded-full bg-indigo-500/20 px-2 py-0.5 text-indigo-300">
+                    <span className="rounded-full bg-brand-500/20 px-2 py-0.5 text-brand-300">
                       {fmtProviderName(result.provider)}
                     </span>
                   )}
@@ -521,7 +521,7 @@ export function ReaderPage() {
               await navigator.clipboard.writeText(decodedToken);
               notify("Copied releaseToken", "success");
             }}
-            className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs text-slate-200 hover:border-slate-500"
+            className="inline-flex items-center gap-1 rounded-md border border-neutral-700 bg-neutral-800 px-2.5 py-1 text-xs text-neutral-200 hover:border-neutral-500"
           >
             <Copy className="h-3 w-3" /> Token
           </button>
@@ -531,14 +531,14 @@ export function ReaderPage() {
               releaseToken: decodedToken,
               uncached,
             }).toString()}`}
-            className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs text-slate-200 hover:border-slate-500"
+            className="inline-flex items-center gap-1 rounded-md border border-neutral-700 bg-neutral-800 px-2.5 py-1 text-xs text-neutral-200 hover:border-neutral-500"
           >
             <Terminal className="h-3 w-3" /> JSON
           </Link>
           <button
             type="button"
             onClick={toggleFullscreen}
-            className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs text-slate-200 hover:border-slate-500"
+            className="inline-flex items-center gap-1 rounded-md border border-neutral-700 bg-neutral-800 px-2.5 py-1 text-xs text-neutral-200 hover:border-neutral-500"
             title="Toggle Fullscreen (F)"
           >
             {isFullscreen ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
@@ -560,12 +560,12 @@ export function ReaderPage() {
               </div>
             </div>
             <div className="flex items-center gap-3">
-              <label className="flex cursor-pointer items-center gap-1.5 text-xs text-slate-200">
+              <label className="flex cursor-pointer items-center gap-1.5 text-xs text-neutral-200">
                 <input
                   type="checkbox"
                   checked={autoPoll}
                   onChange={(e) => setAutoPoll(e.target.checked)}
-                  className="rounded border-slate-600 bg-slate-900"
+                  className="rounded border-neutral-600 bg-neutral-900"
                 />
                 Auto-poll (2.5s)
               </label>
@@ -578,27 +578,27 @@ export function ReaderPage() {
               </button>
             </div>
           </div>
-          <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-900">
+          <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-neutral-900">
             <div className="h-full bg-amber-400 transition-all" style={{ width: `${pct}%` }} />
           </div>
         </div>
       )}
 
       {/* Reader Controls */}
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-900/80 p-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-neutral-800 bg-neutral-900/80 p-2.5">
         <div className="flex items-center gap-1.5">
           <button
             type="button"
             disabled={safePageIndex <= 0}
             onClick={() => stepPage(-1)}
-            className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs text-slate-200 hover:border-slate-500 disabled:opacity-40"
+            className="inline-flex items-center gap-1 rounded-md border border-neutral-700 bg-neutral-800 px-2.5 py-1 text-xs text-neutral-200 hover:border-neutral-500 disabled:opacity-40"
           >
             <ChevronLeft className="h-3.5 w-3.5" /> Prev
           </button>
           <select
             value={safePageIndex}
             onChange={(e) => updateParam({ page: e.target.value })}
-            className="rounded-md border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs text-slate-200 outline-none"
+            className="rounded-md border border-neutral-700 bg-neutral-950 px-2.5 py-1 text-xs text-neutral-200 outline-none"
           >
             {pages.map((p) => (
               <option key={p.index} value={p.index}>
@@ -610,7 +610,7 @@ export function ReaderPage() {
             type="button"
             disabled={safePageIndex >= pages.length - 1}
             onClick={() => stepPage(1)}
-            className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs text-slate-200 hover:border-slate-500 disabled:opacity-40"
+            className="inline-flex items-center gap-1 rounded-md border border-neutral-700 bg-neutral-800 px-2.5 py-1 text-xs text-neutral-200 hover:border-neutral-500 disabled:opacity-40"
           >
             Next <ChevronRight className="h-3.5 w-3.5" />
           </button>
@@ -620,7 +620,7 @@ export function ReaderPage() {
           <select
             value={mode}
             onChange={(e) => updateParam({ mode: e.target.value })}
-            className="rounded-md border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs text-slate-200 outline-none"
+            className="rounded-md border border-neutral-700 bg-neutral-950 px-2.5 py-1 text-xs text-neutral-200 outline-none"
           >
             <option value="single">Mode: Single Page</option>
             <option value="strip">Mode: Vertical Strip</option>
@@ -628,7 +628,7 @@ export function ReaderPage() {
           <select
             value={fit}
             onChange={(e) => updateParam({ fit: e.target.value })}
-            className="rounded-md border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs text-slate-200 outline-none"
+            className="rounded-md border border-neutral-700 bg-neutral-950 px-2.5 py-1 text-xs text-neutral-200 outline-none"
           >
             <option value="width">Fit: Width</option>
             <option value="height">Fit: Height</option>
@@ -637,7 +637,7 @@ export function ReaderPage() {
           <button
             type="button"
             onClick={() => setReloadTick((n) => n + 1)}
-            className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs text-slate-200 hover:border-slate-500"
+            className="inline-flex items-center gap-1 rounded-md border border-neutral-700 bg-neutral-800 px-2.5 py-1 text-xs text-neutral-200 hover:border-neutral-500"
           >
             <RefreshCw className={`h-3 w-3 ${pageLoading ? "animate-spin" : ""}`} /> Reload Image
           </button>
@@ -645,13 +645,13 @@ export function ReaderPage() {
       </div>
 
       {/* Viewport */}
-      <div className="flex min-h-[420px] flex-col items-center justify-center overflow-auto rounded-xl border border-slate-800 bg-black/70 p-3">
+      <div className="flex min-h-[420px] flex-col items-center justify-center overflow-auto rounded-xl border border-neutral-800 bg-black/70 p-3">
         {loading ? (
-          <div className="text-sm text-slate-400">Resolving stream (up to 6s grace window)...</div>
+          <div className="text-sm text-neutral-400">Resolving stream (up to 6s grace window)...</div>
         ) : error ? (
           <div className="text-sm text-red-300">Stream error: {error}</div>
         ) : pages.length === 0 ? (
-          <div className="text-sm text-slate-400">No readable pages found in archive.</div>
+          <div className="text-sm text-neutral-400">No readable pages found in archive.</div>
         ) : mode === "strip" && !result?.isPlaceholder ? (
           <div className="flex w-full flex-col items-center gap-3">
             {pages.map((p) => (
@@ -680,12 +680,12 @@ export function ReaderPage() {
               <img
                 src={renderedSrc}
                 alt={renderedAlt || currentPage.name}
-                className={`${fitClass} rounded bg-slate-900 transition-opacity duration-150 ${
+                className={`${fitClass} rounded bg-neutral-900 transition-opacity duration-150 ${
                   pageLoading ? "opacity-75" : "opacity-100"
                 }`}
               />
             ) : (
-              <div className="py-24 text-sm text-slate-400">Loading page...</div>
+              <div className="py-24 text-sm text-neutral-400">Loading page...</div>
             )}
             <button
               type="button"

@@ -53,38 +53,38 @@ export function SeriesDetailCard({
   }, [desc]);
 
   return (
-    <section className="rounded-xl border border-slate-800 bg-slate-900/80 p-4 sm:p-5">
+    <section className="rounded-xl border border-neutral-800 bg-neutral-900/80 p-4 sm:p-5">
       {loading ? (
-        <div className="text-sm text-slate-400">Loading series metadata...</div>
+        <div className="text-sm text-neutral-400">Loading series metadata...</div>
       ) : !detail ? (
         <div className="text-sm text-red-300">Series metadata could not be loaded.</div>
       ) : (
         <div className="flex flex-col gap-5 sm:flex-row">
           <div className="w-36 shrink-0 self-center space-y-2 sm:self-start">
-            <div className="overflow-hidden rounded-lg border border-slate-800 bg-slate-950 aspect-[2/3]">
+            <div className="overflow-hidden rounded-lg border border-neutral-800 bg-neutral-950 aspect-[2/3]">
               {detail.coverUrl ? (
                 <img src={detail.coverUrl} alt={detail.title} className="h-full w-full object-cover" />
               ) : (
-                <div className="flex h-full items-center justify-center p-3 text-center text-xs text-slate-500">
+                <div className="flex h-full items-center justify-center p-3 text-center text-xs text-neutral-500">
                   No Cover
                 </div>
               )}
             </div>
             {onDiscover && (
-              <div className="flex flex-col overflow-hidden rounded-lg border border-indigo-500/40 bg-indigo-950/30 text-xs">
+              <div className="flex flex-col overflow-hidden rounded-lg border border-brand-500/40 bg-brand-950/30 text-xs">
                 <label className="flex items-center justify-between gap-1 px-2 py-1.5">
-                  <span className="text-[11px] text-indigo-300/80">Sort</span>
+                  <span className="text-[11px] text-brand-300/80">Sort</span>
                   <select
                     value={discoverSort}
                     onChange={(e) => setDiscoverSort(e.target.value as DiscoverSort)}
                     disabled={discoverDisabled || discovering}
                     aria-label="Indexer search sort order"
-                    className="bg-transparent text-right text-indigo-200 outline-none disabled:opacity-50"
+                    className="bg-transparent text-right text-brand-200 outline-none disabled:opacity-50"
                   >
-                    <option value="seeders" className="bg-slate-900 text-slate-200">
+                    <option value="seeders" className="bg-neutral-900 text-neutral-200">
                       Seeders
                     </option>
-                    <option value="latest" className="bg-slate-900 text-slate-200">
+                    <option value="latest" className="bg-neutral-900 text-neutral-200">
                       Latest
                     </option>
                   </select>
@@ -98,7 +98,7 @@ export function SeriesDetailCard({
                       ? `Search the indexer (${discoverSort}) using "${detail.title}"`
                       : `Search the indexer (${discoverSort})`
                   }
-                  className="inline-flex w-full items-center justify-center gap-1.5 border-t border-indigo-500/40 bg-indigo-600/80 px-2.5 py-1.5 font-medium text-white hover:bg-indigo-500 disabled:opacity-50"
+                  className="inline-flex w-full items-center justify-center gap-1.5 border-t border-brand-500/40 bg-brand-600/80 px-2.5 py-1.5 font-medium text-white hover:bg-brand-500 disabled:opacity-50"
                 >
                   <Search className={`h-3 w-3 ${discovering ? "animate-pulse" : ""}`} />
                   {discovering ? "Rediscovering..." : "Rediscover"}
@@ -109,9 +109,9 @@ export function SeriesDetailCard({
 
           <div className="min-w-0 flex-1 space-y-3">
             <div className="min-w-0">
-              <h2 className="text-xl font-bold text-slate-100 sm:text-2xl">{detail.title}</h2>
+              <h2 className="text-xl font-bold text-neutral-100 sm:text-2xl">{detail.title}</h2>
               {detail.altTitles && detail.altTitles.length > 0 && (
-                <p className="mt-1 text-xs text-slate-400">{detail.altTitles.join(" / ")}</p>
+                <p className="mt-1 text-xs text-neutral-400">{detail.altTitles.join(" / ")}</p>
               )}
             </div>
 
@@ -129,7 +129,7 @@ export function SeriesDetailCard({
                   <ExternalLink className="h-3 w-3 text-[#02A9FF]" />
                 </a>
               ) : (
-                <span className="rounded-full bg-indigo-500/20 px-2.5 py-0.5 font-mono text-xs text-indigo-300">
+                <span className="rounded-full bg-brand-500/20 px-2.5 py-0.5 font-mono text-xs text-brand-300">
                   {detail.id}
                 </span>
               )}
@@ -144,12 +144,12 @@ export function SeriesDetailCard({
                 </span>
               )}
               {detail.status && (
-                <span className="rounded-full bg-slate-800 px-2.5 py-0.5 text-xs text-slate-300">
+                <span className="rounded-full bg-neutral-800 px-2.5 py-0.5 text-xs text-neutral-300">
                   {fmtSeriesStatus(detail.status)}
                 </span>
               )}
               {showAdminBadges && detail.normalizedKey && (
-                <span className="rounded-full bg-slate-800 px-2.5 py-0.5 text-xs text-slate-400">
+                <span className="rounded-full bg-neutral-800 px-2.5 py-0.5 text-xs text-neutral-400">
                   Key: {detail.normalizedKey}
                 </span>
               )}
@@ -160,7 +160,7 @@ export function SeriesDetailCard({
                 {detail.genres.map((g) => (
                   <span
                     key={g}
-                    className="rounded-md border border-slate-800 bg-slate-950 px-2 py-0.5 text-xs text-slate-300"
+                    className="rounded-md border border-neutral-800 bg-neutral-950 px-2 py-0.5 text-xs text-neutral-300"
                   >
                     {g}
                   </span>
@@ -176,14 +176,14 @@ export function SeriesDetailCard({
                 >
                   <FormattedDescription text={desc} />
                   {!descExpanded && descOverflows && (
-                    <div className="pointer-events-none absolute inset-x-0 bottom-0 h-10 bg-gradient-to-t from-slate-900 to-transparent" />
+                    <div className="pointer-events-none absolute inset-x-0 bottom-0 h-10 bg-gradient-to-t from-neutral-900 to-transparent" />
                   )}
                 </div>
                 {descOverflows && (
                   <button
                     type="button"
                     onClick={() => setDescExpanded((v) => !v)}
-                    className="mt-1.5 inline-flex items-center gap-1 text-xs font-medium text-indigo-400 hover:text-indigo-300"
+                    className="mt-1.5 inline-flex items-center gap-1 text-xs font-medium text-brand-400 hover:text-brand-300"
                   >
                     {descExpanded ? (
                       <>
@@ -198,7 +198,7 @@ export function SeriesDetailCard({
                 )}
               </div>
             ) : (
-              <p className="text-xs text-slate-500">No description available.</p>
+              <p className="text-xs text-neutral-500">No description available.</p>
             )}
           </div>
         </div>

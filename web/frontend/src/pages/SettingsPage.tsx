@@ -148,26 +148,26 @@ export function SettingsPage() {
   return (
     <div className="space-y-6">
       <div>
-        <h2 className="text-xl font-bold text-slate-100">Settings &amp; Extensions</h2>
-        <p className="text-xs text-slate-400">
+        <h2 className="text-xl font-bold text-neutral-100">Settings &amp; Extensions</h2>
+        <p className="text-xs text-neutral-400">
           Client repository URLs and hot-reloaded SQLite runtime configuration
         </p>
       </div>
 
       {/* Extension Repositories */}
-      <div className="rounded-xl border border-slate-800 bg-slate-900/80 p-4 space-y-3">
-        <h3 className="text-sm font-semibold text-slate-100">Extension Repositories</h3>
+      <div className="rounded-xl border border-neutral-800 bg-neutral-900/80 p-4 space-y-3">
+        <h3 className="text-sm font-semibold text-neutral-100">Extension Repositories</h3>
         <div className="space-y-2">
           {Object.entries(repos).map(([name, url]) => {
             const label = formatRepoLabel(name);
             return (
               <div
                 key={name}
-                className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-800 bg-slate-950/70 p-3"
+                className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-neutral-800 bg-neutral-950/70 p-3"
               >
                 <div className="min-w-0">
-                  <div className="text-xs font-bold text-slate-100">{label}</div>
-                  <div className="break-all text-xs text-slate-400">{url}</div>
+                  <div className="text-xs font-bold text-neutral-100">{label}</div>
+                  <div className="break-all text-xs text-neutral-400">{url}</div>
                 </div>
                 <button
                   type="button"
@@ -175,7 +175,7 @@ export function SettingsPage() {
                     await navigator.clipboard.writeText(url);
                     notify(`Copied ${label} repo URL`, "success");
                   }}
-                  className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs text-slate-200 hover:border-slate-500"
+                  className="inline-flex items-center gap-1 rounded-md border border-neutral-700 bg-neutral-800 px-2.5 py-1 text-xs text-neutral-200 hover:border-neutral-500"
                 >
                   <Copy className="h-3 w-3" /> Copy URL
                 </button>
@@ -188,10 +188,10 @@ export function SettingsPage() {
       {/* Runtime Configuration */}
       <form
         onSubmit={handleSave}
-        className="rounded-xl border border-slate-800 bg-slate-900/80 p-4 space-y-5"
+        className="rounded-xl border border-neutral-800 bg-neutral-900/80 p-4 space-y-5"
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-sm font-semibold text-slate-100">Runtime Configuration</h3>
+          <h3 className="text-sm font-semibold text-neutral-100">Runtime Configuration</h3>
           <div className="flex items-center gap-2.5">
             {hasUnsavedChanges && (
               <span
@@ -205,7 +205,7 @@ export function SettingsPage() {
             <button
               type="submit"
               disabled={saving}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-indigo-500 disabled:opacity-60"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-brand-600 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-brand-500 disabled:opacity-60"
             >
               <Save className="h-3.5 w-3.5" />
               {saving ? "Saving..." : "Save Settings"}
@@ -214,45 +214,45 @@ export function SettingsPage() {
         </div>
 
         {/* Indexer & Browse */}
-        <section className="space-y-3 border-t border-slate-800/80 pt-4">
+        <section className="space-y-3 border-t border-neutral-800/80 pt-4">
           <div>
-            <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
+            <h4 className="text-xs font-semibold uppercase tracking-wider text-neutral-300">
               Indexer &amp; Browse
             </h4>
-            <p className="text-[11px] text-slate-500">
+            <p className="text-[11px] text-neutral-500">
               Upstream mirror and default catalog ordering
             </p>
           </div>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            <label className="flex flex-col gap-1 text-xs text-slate-400">
+            <label className="flex flex-col gap-1 text-xs text-neutral-400">
               Indexer Mirror URL
               <input
                 type="text"
                 value={form.nyaaUrl}
                 onChange={(e) => setForm({ ...form, nyaaUrl: e.target.value })}
                 placeholder="https://your-indexer.example"
-                className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-indigo-500"
+                className="rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100 outline-none focus:border-brand-500"
               />
             </label>
 
-            <label className="flex flex-col gap-1 text-xs text-slate-400">
+            <label className="flex flex-col gap-1 text-xs text-neutral-400">
               Home
               <select
                 value={form.defaultBrowseOrder}
                 onChange={(e) => setForm({ ...form, defaultBrowseOrder: e.target.value })}
-                className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-indigo-500"
+                className="rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100 outline-none focus:border-brand-500"
               >
                 <option value="seeders">Popular First (Seeders)</option>
                 <option value="latest">Latest First</option>
               </select>
             </label>
 
-            <label className="flex flex-col gap-1 text-xs text-slate-400">
+            <label className="flex flex-col gap-1 text-xs text-neutral-400">
               Default Category
               <select
                 value={form.defaultCategory}
                 onChange={(e) => setForm({ ...form, defaultCategory: e.target.value })}
-                className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-indigo-500"
+                className="rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100 outline-none focus:border-brand-500"
               >
                 <option value="3_1">English</option>
                 <option value="3_0">All Literature</option>
@@ -264,36 +264,36 @@ export function SettingsPage() {
         </section>
 
         {/* Streaming & Client Filtering */}
-        <section className="space-y-3 border-t border-slate-800/80 pt-4">
+        <section className="space-y-3 border-t border-neutral-800/80 pt-4">
           <div>
-            <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
+            <h4 className="text-xs font-semibold uppercase tracking-wider text-neutral-300">
               Streaming &amp; Client Filtering
             </h4>
-            <p className="text-[11px] text-slate-500">
+            <p className="text-[11px] text-neutral-500">
               Uncached fallback behavior and release visibility for client extensions
             </p>
           </div>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <label className="flex flex-col gap-1 text-xs text-slate-400">
+            <label className="flex flex-col gap-1 text-xs text-neutral-400">
               Default Uncached Policy
               <select
                 value={form.defaultUncachedPolicy}
                 onChange={(e) => setForm({ ...form, defaultUncachedPolicy: e.target.value })}
-                className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-indigo-500"
+                className="rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100 outline-none focus:border-brand-500"
               >
                 <option value="p2p">P2P Fallback</option>
                 <option value="debrid">Debrid-Only</option>
                 <option value="hide">Hide Uncached</option>
               </select>
-              <span className="text-[11px] text-slate-500">
+              <span className="text-[11px] text-neutral-500">
                 {UNCACHED_POLICY_DESCRIPTIONS[form.defaultUncachedPolicy] ??
                   UNCACHED_POLICY_DESCRIPTIONS.p2p}
               </span>
             </label>
 
-            <label className="flex flex-col gap-1 text-xs text-slate-400">
+            <label className="flex flex-col gap-1 text-xs text-neutral-400">
               Hide Uncached Torrents
-              <span className="flex items-center justify-between rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100">
+              <span className="flex items-center justify-between rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100">
                 <span>
                   {form.hideUncachedTorrents
                     ? "Hidden from client apps"
@@ -303,17 +303,17 @@ export function SettingsPage() {
                   type="checkbox"
                   checked={form.hideUncachedTorrents}
                   onChange={(e) => setForm({ ...form, hideUncachedTorrents: e.target.checked })}
-                  className="h-4 w-4 rounded border-slate-600 bg-slate-900 text-indigo-500"
+                  className="h-4 w-4 rounded border-neutral-600 bg-neutral-900 text-brand-500"
                 />
               </span>
-              <span className="text-[11px] text-slate-500">
+              <span className="text-[11px] text-neutral-500">
                 Only hides uncached torrents with 0 seeds in client apps; still shown in Admin/Web UI.
               </span>
             </label>
 
-            <label className="flex flex-col gap-1 text-xs text-slate-400">
+            <label className="flex flex-col gap-1 text-xs text-neutral-400">
               Deduplicate Volumes
-              <span className="flex items-center justify-between rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100">
+              <span className="flex items-center justify-between rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100">
                 <span>
                   {form.dedupVolumes
                     ? "Highest-seeded volume only"
@@ -323,17 +323,17 @@ export function SettingsPage() {
                   type="checkbox"
                   checked={form.dedupVolumes}
                   onChange={(e) => setForm({ ...form, dedupVolumes: e.target.checked })}
-                  className="h-4 w-4 rounded border-slate-600 bg-slate-900 text-indigo-500"
+                  className="h-4 w-4 rounded border-neutral-600 bg-neutral-900 text-brand-500"
                 />
               </span>
-              <span className="text-[11px] text-slate-500">
+              <span className="text-[11px] text-neutral-500">
                 When multiple torrents contain the same volume, only show the one with the highest seeds. Ignored for Indexer Fallback entries.
               </span>
             </label>
 
-            <label className="flex flex-col gap-1 text-xs text-slate-400">
+            <label className="flex flex-col gap-1 text-xs text-neutral-400">
               Hide Chapters
-              <span className="flex items-center justify-between rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100">
+              <span className="flex items-center justify-between rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100">
                 <span>
                   {form.hideChapters
                     ? "Hidden from client apps"
@@ -343,10 +343,10 @@ export function SettingsPage() {
                   type="checkbox"
                   checked={form.hideChapters}
                   onChange={(e) => setForm({ ...form, hideChapters: e.target.checked })}
-                  className="h-4 w-4 rounded border-slate-600 bg-slate-900 text-indigo-500"
+                  className="h-4 w-4 rounded border-neutral-600 bg-neutral-900 text-brand-500"
                 />
               </span>
-              <span className="text-[11px] text-slate-500">
+              <span className="text-[11px] text-neutral-500">
                 Only hides individual chapter releases in client apps; still shown in Admin/Web UI and Indexer Fallback entries.
               </span>
             </label>
@@ -354,17 +354,17 @@ export function SettingsPage() {
         </section>
 
         {/* Storage & Cache */}
-        <section className="space-y-3 border-t border-slate-800/80 pt-4">
+        <section className="space-y-3 border-t border-neutral-800/80 pt-4">
           <div>
-            <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
+            <h4 className="text-xs font-semibold uppercase tracking-wider text-neutral-300">
               Storage &amp; Cache
             </h4>
-            <p className="text-[11px] text-slate-500">
+            <p className="text-[11px] text-neutral-500">
               Disk eviction budgets and query cache controls
             </p>
           </div>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            <label className="flex flex-col gap-1 text-xs text-slate-400">
+            <label className="flex flex-col gap-1 text-xs text-neutral-400">
               Storage Limit (GiB, 0 = unlimited)
               <input
                 type="number"
@@ -372,14 +372,14 @@ export function SettingsPage() {
                 min="0"
                 value={form.storageLimitGiB}
                 onChange={(e) => setForm({ ...form, storageLimitGiB: e.target.value })}
-                className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-indigo-500"
+                className="rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100 outline-none focus:border-brand-500"
               />
-              <span className="text-[11px] text-slate-500">
+              <span className="text-[11px] text-neutral-500">
                 Counts unpinned torrent files only; pinned torrents are never auto-deleted.
               </span>
             </label>
 
-            <label className="flex flex-col gap-1 text-xs text-slate-400">
+            <label className="flex flex-col gap-1 text-xs text-neutral-400">
               Debrid Cache Limit (GiB, 0 = unlimited)
               <input
                 type="number"
@@ -387,22 +387,22 @@ export function SettingsPage() {
                 min="0"
                 value={form.debridCacheLimitGiB}
                 onChange={(e) => setForm({ ...form, debridCacheLimitGiB: e.target.value })}
-                className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-indigo-500"
+                className="rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100 outline-none focus:border-brand-500"
               />
-              <span className="text-[11px] text-slate-500">
+              <span className="text-[11px] text-neutral-500">
                 For .cbr and .rar downloads under data/debrid (.cbz/.zip stream in memory); re-downloadable.
               </span>
             </label>
 
-            <label className="flex flex-col gap-1 text-xs text-slate-400">
+            <label className="flex flex-col gap-1 text-xs text-neutral-400">
               Cache Bypass Mode (Testing)
-              <span className="flex items-center justify-between rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100">
+              <span className="flex items-center justify-between rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100">
                 <span>{form.cacheBypass ? "Bypassing query/metadata caches" : "Caches enabled"}</span>
                 <input
                   type="checkbox"
                   checked={form.cacheBypass}
                   onChange={(e) => setForm({ ...form, cacheBypass: e.target.checked })}
-                  className="h-4 w-4 rounded border-slate-600 bg-slate-900 text-indigo-500"
+                  className="h-4 w-4 rounded border-neutral-600 bg-neutral-900 text-brand-500"
                 />
               </span>
             </label>
@@ -410,17 +410,17 @@ export function SettingsPage() {
         </section>
 
         {/* P2P & Seeding */}
-        <section className="space-y-3 border-t border-slate-800/80 pt-4">
+        <section className="space-y-3 border-t border-neutral-800/80 pt-4">
           <div>
-            <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
+            <h4 className="text-xs font-semibold uppercase tracking-wider text-neutral-300">
               P2P &amp; Seeding
             </h4>
-            <p className="text-[11px] text-slate-500">
+            <p className="text-[11px] text-neutral-500">
               Global BitTorrent seeding limits and bandwidth caps
             </p>
           </div>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <label className="flex flex-col gap-1 text-xs text-slate-400">
+            <label className="flex flex-col gap-1 text-xs text-neutral-400">
               Seed Ratio (0 = unlimited)
               <input
                 type="number"
@@ -428,11 +428,11 @@ export function SettingsPage() {
                 min="0"
                 value={form.p2pSeedRatio}
                 onChange={(e) => setForm({ ...form, p2pSeedRatio: e.target.value })}
-                className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-indigo-500"
+                className="rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100 outline-none focus:border-brand-500"
               />
             </label>
 
-            <label className="flex flex-col gap-1 text-xs text-slate-400">
+            <label className="flex flex-col gap-1 text-xs text-neutral-400">
               Max Seed Hours (0 = unlimited)
               <input
                 type="number"
@@ -440,11 +440,11 @@ export function SettingsPage() {
                 min="0"
                 value={form.p2pSeedMaxHours}
                 onChange={(e) => setForm({ ...form, p2pSeedMaxHours: e.target.value })}
-                className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-indigo-500"
+                className="rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100 outline-none focus:border-brand-500"
               />
             </label>
 
-            <label className="flex flex-col gap-1 text-xs text-slate-400">
+            <label className="flex flex-col gap-1 text-xs text-neutral-400">
               Max Upload Rate (KiB/s, 0 = unlimited)
               <input
                 type="number"
@@ -452,11 +452,11 @@ export function SettingsPage() {
                 min="0"
                 value={form.p2pMaxUploadKiB}
                 onChange={(e) => setForm({ ...form, p2pMaxUploadKiB: e.target.value })}
-                className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-indigo-500"
+                className="rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100 outline-none focus:border-brand-500"
               />
             </label>
 
-            <label className="flex flex-col gap-1 text-xs text-slate-400">
+            <label className="flex flex-col gap-1 text-xs text-neutral-400">
               Max Download Rate (KiB/s, 0 = unlimited)
               <input
                 type="number"
@@ -464,40 +464,40 @@ export function SettingsPage() {
                 min="0"
                 value={form.p2pMaxDownloadKiB}
                 onChange={(e) => setForm({ ...form, p2pMaxDownloadKiB: e.target.value })}
-                className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-indigo-500"
+                className="rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100 outline-none focus:border-brand-500"
               />
             </label>
           </div>
         </section>
 
         {/* Authentication */}
-        <section className="space-y-3 border-t border-slate-800/80 pt-4">
+        <section className="space-y-3 border-t border-neutral-800/80 pt-4">
           <div>
-            <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
+            <h4 className="text-xs font-semibold uppercase tracking-wider text-neutral-300">
               Authentication
             </h4>
-            <p className="text-[11px] text-slate-500">
+            <p className="text-[11px] text-neutral-500">
               Read-only status configured via environment variables
             </p>
           </div>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div className="flex flex-col gap-1 text-xs text-slate-400">
+            <div className="flex flex-col gap-1 text-xs text-neutral-400">
               Admin Key (KOMABOX_ADMIN_KEY)
-              <div className="flex items-center justify-between rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-2 text-sm">
-                <span className={meta?.hasAdminKey ? "text-emerald-300" : "text-slate-400"}>
+              <div className="flex items-center justify-between rounded-lg border border-neutral-800 bg-neutral-950/70 px-3 py-2 text-sm">
+                <span className={meta?.hasAdminKey ? "text-emerald-300" : "text-neutral-400"}>
                   {meta?.hasAdminKey ? "Enabled via environment" : "Not set (falls back to access token)"}
                 </span>
-                <span className="text-[11px] text-slate-500">Set in .env</span>
+                <span className="text-[11px] text-neutral-500">Set in .env</span>
               </div>
             </div>
 
-            <div className="flex flex-col gap-1 text-xs text-slate-400">
+            <div className="flex flex-col gap-1 text-xs text-neutral-400">
               Client Access Token (KOMABOX_ACCESS_TOKEN)
-              <div className="flex items-center justify-between rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-2 text-sm">
-                <span className={meta?.hasApiToken ? "text-emerald-300" : "text-slate-400"}>
+              <div className="flex items-center justify-between rounded-lg border border-neutral-800 bg-neutral-950/70 px-3 py-2 text-sm">
+                <span className={meta?.hasApiToken ? "text-emerald-300" : "text-neutral-400"}>
                   {meta?.hasApiToken ? "Enabled via environment" : "Disabled (open access)"}
                 </span>
-                <span className="text-[11px] text-slate-500">Set in .env</span>
+                <span className="text-[11px] text-neutral-500">Set in .env</span>
               </div>
             </div>
           </div>

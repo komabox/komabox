@@ -164,16 +164,14 @@ export function MangaPage() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100">
-      <header className="border-b border-slate-800/80 bg-slate-900/70 backdrop-blur">
+    <div className="min-h-screen bg-neutral-950 text-neutral-100">
+      <header className="border-b border-neutral-800/80 bg-neutral-900/70 backdrop-blur">
         <div className="mx-auto flex max-w-5xl items-center justify-between gap-3 px-4 py-3">
           <div className="flex items-center gap-2.5">
-            <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-indigo-600 text-xs font-bold text-white">
-              K
-            </span>
+            <img src="/favicon.svg" alt="Komabox" className="h-7 w-7 shrink-0" />
             <div>
-              <div className="text-sm font-semibold text-slate-100">Komabox</div>
-              <div className="text-[11px] text-slate-400">Series &amp; Torrent Details</div>
+              <div className="text-sm font-semibold text-neutral-100">Komabox</div>
+              <div className="text-[11px] text-neutral-400">Series &amp; Torrent Details</div>
             </div>
           </div>
         </div>
@@ -201,11 +199,11 @@ export function MangaPage() {
                 value={tokenDraft}
                 onChange={(e) => setTokenDraft(e.target.value)}
                 placeholder="Enter KOMABOX_ACCESS_TOKEN"
-                className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-sm text-slate-100 outline-none focus:border-indigo-500"
+                className="min-w-0 flex-1 rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-1.5 text-sm text-neutral-100 outline-none focus:border-brand-500"
               />
               <button
                 type="submit"
-                className="rounded-lg bg-indigo-600 px-4 py-1.5 text-xs font-medium text-white hover:bg-indigo-500"
+                className="rounded-lg bg-brand-600 px-4 py-1.5 text-xs font-medium text-white hover:bg-brand-500"
               >
                 Unlock
               </button>
@@ -306,8 +304,8 @@ export function MangaReleaseRedirectPage() {
   }, [decodedToken, activeToken, navigate]);
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-slate-950 p-4 text-slate-100">
-      <div className="w-full max-w-md rounded-xl border border-slate-800 bg-slate-900/80 p-5 space-y-3">
+    <div className="flex min-h-screen items-center justify-center bg-neutral-950 p-4 text-neutral-100">
+      <div className="w-full max-w-md rounded-xl border border-neutral-800 bg-neutral-900/80 p-5 space-y-3">
         {authNeeded ? (
           <form
             onSubmit={(e) => {
@@ -320,7 +318,7 @@ export function MangaReleaseRedirectPage() {
               <KeyRound className="h-4 w-4" />
               Access Token Required
             </div>
-            <p className="text-xs text-slate-400">
+            <p className="text-xs text-neutral-400">
               Enter your Komabox access token to locate this chapter&apos;s series.
             </p>
             <div className="flex gap-2">
@@ -329,11 +327,11 @@ export function MangaReleaseRedirectPage() {
                 value={tokenDraft}
                 onChange={(e) => setTokenDraft(e.target.value)}
                 placeholder="Enter KOMABOX_ACCESS_TOKEN"
-                className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-sm text-slate-100 outline-none focus:border-indigo-500"
+                className="min-w-0 flex-1 rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-1.5 text-sm text-neutral-100 outline-none focus:border-brand-500"
               />
               <button
                 type="submit"
-                className="rounded-lg bg-indigo-600 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-indigo-500"
+                className="rounded-lg bg-brand-600 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-brand-500"
               >
                 Unlock
               </button>
@@ -342,7 +340,7 @@ export function MangaReleaseRedirectPage() {
         ) : error ? (
           <div className="text-sm text-red-300">{error}</div>
         ) : (
-          <div className="text-sm text-slate-400">Redirecting to manga torrent details...</div>
+          <div className="text-sm text-neutral-400">Redirecting to manga torrent details...</div>
         )}
       </div>
     </div>

@@ -124,10 +124,10 @@ export function SeriesTorrentsCard({
   const defaultCategoryLabel = defaultCategory ? fmtCategory(defaultCategory) : "";
 
   return (
-    <div className="rounded-xl border border-slate-800 bg-slate-900/80 p-4">
+    <div className="rounded-xl border border-neutral-800 bg-neutral-900/80 p-4">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2">
-          <h3 className="text-sm font-semibold text-slate-100">
+          <h3 className="text-sm font-semibold text-neutral-100">
             Related Torrents ({groups.length}) · Releases ({releaseCount})
           </h3>
           {hasDownloading && (
@@ -140,7 +140,7 @@ export function SeriesTorrentsCard({
 
         <div className="flex flex-wrap items-center gap-2">
           <div
-            className="inline-flex items-center overflow-hidden rounded-md border border-slate-700 bg-slate-950 text-xs"
+            className="inline-flex items-center overflow-hidden rounded-md border border-neutral-700 bg-neutral-950 text-xs"
             role="group"
             aria-label="View mode"
           >
@@ -149,8 +149,8 @@ export function SeriesTorrentsCard({
               onClick={() => handleViewModeChange("torrents")}
               className={`inline-flex items-center gap-1 px-2.5 py-1 transition-colors ${
                 viewMode === "torrents"
-                  ? "bg-indigo-600/80 font-medium text-white"
-                  : "text-slate-300 hover:bg-slate-800/70 hover:text-slate-100"
+                  ? "bg-brand-600/80 font-medium text-white"
+                  : "text-neutral-300 hover:bg-neutral-800/70 hover:text-neutral-100"
               }`}
             >
               <FolderTree className="h-3 w-3" />
@@ -159,10 +159,10 @@ export function SeriesTorrentsCard({
             <button
               type="button"
               onClick={() => handleViewModeChange("files")}
-              className={`inline-flex items-center gap-1 border-l border-slate-700 px-2.5 py-1 transition-colors ${
+              className={`inline-flex items-center gap-1 border-l border-neutral-700 px-2.5 py-1 transition-colors ${
                 viewMode === "files"
-                  ? "bg-indigo-600/80 font-medium text-white"
-                  : "text-slate-300 hover:bg-slate-800/70 hover:text-slate-100"
+                  ? "bg-brand-600/80 font-medium text-white"
+                  : "text-neutral-300 hover:bg-neutral-800/70 hover:text-neutral-100"
               }`}
             >
               <List className="h-3 w-3" />
@@ -176,8 +176,8 @@ export function SeriesTorrentsCard({
               title="Show all releases including duplicates, chapters, and unseeded items"
               className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-xs transition-colors ${
                 showAllFiles
-                  ? "border-indigo-500/50 bg-indigo-500/20 font-medium text-indigo-200"
-                  : "border-slate-700 bg-slate-800 text-slate-300 hover:border-slate-500 hover:text-slate-100"
+                  ? "border-brand-500/50 bg-brand-500/20 font-medium text-brand-200"
+                  : "border-neutral-700 bg-neutral-800 text-neutral-300 hover:border-neutral-500 hover:text-neutral-100"
               }`}
             >
               <Eye className="h-3 w-3" />
@@ -187,49 +187,49 @@ export function SeriesTorrentsCard({
           {viewMode === "torrents" && (
             <TorrentSortSelect value={sortBy} onChange={onSortChange} />
           )}
-          <label className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs">
-            <span className="text-slate-400">Policy</span>
+          <label className="inline-flex items-center gap-1.5 rounded-md border border-neutral-700 bg-neutral-950 px-2.5 py-1 text-xs">
+            <span className="text-neutral-400">Policy</span>
             <select
               value={uncached}
               onChange={(e) => onUncachedChange(e.target.value)}
               aria-label="Filter by uncached policy"
-              className="bg-transparent text-slate-200 outline-none"
+              className="bg-transparent text-neutral-200 outline-none"
             >
-              <option value="" className="bg-slate-900 text-slate-200">
+              <option value="" className="bg-neutral-900 text-neutral-200">
                 Default
               </option>
-              <option value="p2p" className="bg-slate-900 text-slate-200">
+              <option value="p2p" className="bg-neutral-900 text-neutral-200">
                 P2P Fallback
               </option>
-              <option value="debrid" className="bg-slate-900 text-slate-200">
+              <option value="debrid" className="bg-neutral-900 text-neutral-200">
                 Debrid-Only
               </option>
-              <option value="hide" className="bg-slate-900 text-slate-200">
+              <option value="hide" className="bg-neutral-900 text-neutral-200">
                 Hide Uncached
               </option>
             </select>
           </label>
-          <label className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs">
-            <span className="text-slate-400">Category</span>
+          <label className="inline-flex items-center gap-1.5 rounded-md border border-neutral-700 bg-neutral-950 px-2.5 py-1 text-xs">
+            <span className="text-neutral-400">Category</span>
             <select
               value={category}
               onChange={(e) => onCategoryChange(e.target.value)}
               aria-label="Filter by category"
-              className="bg-transparent text-slate-200 outline-none"
+              className="bg-transparent text-neutral-200 outline-none"
             >
-              <option value="" className="bg-slate-900 text-slate-200">
+              <option value="" className="bg-neutral-900 text-neutral-200">
                 {defaultCategoryLabel ? `Default (${defaultCategoryLabel})` : "Default"}
               </option>
-              <option value="3_0" className="bg-slate-900 text-slate-200">
+              <option value="3_0" className="bg-neutral-900 text-neutral-200">
                 All Literature
               </option>
-              <option value="3_1" className="bg-slate-900 text-slate-200">
+              <option value="3_1" className="bg-neutral-900 text-neutral-200">
                 English
               </option>
-              <option value="3_2" className="bg-slate-900 text-slate-200">
+              <option value="3_2" className="bg-neutral-900 text-neutral-200">
                 Non-English
               </option>
-              <option value="3_3" className="bg-slate-900 text-slate-200">
+              <option value="3_3" className="bg-neutral-900 text-neutral-200">
                 Raw
               </option>
             </select>
@@ -238,7 +238,7 @@ export function SeriesTorrentsCard({
             type="button"
             onClick={onReload}
             disabled={loading || discovering}
-            className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs text-slate-200 hover:border-slate-500 disabled:opacity-50"
+            className="inline-flex items-center gap-1 rounded-md border border-neutral-700 bg-neutral-800 px-2.5 py-1 text-xs text-neutral-200 hover:border-neutral-500 disabled:opacity-50"
           >
             <RefreshCw className={`h-3 w-3 ${loading && !discovering ? "animate-spin" : ""}`} />
             Reload
@@ -248,7 +248,7 @@ export function SeriesTorrentsCard({
       </div>
 
       {loading && releaseCount === 0 ? (
-        <div className="text-sm text-slate-400">Expanding releases...</div>
+        <div className="text-sm text-neutral-400">Expanding releases...</div>
       ) : viewMode === "files" ? (
         <ReleaseFilesList
           releases={flatReleases}

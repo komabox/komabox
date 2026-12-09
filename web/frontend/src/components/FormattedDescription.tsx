@@ -150,7 +150,7 @@ function renderInline(text: string, keyPrefix: string): ReactNode[] {
             href={link.href}
             target="_blank"
             rel="noopener noreferrer"
-            className="text-indigo-400 underline decoration-indigo-400/50 underline-offset-2 hover:text-indigo-300"
+            className="text-brand-400 underline decoration-brand-400/50 underline-offset-2 hover:text-brand-300"
           >
             {link.label ? renderInline(link.label, k) : link.href}
           </a>,
@@ -170,7 +170,7 @@ function renderInline(text: string, keyPrefix: string): ReactNode[] {
             href={bare.url}
             target="_blank"
             rel="noopener noreferrer"
-            className="break-all text-indigo-400 underline decoration-indigo-400/50 underline-offset-2 hover:text-indigo-300"
+            className="break-all text-brand-400 underline decoration-brand-400/50 underline-offset-2 hover:text-brand-300"
           >
             {bare.url}
           </a>,
@@ -187,7 +187,7 @@ function renderInline(text: string, keyPrefix: string): ReactNode[] {
         out.push(
           <code
             key={`${keyPrefix}-c-${keyCounter++}`}
-            className="rounded bg-slate-800 px-1 py-0.5 font-mono text-xs text-slate-200"
+            className="rounded bg-neutral-800 px-1 py-0.5 font-mono text-xs text-neutral-200"
           >
             {text.slice(i + 1, close)}
           </code>,
@@ -279,11 +279,11 @@ export function FormattedDescription({ text }: FormattedDescriptionProps) {
   const blocks = text.split(/\n{2,}/).filter((b) => b.trim().length > 0);
 
   return (
-    <div className="space-y-2.5 text-sm leading-relaxed text-slate-300">
+    <div className="space-y-2.5 text-sm leading-relaxed text-neutral-300">
       {blocks.map((block, bIdx) => {
         const trimmed = block.trim();
         if (/^(?:---+|\*\*\*+|___+)$/.test(trimmed)) {
-          return <hr key={`b-${bIdx}`} className="border-slate-800" />;
+          return <hr key={`b-${bIdx}`} className="border-neutral-800" />;
         }
 
         const lines = block.split("\n");
@@ -292,7 +292,7 @@ export function FormattedDescription({ text }: FormattedDescriptionProps) {
           return (
             <blockquote
               key={`b-${bIdx}`}
-              className="border-l-2 border-slate-700 pl-3 text-slate-400"
+              className="border-l-2 border-neutral-700 pl-3 text-neutral-400"
             >
               {renderLines(quoteLines, `q-${bIdx}`)}
             </blockquote>

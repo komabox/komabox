@@ -34,8 +34,8 @@ const settingsItem = { to: "/admin/settings", label: "Settings & Extensions", ic
 const navLinkClass = ({ isActive }: { isActive: boolean }) =>
   `flex items-center gap-2.5 rounded-lg border px-3 py-2 text-sm transition-colors ${
     isActive
-      ? "border-indigo-500/40 bg-indigo-500/15 font-semibold text-white"
-      : "border-transparent text-slate-400 hover:bg-slate-800/70 hover:text-slate-100"
+      ? "border-brand-500/40 bg-brand-500/15 font-semibold text-white"
+      : "border-transparent text-neutral-400 hover:bg-neutral-800/70 hover:text-neutral-100"
   }`;
 
 export function Layout() {
@@ -75,13 +75,13 @@ export function Layout() {
         <div className="flex items-center gap-3">
           <img src="/favicon.svg" alt="Komabox" className="h-8 w-8 shrink-0" />
           <div>
-            <h1 className="text-base font-bold tracking-tight text-slate-100">Komabox</h1>
+            <h1 className="text-base font-bold tracking-tight text-neutral-100">Komabox</h1>
           </div>
         </div>
         <button
           type="button"
           onClick={() => setMobileOpen(false)}
-          className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-slate-100 lg:hidden"
+          className="rounded-lg p-1.5 text-neutral-400 hover:bg-neutral-800 hover:text-neutral-100 lg:hidden"
           aria-label="Close navigation"
         >
           <X className="h-4 w-4" />
@@ -105,7 +105,7 @@ export function Layout() {
         })}
       </nav>
 
-      <div className="mt-auto space-y-2.5 border-t border-slate-800 pt-3">
+      <div className="mt-auto space-y-2.5 border-t border-neutral-800 pt-3">
         <NavLink
           to={settingsItem.to}
           onClick={() => setMobileOpen(false)}
@@ -115,14 +115,14 @@ export function Layout() {
           <span>{settingsItem.label}</span>
         </NavLink>
         {overview && (
-          <div className="space-y-1 px-1 text-[11px] text-slate-400">
+          <div className="space-y-1 px-1 text-[11px] text-neutral-400">
             <div className="flex items-center justify-between">
               <span>Uptime</span>
-              <span className="text-slate-300">{fmtDuration(liveUptimeSec)}</span>
+              <span className="text-neutral-300">{fmtDuration(liveUptimeSec)}</span>
             </div>
             <div className="flex items-center justify-between">
               <span>Debrid</span>
-              <span className="truncate pl-2 text-slate-300">
+              <span className="truncate pl-2 text-neutral-300">
                 {overview.debridProviders && overview.debridProviders.length > 0
                   ? overview.debridProviders.map((p) => fmtProviderName(p)).join(", ")
                   : fmtProviderName(overview.debridProvider) || "Disabled"}
@@ -131,7 +131,7 @@ export function Layout() {
           </div>
         )}
         <div className="flex items-center justify-between gap-2 px-1">
-          <span className="flex items-center gap-1.5 text-xs text-slate-400">
+          <span className="flex items-center gap-1.5 text-xs text-neutral-400">
             <span
               className={`h-2 w-2 rounded-full ${
                 authRequired
@@ -154,7 +154,7 @@ export function Layout() {
           <button
             type="button"
             onClick={openTokenModal}
-            className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs text-slate-200 hover:border-slate-500"
+            className="inline-flex items-center gap-1 rounded-md border border-neutral-700 bg-neutral-800 px-2.5 py-1 text-xs text-neutral-200 hover:border-neutral-500"
           >
             <KeyRound className="h-3 w-3" />
             Token
@@ -165,9 +165,9 @@ export function Layout() {
   );
 
   return (
-    <div className="flex min-h-screen bg-slate-950 text-slate-100">
+    <div className="flex min-h-screen bg-neutral-950 text-neutral-100">
       {/* Desktop sidebar */}
-      <aside className="hidden w-64 shrink-0 border-r border-slate-800 bg-slate-900/90 lg:block">
+      <aside className="hidden w-64 shrink-0 border-r border-neutral-800 bg-neutral-900/90 lg:block">
         <div className="sticky top-0 h-screen">{sidebarContent}</div>
       </aside>
 
@@ -175,7 +175,7 @@ export function Layout() {
       {mobileOpen && (
         <div className="fixed inset-0 z-40 flex lg:hidden">
           <div className="fixed inset-0 bg-black/60" onClick={() => setMobileOpen(false)} />
-          <aside className="relative z-50 w-64 border-r border-slate-800 bg-slate-900">
+          <aside className="relative z-50 w-64 border-r border-neutral-800 bg-neutral-900">
             {sidebarContent}
           </aside>
         </div>
@@ -183,11 +183,11 @@ export function Layout() {
 
       <div className="flex min-w-0 flex-1 flex-col">
         {!isReaderRoute && (
-          <header className="flex items-center justify-between border-b border-slate-800 bg-slate-900/60 px-4 py-3 lg:hidden">
+          <header className="flex items-center justify-between border-b border-neutral-800 bg-neutral-900/60 px-4 py-3 lg:hidden">
             <button
               type="button"
               onClick={() => setMobileOpen(true)}
-              className="inline-flex items-center gap-2 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs text-slate-200"
+              className="inline-flex items-center gap-2 rounded-lg border border-neutral-700 bg-neutral-800 px-2.5 py-1.5 text-xs text-neutral-200"
             >
               <Menu className="h-4 w-4" />
               Menu
@@ -196,7 +196,7 @@ export function Layout() {
             <button
               type="button"
               onClick={openTokenModal}
-              className="rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs text-slate-200"
+              className="rounded-lg border border-neutral-700 bg-neutral-800 px-2.5 py-1.5 text-xs text-neutral-200"
             >
               Token
             </button>

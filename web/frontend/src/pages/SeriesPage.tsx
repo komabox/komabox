@@ -145,7 +145,7 @@ export function SeriesPage() {
         <button
           type="button"
           onClick={() => navigate(backTo)}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs text-slate-200 hover:border-slate-500"
+          className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-700 bg-neutral-800 px-3 py-1.5 text-xs text-neutral-200 hover:border-neutral-500"
         >
           <ArrowLeft className="h-3.5 w-3.5" />
           Back
@@ -162,7 +162,7 @@ export function SeriesPage() {
                     sort: "seeders",
                     page: "1",
                   }).toString()}`}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs text-slate-200 hover:border-slate-500"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-700 bg-neutral-800 px-3 py-1.5 text-xs text-neutral-200 hover:border-neutral-500"
                 >
                   <Search className="h-3.5 w-3.5" />
                   Deep Search Indexer
@@ -173,7 +173,7 @@ export function SeriesPage() {
                     anilistId: detail.anilistId ? String(detail.anilistId) : "",
                     cover: detail.coverUrl || "",
                   }).toString()}`}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs text-slate-200 hover:border-slate-500"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-700 bg-neutral-800 px-3 py-1.5 text-xs text-neutral-200 hover:border-neutral-500"
                 >
                   <Link2 className="h-3.5 w-3.5" />
                   Override Mapping
@@ -182,7 +182,7 @@ export function SeriesPage() {
             )}
             <Link
               to={`/admin/explorer?${new URLSearchParams({ endpoint: "manga", seriesId: decodedId }).toString()}`}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs text-slate-200 hover:border-slate-500"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-700 bg-neutral-800 px-3 py-1.5 text-xs text-neutral-200 hover:border-neutral-500"
             >
               <Terminal className="h-3.5 w-3.5" />
               Series JSON
@@ -227,7 +227,7 @@ export function SeriesPage() {
                 backTo: `${location.pathname}${location.search}`,
                 browseFrom: backTo,
               }}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-500"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-brand-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-brand-500"
             >
               <BookOpen className="h-3.5 w-3.5" />
               Read / Stream
@@ -239,7 +239,7 @@ export function SeriesPage() {
                   releaseToken: r.releaseToken,
                   uncached,
                 }).toString()}`}
-                className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs text-slate-200 hover:border-slate-500"
+                className="inline-flex items-center gap-1 rounded-lg border border-neutral-700 bg-neutral-800 px-2.5 py-1.5 text-xs text-neutral-200 hover:border-neutral-500"
               >
                 Pages JSON
               </Link>
@@ -255,7 +255,7 @@ export function SeriesPage() {
                 uncached,
                 category,
               }).toString()}`}
-              className="rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs text-slate-200 hover:border-slate-500"
+              className="rounded-md border border-neutral-700 bg-neutral-800 px-2.5 py-1 text-xs text-neutral-200 hover:border-neutral-500"
             >
               JSON
             </Link>

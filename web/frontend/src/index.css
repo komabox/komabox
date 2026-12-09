@@ -1,5 +1,19 @@
 @import "tailwindcss";
 
+@theme {
+  --color-brand-50: #ecfdf5;
+  --color-brand-100: #d1fae5;
+  --color-brand-200: #a7f3d0;
+  --color-brand-300: #6ee7b7;
+  --color-brand-400: #34d399;
+  --color-brand-500: #19a66f;
+  --color-brand-600: #148d5d;
+  --color-brand-700: #0f7049;
+  --color-brand-800: #0c593a;
+  --color-brand-900: #084029;
+  --color-brand-950: #042417;
+}
+
 @layer base {
   :root {
     color-scheme: dark;

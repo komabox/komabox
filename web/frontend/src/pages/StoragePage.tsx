@@ -81,14 +81,14 @@ export function StoragePage() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 className="text-xl font-bold text-slate-100">Storage &amp; Cache</h2>
-          <p className="text-xs text-slate-400">
+          <h2 className="text-xl font-bold text-neutral-100">Storage &amp; Cache</h2>
+          <p className="text-xs text-neutral-400">
             Managed torrent library, Debrid archive cache, and SQLite catalog statistics
           </p>
         </div>
         <Link
           to="/admin/settings"
-          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-slate-500"
+          className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-700 bg-neutral-800 px-3 py-1.5 text-xs font-medium text-neutral-200 hover:border-neutral-500"
         >
           <Settings className="h-3.5 w-3.5" />
           Configure Limits
@@ -96,11 +96,11 @@ export function StoragePage() {
       </div>
 
       {/* Torrent Library */}
-      <section className="rounded-xl border border-slate-800 bg-slate-900/80 p-4 space-y-4">
+      <section className="rounded-xl border border-neutral-800 bg-neutral-900/80 p-4 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h3 className="text-sm font-semibold text-slate-100">Torrent Library</h3>
-            <p className="text-[11px] text-slate-400">
+            <h3 className="text-sm font-semibold text-neutral-100">Torrent Library</h3>
+            <p className="text-[11px] text-neutral-400">
               Managed P2P downloads and adopted torrents; pinned entries are never auto-evicted
             </p>
           </div>
@@ -109,7 +109,7 @@ export function StoragePage() {
               type="button"
               disabled={scanning}
               onClick={() => void rescanStorage()}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-500 disabled:opacity-60"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-brand-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-brand-500 disabled:opacity-60"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${scanning ? "animate-spin" : ""}`} />
               Rescan &amp; Adopt
@@ -135,7 +135,7 @@ export function StoragePage() {
 
         {/* Unpinned Storage Limit Bar */}
         <div>
-          <div className="mb-1.5 flex items-center justify-between text-xs text-slate-300">
+          <div className="mb-1.5 flex items-center justify-between text-xs text-neutral-300">
             <span>Counted Disk Usage (Unpinned)</span>
             <span>
               {fmtBytes(used)} / {unlimited ? "Unlimited" : fmtBytes(limit)}
@@ -143,38 +143,38 @@ export function StoragePage() {
             </span>
           </div>
           {unlimited ? (
-            <div className="rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-2 text-xs text-slate-400">
+            <div className="rounded-lg border border-neutral-800 bg-neutral-950/70 px-3 py-2 text-xs text-neutral-400">
               Automatic eviction is disabled. Torrents are only deleted by an explicit remove or evict.
             </div>
           ) : (
-            <div className="h-2 w-full overflow-hidden rounded-full bg-slate-950">
-              <div className="h-full bg-indigo-500 transition-all" style={{ width: `${pct}%` }} />
+            <div className="h-2 w-full overflow-hidden rounded-full bg-neutral-950">
+              <div className="h-full bg-brand-500 transition-all" style={{ width: `${pct}%` }} />
             </div>
           )}
         </div>
 
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-          <div className="rounded-lg border border-slate-800 bg-slate-950/70 p-3">
-            <div className="text-[11px] text-slate-400">Total Managed</div>
-            <div className="mt-1 text-sm font-semibold text-slate-100">
+          <div className="rounded-lg border border-neutral-800 bg-neutral-950/70 p-3">
+            <div className="text-[11px] text-neutral-400">Total Managed</div>
+            <div className="mt-1 text-sm font-semibold text-neutral-100">
               {fmtBytes(storage?.totalBytes || 0)}
             </div>
           </div>
-          <div className="rounded-lg border border-slate-800 bg-slate-950/70 p-3">
-            <div className="text-[11px] text-slate-400">Counted (Unpinned)</div>
-            <div className="mt-1 text-sm font-semibold text-slate-100">
+          <div className="rounded-lg border border-neutral-800 bg-neutral-950/70 p-3">
+            <div className="text-[11px] text-neutral-400">Counted (Unpinned)</div>
+            <div className="mt-1 text-sm font-semibold text-neutral-100">
               {fmtBytes(used)} · {st?.p2pUnpinnedCount || 0} torrents
             </div>
           </div>
-          <div className="rounded-lg border border-slate-800 bg-slate-950/70 p-3">
-            <div className="text-[11px] text-slate-400">Pinned (Never Evicted)</div>
-            <div className="mt-1 text-sm font-semibold text-slate-100">
+          <div className="rounded-lg border border-neutral-800 bg-neutral-950/70 p-3">
+            <div className="text-[11px] text-neutral-400">Pinned (Never Evicted)</div>
+            <div className="mt-1 text-sm font-semibold text-neutral-100">
               {fmtBytes(storage?.pinnedBytes || 0)} · {st?.p2pPinnedCount || 0} torrents
             </div>
           </div>
-          <div className="rounded-lg border border-slate-800 bg-slate-950/70 p-3">
-            <div className="text-[11px] text-slate-400">Untracked / Other</div>
-            <div className="mt-1 text-sm font-semibold text-slate-100">
+          <div className="rounded-lg border border-neutral-800 bg-neutral-950/70 p-3">
+            <div className="text-[11px] text-neutral-400">Untracked / Other</div>
+            <div className="mt-1 text-sm font-semibold text-neutral-100">
               {fmtBytes(storage?.untrackedBytes || 0)}
             </div>
           </div>
@@ -182,11 +182,11 @@ export function StoragePage() {
       </section>
 
       {/* Debrid Cache */}
-      <section className="rounded-xl border border-slate-800 bg-slate-900/80 p-4 space-y-4">
+      <section className="rounded-xl border border-neutral-800 bg-neutral-900/80 p-4 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h3 className="text-sm font-semibold text-slate-100">Debrid Cache (.cbr / .rar)</h3>
-            <p className="text-[11px] text-slate-400">
+            <h3 className="text-sm font-semibold text-neutral-100">Debrid Cache (.cbr / .rar)</h3>
+            <p className="text-[11px] text-neutral-400">
               Local archive cache under data/debrid (.cbz/.zip stream in memory) and availability cache
             </p>
           </div>
@@ -201,7 +201,7 @@ export function StoragePage() {
                 false,
               )
             }
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-slate-500 disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-700 bg-neutral-800 px-3 py-1.5 text-xs font-medium text-neutral-200 hover:border-neutral-500 disabled:opacity-50"
           >
             <Trash2 className="h-3.5 w-3.5" />
             Purge Debrid Cache
@@ -209,7 +209,7 @@ export function StoragePage() {
         </div>
 
         <div>
-          <div className="mb-1.5 flex items-center justify-between text-xs text-slate-300">
+          <div className="mb-1.5 flex items-center justify-between text-xs text-neutral-300">
             <span>Disk Usage</span>
             <span>
               {fmtBytes(debridUsed)} / {debridUnlimited ? "Unlimited" : fmtBytes(debridLimit)}
@@ -217,13 +217,13 @@ export function StoragePage() {
             </span>
           </div>
           {debridUnlimited ? (
-            <div className="rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-2 text-xs text-slate-400">
+            <div className="rounded-lg border border-neutral-800 bg-neutral-950/70 px-3 py-2 text-xs text-neutral-400">
               Automatic Debrid cache eviction is disabled.
             </div>
           ) : (
-            <div className="h-2 w-full overflow-hidden rounded-full bg-slate-950">
+            <div className="h-2 w-full overflow-hidden rounded-full bg-neutral-950">
               <div
-                className="h-full bg-indigo-500 transition-all"
+                className="h-full bg-brand-500 transition-all"
                 style={{ width: `${debridPct}%` }}
               />
             </div>
@@ -231,15 +231,15 @@ export function StoragePage() {
         </div>
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <div className="rounded-lg border border-slate-800 bg-slate-950/70 p-3">
-            <div className="text-[11px] text-slate-400">Cached Archives</div>
-            <div className="mt-1 text-sm font-semibold text-slate-100">
+          <div className="rounded-lg border border-neutral-800 bg-neutral-950/70 p-3">
+            <div className="text-[11px] text-neutral-400">Cached Archives</div>
+            <div className="mt-1 text-sm font-semibold text-neutral-100">
               {fmtBytes(debridUsed)}
             </div>
           </div>
-          <div className="rounded-lg border border-slate-800 bg-slate-950/70 p-3">
-            <div className="text-[11px] text-slate-400">Availability Cache Entries</div>
-            <div className="mt-1 text-sm font-semibold text-slate-100">
+          <div className="rounded-lg border border-neutral-800 bg-neutral-950/70 p-3">
+            <div className="text-[11px] text-neutral-400">Availability Cache Entries</div>
+            <div className="mt-1 text-sm font-semibold text-neutral-100">
               {st?.debridCacheCount || 0}
             </div>
           </div>
@@ -247,31 +247,31 @@ export function StoragePage() {
       </section>
 
       {/* SQLite Caches & Catalog Index */}
-      <section className="rounded-xl border border-slate-800 bg-slate-900/80 p-4 space-y-5">
+      <section className="rounded-xl border border-neutral-800 bg-neutral-900/80 p-4 space-y-5">
         <div>
-          <h3 className="text-sm font-semibold text-slate-100">
+          <h3 className="text-sm font-semibold text-neutral-100">
             SQLite Caches &amp; Catalog Index
           </h3>
-          <p className="text-[11px] text-slate-400">
+          <p className="text-[11px] text-neutral-400">
             Ephemeral query/metadata caches and persistent torrent catalog index
           </p>
         </div>
 
         {/* Ephemeral Caches */}
-        <div className="space-y-2.5 border-t border-slate-800/80 pt-4">
+        <div className="space-y-2.5 border-t border-neutral-800/80 pt-4">
           <div>
-            <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
+            <h4 className="text-xs font-semibold uppercase tracking-wider text-neutral-300">
               Ephemeral Caches
             </h4>
-            <p className="text-[11px] text-slate-500">
+            <p className="text-[11px] text-neutral-500">
               Cleared on purge and rebuilt automatically on demand
             </p>
           </div>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div className="flex items-center justify-between gap-3 rounded-lg border border-slate-800 bg-slate-950/70 p-3">
+            <div className="flex items-center justify-between gap-3 rounded-lg border border-neutral-800 bg-neutral-950/70 p-3">
               <div>
-                <div className="text-[11px] text-slate-400">Indexer Query Cache</div>
-                <div className="mt-1 text-base font-semibold text-slate-100">
+                <div className="text-[11px] text-neutral-400">Indexer Query Cache</div>
+                <div className="mt-1 text-base font-semibold text-neutral-100">
                   {st?.nyaaQueryCacheCount || 0}
                 </div>
               </div>
@@ -286,17 +286,17 @@ export function StoragePage() {
                     false,
                   )
                 }
-                className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs text-slate-200 hover:border-slate-500 disabled:opacity-50"
+                className="inline-flex items-center gap-1 rounded-md border border-neutral-700 bg-neutral-800 px-2.5 py-1 text-xs text-neutral-200 hover:border-neutral-500 disabled:opacity-50"
               >
                 <Trash2 className="h-3 w-3" />
                 Purge
               </button>
             </div>
 
-            <div className="flex items-center justify-between gap-3 rounded-lg border border-slate-800 bg-slate-950/70 p-3">
+            <div className="flex items-center justify-between gap-3 rounded-lg border border-neutral-800 bg-neutral-950/70 p-3">
               <div>
-                <div className="text-[11px] text-slate-400">AniList Metadata Cache</div>
-                <div className="mt-1 text-base font-semibold text-slate-100">
+                <div className="text-[11px] text-neutral-400">AniList Metadata Cache</div>
+                <div className="mt-1 text-base font-semibold text-neutral-100">
                   {st?.metadataCacheCount || 0}
                 </div>
               </div>
@@ -311,7 +311,7 @@ export function StoragePage() {
                     false,
                   )
                 }
-                className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs text-slate-200 hover:border-slate-500 disabled:opacity-50"
+                className="inline-flex items-center gap-1 rounded-md border border-neutral-700 bg-neutral-800 px-2.5 py-1 text-xs text-neutral-200 hover:border-neutral-500 disabled:opacity-50"
               >
                 <Trash2 className="h-3 w-3" />
                 Purge
@@ -321,12 +321,12 @@ export function StoragePage() {
         </div>
 
         {/* Persistent Catalog Index */}
-        <div className="space-y-2.5 border-t border-slate-800/80 pt-4">
+        <div className="space-y-2.5 border-t border-neutral-800/80 pt-4">
           <div>
-            <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
+            <h4 className="text-xs font-semibold uppercase tracking-wider text-neutral-300">
               Persistent Catalog Index
             </h4>
-            <p className="text-[11px] text-slate-500">
+            <p className="text-[11px] text-neutral-500">
               Stored torrent metadata and mappings (not cleared by cache purge)
             </p>
           </div>
@@ -339,10 +339,10 @@ export function StoragePage() {
             ].map(([label, value]) => (
               <div
                 key={String(label)}
-                className="rounded-lg border border-slate-800 bg-slate-950/70 p-3"
+                className="rounded-lg border border-neutral-800 bg-neutral-950/70 p-3"
               >
-                <div className="text-[11px] text-slate-400">{label}</div>
-                <div className="mt-1 text-base font-semibold text-slate-100">{value}</div>
+                <div className="text-[11px] text-neutral-400">{label}</div>
+                <div className="mt-1 text-base font-semibold text-neutral-100">{value}</div>
               </div>
             ))}
           </div>

@@ -194,7 +194,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                 ? "border-red-500/50 bg-red-950/90 text-red-200"
                 : t.tone === "success"
                   ? "border-emerald-500/50 bg-emerald-950/90 text-emerald-200"
-                  : "border-indigo-500/40 bg-slate-900/95 text-slate-100"
+                  : "border-brand-500/40 bg-neutral-900/95 text-neutral-100"
             }`}
           >
             {t.message}
@@ -216,14 +216,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
               saveToken(tokenDraft);
               notify("Access token updated", "success");
             }}
-            className="w-full max-w-md rounded-xl border border-slate-700 bg-slate-900 p-5 shadow-2xl"
+            className="w-full max-w-md rounded-xl border border-neutral-700 bg-neutral-900 p-5 shadow-2xl"
           >
-            <h3 className="text-base font-semibold text-slate-100">
+            <h3 className="text-base font-semibold text-neutral-100">
               {authRequired ? "Admin Authentication Required" : "Admin / Access Token"}
             </h3>
-            <p className="mt-1 text-xs text-slate-400">
-              Enter your <code className="text-indigo-300">KOMABOX_ADMIN_KEY</code> (or{" "}
-              <code className="text-indigo-300">KOMABOX_ACCESS_TOKEN</code> if no admin key is set;
+            <p className="mt-1 text-xs text-neutral-400">
+              Enter your <code className="text-brand-300">KOMABOX_ADMIN_KEY</code> (or{" "}
+              <code className="text-brand-300">KOMABOX_ACCESS_TOKEN</code> if no admin key is set;
               leave blank to clear).
             </p>
             <input
@@ -232,19 +232,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
               value={tokenDraft}
               onChange={(e) => setTokenDraft(e.target.value)}
               placeholder="Bearer token..."
-              className="mt-3 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-indigo-500"
+              className="mt-3 w-full rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100 outline-none focus:border-brand-500"
             />
             <div className="mt-4 flex justify-end gap-2">
               <button
                 type="button"
                 onClick={() => setTokenModalOpen(false)}
-                className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-sm text-slate-200 hover:bg-slate-700"
+                className="rounded-lg border border-neutral-700 bg-neutral-800 px-3 py-1.5 text-sm text-neutral-200 hover:bg-neutral-700"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                className="rounded-lg bg-indigo-600 px-3.5 py-1.5 text-sm font-medium text-white hover:bg-indigo-500"
+                className="rounded-lg bg-brand-600 px-3.5 py-1.5 text-sm font-medium text-white hover:bg-brand-500"
               >
                 Save Token
               </button>
@@ -264,16 +264,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           <div
             role="dialog"
             aria-modal="true"
-            className="w-full max-w-md rounded-xl border border-slate-700 bg-slate-900 p-5 shadow-2xl"
+            className="w-full max-w-md rounded-xl border border-neutral-700 bg-neutral-900 p-5 shadow-2xl"
           >
-            <h3 className="text-base font-semibold text-slate-100">{confirmState.opts.title}</h3>
-            <p className="mt-2 text-sm text-slate-300">{confirmState.opts.message}</p>
+            <h3 className="text-base font-semibold text-neutral-100">{confirmState.opts.title}</h3>
+            <p className="mt-2 text-sm text-neutral-300">{confirmState.opts.message}</p>
             <div className="mt-4 flex justify-end gap-2">
               <button
                 ref={confirmCancelRef}
                 type="button"
                 onClick={() => closeConfirm(false)}
-                className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-sm text-slate-200 hover:bg-slate-700"
+                className="rounded-lg border border-neutral-700 bg-neutral-800 px-3 py-1.5 text-sm text-neutral-200 hover:bg-neutral-700"
               >
                 Cancel
               </button>
@@ -284,7 +284,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                 className={`rounded-lg px-3.5 py-1.5 text-sm font-medium text-white ${
                   confirmState.opts.danger
                     ? "bg-red-600 hover:bg-red-500"
-                    : "bg-indigo-600 hover:bg-indigo-500"
+                    : "bg-brand-600 hover:bg-brand-500"
                 }`}
               >
                 {confirmState.opts.confirmLabel || "Confirm"}

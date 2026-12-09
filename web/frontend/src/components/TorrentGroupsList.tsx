@@ -50,16 +50,16 @@ export function TorrentSortSelect({
   onChange: (value: TorrentSortBy) => void;
 }) {
   return (
-    <label className="inline-flex items-center gap-1.5 rounded-md border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs">
-      <span className="text-slate-400">Sort</span>
+    <label className="inline-flex items-center gap-1.5 rounded-md border border-neutral-700 bg-neutral-950 px-2.5 py-1 text-xs">
+      <span className="text-neutral-400">Sort</span>
       <select
         value={value}
         onChange={(e) => onChange(e.target.value as TorrentSortBy)}
         aria-label="Sort torrents"
-        className="bg-transparent text-slate-200 outline-none"
+        className="bg-transparent text-neutral-200 outline-none"
       >
         {TORRENT_SORT_OPTIONS.map((opt) => (
-          <option key={opt.value} value={opt.value} className="bg-slate-900 text-slate-200">
+          <option key={opt.value} value={opt.value} className="bg-neutral-900 text-neutral-200">
             {opt.label}
           </option>
         ))}
@@ -185,18 +185,18 @@ function ReleaseRow({ item, isHighlighted, highlightedRef, renderFileActions }: 
       ref={isHighlighted ? highlightedRef : undefined}
       className={`rounded-lg border px-2.5 py-2 ${
         isHighlighted
-          ? "border-indigo-400/80 bg-indigo-950/50 ring-1 ring-indigo-400/50"
-          : "border-slate-800/90 bg-slate-900/70"
+          ? "border-brand-400/80 bg-brand-950/50 ring-1 ring-brand-400/50"
+          : "border-neutral-800/90 bg-neutral-900/70"
       }`}
     >
       <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0 flex-1 space-y-0.5">
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className="mr-0.5 break-words text-xs font-semibold text-slate-100">
+            <span className="mr-0.5 break-words text-xs font-semibold text-neutral-100">
               {item.title}
             </span>
             {isHighlighted && (
-              <span className="rounded-full bg-indigo-500 px-2 py-0.5 text-[10px] font-semibold text-white">
+              <span className="rounded-full bg-brand-500 px-2 py-0.5 text-[10px] font-semibold text-white">
                 Highlighted Release
               </span>
             )}
@@ -212,30 +212,30 @@ function ReleaseRow({ item, isHighlighted, highlightedRef, renderFileActions }: 
               </span>
             )}
             {hasVol && (
-              <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[10px] text-slate-300">
+              <span className="rounded-full bg-neutral-800 px-2 py-0.5 text-[10px] text-neutral-300">
                 Vol. {item.volume || item.volumeNumber}
               </span>
             )}
             {hasCh && (
-              <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[10px] text-slate-300">
+              <span className="rounded-full bg-neutral-800 px-2 py-0.5 text-[10px] text-neutral-300">
                 Ch. {item.chapter || item.chapterNumber}
               </span>
             )}
             {item.group && (
-              <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[10px] text-slate-300">
+              <span className="rounded-full bg-neutral-800 px-2 py-0.5 text-[10px] text-neutral-300">
                 {item.group}
               </span>
             )}
             {item.format && (
-              <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[10px] uppercase text-slate-300">
+              <span className="rounded-full bg-neutral-800 px-2 py-0.5 text-[10px] uppercase text-neutral-300">
                 {item.format}
               </span>
             )}
-            <span className="text-[11px] text-slate-400">{fmtBytes(item.size)}</span>
+            <span className="text-[11px] text-neutral-400">{fmtBytes(item.size)}</span>
           </div>
 
           {item.filePath && (
-            <div className="[overflow-wrap:anywhere] font-mono text-[11px] text-slate-400">
+            <div className="[overflow-wrap:anywhere] font-mono text-[11px] text-neutral-400">
               {item.filePath}
             </div>
           )}
@@ -247,7 +247,7 @@ function ReleaseRow({ item, isHighlighted, highlightedRef, renderFileActions }: 
       </div>
 
       {item.availability === "downloading" && itemPct !== null && (
-        <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+        <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-neutral-800">
           <div
             className="h-full bg-sky-500 transition-all"
             style={{ width: `${itemPct}%` }}
@@ -288,7 +288,7 @@ export function ReleaseFilesList({
 
   if (releases.length === 0) {
     return (
-      <div className="rounded-lg border border-dashed border-slate-800 p-6 text-center text-sm text-slate-400">
+      <div className="rounded-lg border border-dashed border-neutral-800 p-6 text-center text-sm text-neutral-400">
         {emptyMessage}
       </div>
     );
@@ -345,7 +345,7 @@ export function TorrentGroupsList({
 
   if (groups.length === 0) {
     return (
-      <div className="rounded-lg border border-dashed border-slate-800 p-6 text-center text-sm text-slate-400">
+      <div className="rounded-lg border border-dashed border-neutral-800 p-6 text-center text-sm text-neutral-400">
         {emptyMessage}
       </div>
     );
@@ -365,19 +365,19 @@ export function TorrentGroupsList({
             key={g.key}
             className={`rounded-xl border p-4 transition-colors ${
               g.hasHighlighted
-                ? "border-indigo-500/70 bg-indigo-950/20 ring-1 ring-indigo-500/40"
-                : "border-slate-800 bg-slate-950/70"
+                ? "border-brand-500/70 bg-brand-950/20 ring-1 ring-brand-500/40"
+                : "border-neutral-800 bg-neutral-950/70"
             }`}
           >
             <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
               <div className="min-w-0 flex-1 space-y-2">
-                <div className="break-words text-sm font-semibold text-slate-100">
+                <div className="break-words text-sm font-semibold text-neutral-100">
                   {g.torrentTitle}
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1.5">
                   {g.hasHighlighted && (
-                    <span className="rounded-full border border-indigo-400/50 bg-indigo-500/25 px-2 py-0.5 text-[11px] font-medium text-indigo-200">
+                    <span className="rounded-full border border-brand-400/50 bg-brand-500/25 px-2 py-0.5 text-[11px] font-medium text-brand-200">
                       Selected Chapter Torrent
                     </span>
                   )}
@@ -392,16 +392,16 @@ export function TorrentGroupsList({
                         : ""}
                   </span>
                   {g.category && (
-                    <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[11px] text-slate-300">
+                    <span className="rounded-full bg-neutral-800 px-2 py-0.5 text-[11px] text-neutral-300">
                       {fmtCategory(g.category)}
                     </span>
                   )}
-                  <span className="rounded-full bg-slate-800 px-2 py-0.5 text-[11px] text-slate-300">
+                  <span className="rounded-full bg-neutral-800 px-2 py-0.5 text-[11px] text-neutral-300">
                     {g.items.length} {g.items.length === 1 ? "File" : "Files"}
                   </span>
                 </div>
 
-                <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-slate-400">
+                <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-neutral-400">
                   <span>Size: {fmtBytes(g.torrentSize)}</span>
                   <span className="text-emerald-300">Seeds {g.seeders}</span>
                   <span className="text-sky-300">Leech {g.leechers}</span>
@@ -411,7 +411,7 @@ export function TorrentGroupsList({
                 </div>
 
                 {g.infoHash && (
-                  <div className="hidden break-all font-mono text-[11px] text-slate-400 sm:block">
+                  <div className="hidden break-all font-mono text-[11px] text-neutral-400 sm:block">
                     InfoHash: {g.infoHash}
                   </div>
                 )}
@@ -423,7 +423,7 @@ export function TorrentGroupsList({
                     href={`${nyaaBaseUrl}/view/${g.nyaaId}`}
                     target="_blank"
                     rel="noreferrer"
-                    className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs text-slate-200 hover:border-slate-500"
+                    className="inline-flex items-center gap-1 rounded-lg border border-neutral-700 bg-neutral-800 px-2.5 py-1.5 text-xs text-neutral-200 hover:border-neutral-500"
                   >
                     <ExternalLink className="h-3.5 w-3.5" />
                     Indexer
@@ -434,7 +434,7 @@ export function TorrentGroupsList({
                   onClick={() =>
                     setExpandedKeys((prev) => ({ ...prev, [g.key]: !isExpanded }))
                   }
-                  className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-200 hover:border-slate-500"
+                  className="inline-flex items-center gap-1 rounded-lg border border-neutral-700 bg-neutral-900 px-2.5 py-1.5 text-xs text-neutral-200 hover:border-neutral-500"
                 >
                   {isExpanded ? (
                     <>
@@ -452,13 +452,13 @@ export function TorrentGroupsList({
             </div>
 
             {g.availability === "downloading" && pct !== null && (
-              <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+              <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-neutral-800">
                 <div className="h-full bg-sky-500 transition-all" style={{ width: `${pct}%` }} />
               </div>
             )}
 
             {isExpanded && (
-              <div className="mt-2.5 space-y-1.5 border-t border-slate-800/80 pt-2.5">
+              <div className="mt-2.5 space-y-1.5 border-t border-neutral-800/80 pt-2.5">
                 {g.items.map((item) => (
                   <ReleaseRow
                     key={item.releaseToken}

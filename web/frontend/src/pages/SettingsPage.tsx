@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Copy, ExternalLink, Save } from "lucide-react";
 import { useApp } from "../context/AppContext";
 import { apiJSON } from "../lib/api";
+import { copyToClipboard } from "../lib/clipboard";
 import { formatRepoLabel, getRepoDirectAdd } from "../lib/repos";
 import type { AdminSettings } from "../types/api";
 
@@ -178,8 +179,11 @@ export function SettingsPage() {
                   <button
                     type="button"
                     onClick={async () => {
-                      await navigator.clipboard.writeText(url);
-                      notify(`Copied ${label} repo URL`, "success");
+                      const ok = await copyToClipboard(url);
+                      notify(
+                        ok ? `Copied ${label} repo URL` : "Failed to copy to clipboard",
+                        ok ? "success" : "error",
+                      );
                     }}
                     className="inline-flex items-center gap-1 rounded-md border border-neutral-700 bg-neutral-800 px-2.5 py-1 text-xs text-neutral-200 hover:border-neutral-500"
                   >

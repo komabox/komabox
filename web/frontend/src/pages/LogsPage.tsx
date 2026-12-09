@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { useApp } from "../context/AppContext";
 import { apiFetch, apiJSON } from "../lib/api";
+import { copyToClipboard } from "../lib/clipboard";
 import { fmtBytes } from "../lib/format";
 import type { LogEntry, LogStatusConfig, LogsQueryResult } from "../types/api";
 
@@ -985,8 +986,8 @@ export function LogsPage() {
                               <button
                                 type="button"
                                 onClick={async () => {
-                                  await navigator.clipboard.writeText(formatEntryPlainLine(entry));
-                                  notify("Copied log line", "success");
+                                  const ok = await copyToClipboard(formatEntryPlainLine(entry));
+                                  notify(ok ? "Copied log line" : "Failed to copy to clipboard", ok ? "success" : "error");
                                 }}
                                 className="inline-flex items-center gap-1 rounded border border-neutral-700 bg-neutral-800 px-2 py-0.5 text-neutral-200 hover:border-neutral-500"
                               >
@@ -995,8 +996,11 @@ export function LogsPage() {
                               <button
                                 type="button"
                                 onClick={async () => {
-                                  await navigator.clipboard.writeText(JSON.stringify(entry, null, 2));
-                                  notify("Copied JSON entry", "success");
+                                  const ok = await copyToClipboard(JSON.stringify(entry, null, 2));
+                                  notify(
+                                    ok ? "Copied JSON entry" : "Failed to copy to clipboard",
+                                    ok ? "success" : "error",
+                                  );
                                 }}
                                 className="inline-flex items-center gap-1 rounded border border-neutral-700 bg-neutral-800 px-2 py-0.5 text-neutral-200 hover:border-neutral-500"
                               >

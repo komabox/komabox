@@ -6,6 +6,7 @@ import { useSearchParams } from "react-router-dom";
 import { Copy, Play } from "lucide-react";
 import { useApp } from "../context/AppContext";
 import { apiRaw, type RawResponseResult } from "../lib/api";
+import { copyToClipboard } from "../lib/clipboard";
 import { fmtBytes } from "../lib/format";
 
 type EndpointKey =
@@ -321,8 +322,8 @@ export function ExplorerPage() {
               <button
                 type="button"
                 onClick={async () => {
-                  await navigator.clipboard.writeText(fullUrl);
-                  notify("Copied URL", "success");
+                  const ok = await copyToClipboard(fullUrl);
+                  notify(ok ? "Copied URL" : "Failed to copy to clipboard", ok ? "success" : "error");
                 }}
                 className="inline-flex items-center gap-1 rounded border border-neutral-700 bg-neutral-800 px-2 py-0.5 text-[11px] text-neutral-200"
               >
@@ -331,8 +332,8 @@ export function ExplorerPage() {
               <button
                 type="button"
                 onClick={async () => {
-                  await navigator.clipboard.writeText(curlCmd);
-                  notify("Copied cURL", "success");
+                  const ok = await copyToClipboard(curlCmd);
+                  notify(ok ? "Copied cURL" : "Failed to copy to clipboard", ok ? "success" : "error");
                 }}
                 className="inline-flex items-center gap-1 rounded border border-neutral-700 bg-neutral-800 px-2 py-0.5 text-[11px] text-neutral-200"
               >
@@ -373,8 +374,8 @@ export function ExplorerPage() {
             <button
               type="button"
               onClick={async () => {
-                await navigator.clipboard.writeText(response.bodyText || "");
-                notify("Copied response body", "success");
+                const ok = await copyToClipboard(response.bodyText || "");
+                notify(ok ? "Copied response body" : "Failed to copy to clipboard", ok ? "success" : "error");
               }}
               className="inline-flex items-center gap-1 rounded border border-neutral-700 bg-neutral-800 px-2.5 py-1 text-xs text-neutral-200"
             >

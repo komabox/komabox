@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { useApp } from "../context/AppContext";
 import { apiJSON } from "../lib/api";
+import { copyToClipboard } from "../lib/clipboard";
 import { fmtProviderName, fmtRate, fmtTransferState, streamPageUrl } from "../lib/format";
 import type { PageInfo, PagesResult } from "../types/api";
 
@@ -518,8 +519,8 @@ export function ReaderPage() {
           <button
             type="button"
             onClick={async () => {
-              await navigator.clipboard.writeText(decodedToken);
-              notify("Copied releaseToken", "success");
+              const ok = await copyToClipboard(decodedToken);
+              notify(ok ? "Copied releaseToken" : "Failed to copy to clipboard", ok ? "success" : "error");
             }}
             className="inline-flex items-center gap-1 rounded-md border border-neutral-700 bg-neutral-800 px-2.5 py-1 text-xs text-neutral-200 hover:border-neutral-500"
           >

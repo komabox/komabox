@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { useApp } from "../context/AppContext";
 import { apiJSON } from "../lib/api";
+import { copyToClipboard } from "../lib/clipboard";
 import { fmtBytes, fmtDate, fmtDuration, fmtProviderName, fmtRate, fmtTransferState } from "../lib/format";
 import { formatRepoLabel, getRepoDirectAdd } from "../lib/repos";
 import type { BrowseResult, DownloadsResponse, P2PDownload, SeriesSummary } from "../types/api";
@@ -198,12 +199,8 @@ export function HomePage() {
   };
 
   const copyText = async (value: string, label: string) => {
-    try {
-      await navigator.clipboard.writeText(value);
-      notify(`Copied ${label} repo URL`, "success");
-    } catch {
-      notify("Failed to copy to clipboard", "error");
-    }
+    const ok = await copyToClipboard(value);
+    notify(ok ? `Copied ${label} repo URL` : "Failed to copy to clipboard", ok ? "success" : "error");
   };
 
   return (

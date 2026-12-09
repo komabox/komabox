@@ -30,7 +30,7 @@ func Handler() http.Handler {
 		}
 
 		reqPath := r.URL.Path
-		if strings.HasPrefix(reqPath, "/api/") || strings.HasPrefix(reqPath, "/admin/") || strings.HasPrefix(reqPath, "/repo/") {
+		if strings.HasPrefix(reqPath, "/api/") || strings.HasPrefix(reqPath, "/admin/api/") || strings.HasPrefix(reqPath, "/repo/") {
 			http.NotFound(w, r)
 			return
 		}

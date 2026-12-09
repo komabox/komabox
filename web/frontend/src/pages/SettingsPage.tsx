@@ -182,7 +182,7 @@ export function SettingsPage() {
       {/* Runtime Configuration */}
       <form
         onSubmit={handleSave}
-        className="rounded-xl border border-slate-800 bg-slate-900/80 p-4 space-y-4"
+        className="rounded-xl border border-slate-800 bg-slate-900/80 p-4 space-y-5"
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-sm font-semibold text-slate-100">Runtime Configuration</h3>
@@ -207,228 +207,291 @@ export function SettingsPage() {
           </div>
         </div>
 
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          <label className="flex flex-col gap-1 text-xs text-slate-400">
-            Indexer Mirror URL
-            <input
-              type="text"
-              value={form.nyaaUrl}
-              onChange={(e) => setForm({ ...form, nyaaUrl: e.target.value })}
-              placeholder="https://your-indexer.example"
-              className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-indigo-500"
-            />
-          </label>
+        {/* Indexer & Browse */}
+        <section className="space-y-3 border-t border-slate-800/80 pt-4">
+          <div>
+            <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
+              Indexer &amp; Browse
+            </h4>
+            <p className="text-[11px] text-slate-500">
+              Upstream mirror and default catalog ordering
+            </p>
+          </div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            <label className="flex flex-col gap-1 text-xs text-slate-400">
+              Indexer Mirror URL
+              <input
+                type="text"
+                value={form.nyaaUrl}
+                onChange={(e) => setForm({ ...form, nyaaUrl: e.target.value })}
+                placeholder="https://your-indexer.example"
+                className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-indigo-500"
+              />
+            </label>
 
-          <label className="flex flex-col gap-1 text-xs text-slate-400">
-            Default Uncached Policy
-            <select
-              value={form.defaultUncachedPolicy}
-              onChange={(e) => setForm({ ...form, defaultUncachedPolicy: e.target.value })}
-              className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-indigo-500"
-            >
-              <option value="p2p">P2P Fallback</option>
-              <option value="debrid">Debrid-Only</option>
-              <option value="hide">Hide Uncached</option>
-            </select>
-          </label>
+            <label className="flex flex-col gap-1 text-xs text-slate-400">
+              Home
+              <select
+                value={form.defaultBrowseOrder}
+                onChange={(e) => setForm({ ...form, defaultBrowseOrder: e.target.value })}
+                className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-indigo-500"
+              >
+                <option value="seeders">Popular First (Seeders)</option>
+                <option value="latest">Latest First</option>
+              </select>
+            </label>
 
-          <label className="flex flex-col gap-1 text-xs text-slate-400">
-            Home
-            <select
-              value={form.defaultBrowseOrder}
-              onChange={(e) => setForm({ ...form, defaultBrowseOrder: e.target.value })}
-              className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-indigo-500"
-            >
-              <option value="seeders">Popular First (Seeders)</option>
-              <option value="latest">Latest First</option>
-            </select>
-          </label>
+            <label className="flex flex-col gap-1 text-xs text-slate-400">
+              Default Category
+              <select
+                value={form.defaultCategory}
+                onChange={(e) => setForm({ ...form, defaultCategory: e.target.value })}
+                className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-indigo-500"
+              >
+                <option value="3_1">English</option>
+                <option value="3_0">All Literature</option>
+                <option value="3_2">Non-English</option>
+                <option value="3_3">Raw</option>
+              </select>
+            </label>
+          </div>
+        </section>
 
-          <label className="flex flex-col gap-1 text-xs text-slate-400">
-            Default Category
-            <select
-              value={form.defaultCategory}
-              onChange={(e) => setForm({ ...form, defaultCategory: e.target.value })}
-              className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-indigo-500"
-            >
-              <option value="3_1">English</option>
-              <option value="3_0">All Literature</option>
-              <option value="3_2">Non-English</option>
-              <option value="3_3">Raw</option>
-            </select>
-          </label>
+        {/* Streaming & Client Filtering */}
+        <section className="space-y-3 border-t border-slate-800/80 pt-4">
+          <div>
+            <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
+              Streaming &amp; Client Filtering
+            </h4>
+            <p className="text-[11px] text-slate-500">
+              Uncached fallback behavior and release visibility for client extensions
+            </p>
+          </div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <label className="flex flex-col gap-1 text-xs text-slate-400">
+              Default Uncached Policy
+              <select
+                value={form.defaultUncachedPolicy}
+                onChange={(e) => setForm({ ...form, defaultUncachedPolicy: e.target.value })}
+                className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-indigo-500"
+              >
+                <option value="p2p">P2P Fallback</option>
+                <option value="debrid">Debrid-Only</option>
+                <option value="hide">Hide Uncached</option>
+              </select>
+            </label>
 
-          <label className="flex flex-col gap-1 text-xs text-slate-400">
-            Storage Limit (GiB, 0 = unlimited)
-            <input
-              type="number"
-              step="0.5"
-              min="0"
-              value={form.storageLimitGiB}
-              onChange={(e) => setForm({ ...form, storageLimitGiB: e.target.value })}
-              className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-indigo-500"
-            />
-            <span className="text-[11px] text-slate-500">
-              Counts unpinned torrent files only; pinned torrents are never auto-deleted.
-            </span>
-          </label>
-
-          <label className="flex flex-col gap-1 text-xs text-slate-400">
-            Debrid Cache Limit (GiB, 0 = unlimited)
-            <input
-              type="number"
-              step="0.5"
-              min="0"
-              value={form.debridCacheLimitGiB}
-              onChange={(e) => setForm({ ...form, debridCacheLimitGiB: e.target.value })}
-              className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-indigo-500"
-            />
-            <span className="text-[11px] text-slate-500">
-              For .cbr and .rar downloads under data/debrid (.cbz/.zip stream in memory); re-downloadable.
-            </span>
-          </label>
-
-          <label className="flex flex-col gap-1 text-xs text-slate-400">
-            Seed Ratio (0 = unlimited)
-            <input
-              type="number"
-              step="0.1"
-              min="0"
-              value={form.p2pSeedRatio}
-              onChange={(e) => setForm({ ...form, p2pSeedRatio: e.target.value })}
-              className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-indigo-500"
-            />
-          </label>
-
-          <label className="flex flex-col gap-1 text-xs text-slate-400">
-            Max Seed Hours (0 = unlimited)
-            <input
-              type="number"
-              step="1"
-              min="0"
-              value={form.p2pSeedMaxHours}
-              onChange={(e) => setForm({ ...form, p2pSeedMaxHours: e.target.value })}
-              className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-indigo-500"
-            />
-          </label>
-
-          <label className="flex flex-col gap-1 text-xs text-slate-400">
-            Max Upload Rate (KiB/s, 0 = unlimited)
-            <input
-              type="number"
-              step="64"
-              min="0"
-              value={form.p2pMaxUploadKiB}
-              onChange={(e) => setForm({ ...form, p2pMaxUploadKiB: e.target.value })}
-              className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-indigo-500"
-            />
-          </label>
-
-          <label className="flex flex-col gap-1 text-xs text-slate-400">
-            Max Download Rate (KiB/s, 0 = unlimited)
-            <input
-              type="number"
-              step="64"
-              min="0"
-              value={form.p2pMaxDownloadKiB}
-              onChange={(e) => setForm({ ...form, p2pMaxDownloadKiB: e.target.value })}
-              className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-indigo-500"
-            />
-          </label>
-
-          <div className="flex flex-col gap-1 text-xs text-slate-400">
-            Admin Key (KOMABOX_ADMIN_KEY)
-            <div className="flex items-center justify-between rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-2 text-sm">
-              <span className={meta?.hasAdminKey ? "text-emerald-300" : "text-slate-400"}>
-                {meta?.hasAdminKey ? "Enabled via environment" : "Not set (falls back to access token)"}
+            <label className="flex flex-col gap-1 text-xs text-slate-400">
+              Hide Uncached Torrents (Client App)
+              <span className="flex items-center justify-between rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100">
+                <span>
+                  {form.hideUncachedTorrents
+                    ? "Hidden from client apps"
+                    : "Shown in client apps"}
+                </span>
+                <input
+                  type="checkbox"
+                  checked={form.hideUncachedTorrents}
+                  onChange={(e) => setForm({ ...form, hideUncachedTorrents: e.target.checked })}
+                  className="h-4 w-4 rounded border-slate-600 bg-slate-900 text-indigo-500"
+                />
               </span>
-              <span className="text-[11px] text-slate-500">Set in .env</span>
+              <span className="text-[11px] text-slate-500">
+                Only hides uncached torrents with 0 seeds in client apps; still shown in Admin/Web UI.
+              </span>
+            </label>
+
+            <label className="flex flex-col gap-1 text-xs text-slate-400">
+              Deduplicate Volumes
+              <span className="flex items-center justify-between rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100">
+                <span>
+                  {form.dedupVolumes
+                    ? "Highest-seeded volume only"
+                    : "Show all duplicate volumes"}
+                </span>
+                <input
+                  type="checkbox"
+                  checked={form.dedupVolumes}
+                  onChange={(e) => setForm({ ...form, dedupVolumes: e.target.checked })}
+                  className="h-4 w-4 rounded border-slate-600 bg-slate-900 text-indigo-500"
+                />
+              </span>
+              <span className="text-[11px] text-slate-500">
+                When multiple torrents contain the same volume, only show the one with the highest seeds.
+              </span>
+            </label>
+
+            <label className="flex flex-col gap-1 text-xs text-slate-400">
+              Hide Chapters (Client App)
+              <span className="flex items-center justify-between rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100">
+                <span>
+                  {form.hideChapters
+                    ? "Hidden from client apps"
+                    : "Shown in client apps"}
+                </span>
+                <input
+                  type="checkbox"
+                  checked={form.hideChapters}
+                  onChange={(e) => setForm({ ...form, hideChapters: e.target.checked })}
+                  className="h-4 w-4 rounded border-slate-600 bg-slate-900 text-indigo-500"
+                />
+              </span>
+              <span className="text-[11px] text-slate-500">
+                Only hides individual chapter releases in client apps; still shown in Admin/Web UI.
+              </span>
+            </label>
+          </div>
+        </section>
+
+        {/* Storage & Cache */}
+        <section className="space-y-3 border-t border-slate-800/80 pt-4">
+          <div>
+            <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
+              Storage &amp; Cache
+            </h4>
+            <p className="text-[11px] text-slate-500">
+              Disk eviction budgets and query cache controls
+            </p>
+          </div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            <label className="flex flex-col gap-1 text-xs text-slate-400">
+              Storage Limit (GiB, 0 = unlimited)
+              <input
+                type="number"
+                step="0.5"
+                min="0"
+                value={form.storageLimitGiB}
+                onChange={(e) => setForm({ ...form, storageLimitGiB: e.target.value })}
+                className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-indigo-500"
+              />
+              <span className="text-[11px] text-slate-500">
+                Counts unpinned torrent files only; pinned torrents are never auto-deleted.
+              </span>
+            </label>
+
+            <label className="flex flex-col gap-1 text-xs text-slate-400">
+              Debrid Cache Limit (GiB, 0 = unlimited)
+              <input
+                type="number"
+                step="0.5"
+                min="0"
+                value={form.debridCacheLimitGiB}
+                onChange={(e) => setForm({ ...form, debridCacheLimitGiB: e.target.value })}
+                className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-indigo-500"
+              />
+              <span className="text-[11px] text-slate-500">
+                For .cbr and .rar downloads under data/debrid (.cbz/.zip stream in memory); re-downloadable.
+              </span>
+            </label>
+
+            <label className="flex flex-col gap-1 text-xs text-slate-400">
+              Cache Bypass Mode (Testing)
+              <span className="flex items-center justify-between rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100">
+                <span>{form.cacheBypass ? "Bypassing query/metadata caches" : "Caches enabled"}</span>
+                <input
+                  type="checkbox"
+                  checked={form.cacheBypass}
+                  onChange={(e) => setForm({ ...form, cacheBypass: e.target.checked })}
+                  className="h-4 w-4 rounded border-slate-600 bg-slate-900 text-indigo-500"
+                />
+              </span>
+            </label>
+          </div>
+        </section>
+
+        {/* P2P & Seeding */}
+        <section className="space-y-3 border-t border-slate-800/80 pt-4">
+          <div>
+            <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
+              P2P &amp; Seeding
+            </h4>
+            <p className="text-[11px] text-slate-500">
+              Global BitTorrent seeding limits and bandwidth caps
+            </p>
+          </div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <label className="flex flex-col gap-1 text-xs text-slate-400">
+              Seed Ratio (0 = unlimited)
+              <input
+                type="number"
+                step="0.1"
+                min="0"
+                value={form.p2pSeedRatio}
+                onChange={(e) => setForm({ ...form, p2pSeedRatio: e.target.value })}
+                className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-indigo-500"
+              />
+            </label>
+
+            <label className="flex flex-col gap-1 text-xs text-slate-400">
+              Max Seed Hours (0 = unlimited)
+              <input
+                type="number"
+                step="1"
+                min="0"
+                value={form.p2pSeedMaxHours}
+                onChange={(e) => setForm({ ...form, p2pSeedMaxHours: e.target.value })}
+                className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-indigo-500"
+              />
+            </label>
+
+            <label className="flex flex-col gap-1 text-xs text-slate-400">
+              Max Upload Rate (KiB/s, 0 = unlimited)
+              <input
+                type="number"
+                step="64"
+                min="0"
+                value={form.p2pMaxUploadKiB}
+                onChange={(e) => setForm({ ...form, p2pMaxUploadKiB: e.target.value })}
+                className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-indigo-500"
+              />
+            </label>
+
+            <label className="flex flex-col gap-1 text-xs text-slate-400">
+              Max Download Rate (KiB/s, 0 = unlimited)
+              <input
+                type="number"
+                step="64"
+                min="0"
+                value={form.p2pMaxDownloadKiB}
+                onChange={(e) => setForm({ ...form, p2pMaxDownloadKiB: e.target.value })}
+                className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-indigo-500"
+              />
+            </label>
+          </div>
+        </section>
+
+        {/* Authentication */}
+        <section className="space-y-3 border-t border-slate-800/80 pt-4">
+          <div>
+            <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
+              Authentication
+            </h4>
+            <p className="text-[11px] text-slate-500">
+              Read-only status configured via environment variables
+            </p>
+          </div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="flex flex-col gap-1 text-xs text-slate-400">
+              Admin Key (KOMABOX_ADMIN_KEY)
+              <div className="flex items-center justify-between rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-2 text-sm">
+                <span className={meta?.hasAdminKey ? "text-emerald-300" : "text-slate-400"}>
+                  {meta?.hasAdminKey ? "Enabled via environment" : "Not set (falls back to access token)"}
+                </span>
+                <span className="text-[11px] text-slate-500">Set in .env</span>
+              </div>
+            </div>
+
+            <div className="flex flex-col gap-1 text-xs text-slate-400">
+              Client Access Token (KOMABOX_ACCESS_TOKEN)
+              <div className="flex items-center justify-between rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-2 text-sm">
+                <span className={meta?.hasApiToken ? "text-emerald-300" : "text-slate-400"}>
+                  {meta?.hasApiToken ? "Enabled via environment" : "Disabled (open access)"}
+                </span>
+                <span className="text-[11px] text-slate-500">Set in .env</span>
+              </div>
             </div>
           </div>
-
-          <div className="flex flex-col gap-1 text-xs text-slate-400">
-            Client Access Token (KOMABOX_ACCESS_TOKEN)
-            <div className="flex items-center justify-between rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-2 text-sm">
-              <span className={meta?.hasApiToken ? "text-emerald-300" : "text-slate-400"}>
-                {meta?.hasApiToken ? "Enabled via environment" : "Disabled (open access)"}
-              </span>
-              <span className="text-[11px] text-slate-500">Set in .env</span>
-            </div>
-          </div>
-
-          <label className="flex flex-col gap-1 text-xs text-slate-400">
-            Hide Uncached Torrents (Client App)
-            <span className="flex items-center justify-between rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100">
-              <span>
-                {form.hideUncachedTorrents
-                  ? "Hidden from client apps"
-                  : "Shown in client apps"}
-              </span>
-              <input
-                type="checkbox"
-                checked={form.hideUncachedTorrents}
-                onChange={(e) => setForm({ ...form, hideUncachedTorrents: e.target.checked })}
-                className="h-4 w-4 rounded border-slate-600 bg-slate-900 text-indigo-500"
-              />
-            </span>
-            <span className="text-[11px] text-slate-500">
-              Only hides uncached torrents with 0 seeds in client apps; still shown in Admin/Web UI.
-            </span>
-          </label>
-
-          <label className="flex flex-col gap-1 text-xs text-slate-400">
-            Deduplicate Volumes
-            <span className="flex items-center justify-between rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100">
-              <span>
-                {form.dedupVolumes
-                  ? "Highest-seeded volume only"
-                  : "Show all duplicate volumes"}
-              </span>
-              <input
-                type="checkbox"
-                checked={form.dedupVolumes}
-                onChange={(e) => setForm({ ...form, dedupVolumes: e.target.checked })}
-                className="h-4 w-4 rounded border-slate-600 bg-slate-900 text-indigo-500"
-              />
-            </span>
-            <span className="text-[11px] text-slate-500">
-              When multiple torrents contain the same volume, only show the one with the highest seeds.
-            </span>
-          </label>
-
-          <label className="flex flex-col gap-1 text-xs text-slate-400">
-            Hide Chapters (Client App)
-            <span className="flex items-center justify-between rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100">
-              <span>
-                {form.hideChapters
-                  ? "Hidden from client apps"
-                  : "Shown in client apps"}
-              </span>
-              <input
-                type="checkbox"
-                checked={form.hideChapters}
-                onChange={(e) => setForm({ ...form, hideChapters: e.target.checked })}
-                className="h-4 w-4 rounded border-slate-600 bg-slate-900 text-indigo-500"
-              />
-            </span>
-            <span className="text-[11px] text-slate-500">
-              Only hides individual chapter releases in client apps; still shown in Admin/Web UI.
-            </span>
-          </label>
-
-          <label className="flex flex-col gap-1 text-xs text-slate-400">
-            Cache Bypass Mode (Testing)
-            <span className="flex items-center justify-between rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100">
-              <span>{form.cacheBypass ? "Bypassing query/metadata caches" : "Caches enabled"}</span>
-              <input
-                type="checkbox"
-                checked={form.cacheBypass}
-                onChange={(e) => setForm({ ...form, cacheBypass: e.target.checked })}
-                className="h-4 w-4 rounded border-slate-600 bg-slate-900 text-indigo-500"
-              />
-            </span>
-          </label>
-        </div>
+        </section>
       </form>
     </div>
   );

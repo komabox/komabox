@@ -21,9 +21,6 @@ const (
 	UncachedPolicyDebrid = "debrid"
 	UncachedPolicyHide   = "hide"
 
-	BrowseOrderSeeders = "seeders"
-	BrowseOrderLatest  = "latest"
-
 	SeriesAdminModeShow  = "show"
 	SeriesAdminModeAdmin = "admin"
 	SeriesAdminModeHide  = "hide"
@@ -64,7 +61,6 @@ type Config struct {
 	UserAgent             string
 	RequestTimeout        time.Duration
 	DefaultUncachedPolicy string
-	DefaultBrowseOrder    string
 	DefaultCategory       string
 	StorageLimitBytes     int64
 	DebridCacheLimitBytes int64
@@ -91,7 +87,6 @@ type RuntimeOverrides struct {
 	TorBoxAPIKey          *string  `json:"torboxApiKey,omitempty"`
 	TorBoxEnabled         *bool    `json:"torboxEnabled,omitempty"`
 	DefaultUncachedPolicy *string  `json:"defaultUncachedPolicy,omitempty"`
-	DefaultBrowseOrder    *string  `json:"defaultBrowseOrder,omitempty"`
 	DefaultCategory       *string  `json:"defaultCategory,omitempty"`
 	StorageLimitBytes     *int64   `json:"storageLimitBytes,omitempty"`
 	DebridCacheLimitBytes *int64   `json:"debridCacheLimitBytes,omitempty"`
@@ -151,7 +146,6 @@ func Load() Config {
 		UserAgent:             "komabox/0.1",
 		RequestTimeout:        30 * time.Second,
 		DefaultUncachedPolicy: UncachedPolicyP2P,
-		DefaultBrowseOrder:    BrowseOrderSeeders,
 		DefaultCategory:       CategoryEnglish,
 		StorageLimitBytes:     0,
 		DebridCacheLimitBytes: defaultDebridCacheLimitBytes,
@@ -292,9 +286,6 @@ func (c Config) ApplySettings(settings map[string]json.RawMessage) Config {
 	if v, ok := decodeSetting[string](settings, "default_uncached_policy"); ok && v != "" {
 		c.DefaultUncachedPolicy = NormalizeUncachedPolicy(v)
 	}
-	if v, ok := decodeSetting[string](settings, "default_browse_order"); ok && v != "" {
-		c.DefaultBrowseOrder = NormalizeBrowseOrder(v)
-	}
 	if v, ok := decodeSetting[string](settings, "default_category"); ok && v != "" {
 		c.DefaultCategory = NormalizeCategory(v)
 	}
@@ -349,16 +340,6 @@ func NormalizeUncachedPolicy(raw string) string {
 		return UncachedPolicyHide
 	default:
 		return UncachedPolicyP2P
-	}
-}
-
-// NormalizeBrowseOrder canonicalizes the default Home browse sort order, defaulting invalid values to "seeders".
-func NormalizeBrowseOrder(raw string) string {
-	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case BrowseOrderLatest, "id", "date":
-		return BrowseOrderLatest
-	default:
-		return BrowseOrderSeeders
 	}
 }
 

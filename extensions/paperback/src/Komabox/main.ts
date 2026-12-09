@@ -93,22 +93,12 @@ export class KomaboxExtension
   }
 
   async getDiscoverSections(): Promise<DiscoverSection[]> {
-    const ordered: DiscoverSection[] = [
+    return [
       { id: "seeders", title: "Popular — Seeders", type: DiscoverSectionType.simpleCarousel },
       { id: "latest", title: "Latest Releases", type: DiscoverSectionType.simpleCarousel },
       { id: "leechers", title: "Active — Leechers", type: DiscoverSectionType.simpleCarousel },
       { id: "downloads", title: "Most Completed", type: DiscoverSectionType.simpleCarousel },
     ];
-    try {
-      const health = await this.fetchJSON<{ defaultBrowseOrder?: string }>("/healthz");
-      if (health.defaultBrowseOrder === "latest") {
-        const latest = ordered.splice(1, 1)[0];
-        ordered.unshift(latest);
-      }
-    } catch {
-      // Fall back to default Popular-first ordering if /healthz is unavailable.
-    }
-    return ordered;
   }
 
   async getDiscoverSectionItems(

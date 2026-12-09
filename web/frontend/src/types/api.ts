@@ -7,7 +7,6 @@ export interface HealthzResponse {
   uptimeSec: number;
   nyaaUrl: string;
   storageLimitBytes: number;
-  defaultBrowseOrder?: string;
   defaultCategory?: string;
   seriesAdminMode?: "admin" | "show" | "hide" | string;
 }
@@ -222,7 +221,6 @@ export interface AniListResult {
 export interface AdminSettings {
   nyaaUrl: string;
   defaultUncachedPolicy: string;
-  defaultBrowseOrder: string;
   defaultCategory: string;
   storageLimitBytes: number;
   debridCacheLimitBytes: number;

@@ -13,8 +13,12 @@ import (
 	"io"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
+
+	"golang.org/x/time/rate"
 
 	"github.com/komabox/komabox/internal/logging"
 	"github.com/komabox/komabox/internal/nyaa"
@@ -45,11 +49,28 @@ type MetadataEnricher interface {
 	MatchTitle(ctx context.Context, title string) (SeriesMetadata, float64, error)
 }
 
+// TitleMatchResult holds the outcome of matching a single title in a batch lookup.
+type TitleMatchResult struct {
+	Metadata SeriesMetadata
+	Score    float64
+	Err      error
+}
+
+// BatchTitleMatcher is an optional extension of MetadataEnricher that resolves multiple titles
+// in a single aliased GraphQL request to minimize latency and avoid rate-limit bursts.
+type BatchTitleMatcher interface {
+	MatchTitlesBatch(ctx context.Context, titles []string) map[string]TitleMatchResult
+}
+
 // AniListClient queries AniList's GraphQL API for manga metadata.
 type AniListClient struct {
 	endpoint  string
 	userAgent string
 	http      *http.Client
+
+	rateMu       sync.Mutex
+	limiter      *rate.Limiter
+	blockedUntil time.Time
 }
 
 // NewAniListClient constructs an AniList GraphQL client.
@@ -67,6 +88,7 @@ func NewAniListClient(endpoint, userAgent string, httpClient *http.Client) *AniL
 		endpoint:  strings.TrimRight(strings.TrimSpace(endpoint), "/"),
 		userAgent: userAgent,
 		http:      httpClient,
+		limiter:   rate.NewLimiter(rate.Every(700*time.Millisecond), 2),
 	}
 }
 
@@ -220,6 +242,179 @@ func (c *AniListClient) MatchTitle(ctx context.Context, title string) (SeriesMet
 	}
 	logger.DebugContext(ctx, "anilist title match below threshold", "query", title, "bestTitle", best.Title, "bestId", best.AniListID, "score", bestScore, "threshold", DefaultMatchThreshold)
 	return SeriesMetadata{}, bestScore, nil
+}
+
+// searchMangaBatch executes a single aliased GraphQL query for multiple search strings.
+func (c *AniListClient) searchMangaBatch(ctx context.Context, queries []string, limit int) (map[string][]SeriesMetadata, error) {
+	if len(queries) == 0 {
+		return nil, nil
+	}
+	if limit <= 0 || limit > 25 {
+		limit = 8
+	}
+
+	var (
+		varDefs []string
+		fields  []string
+		vars    = map[string]any{"perPage": limit}
+		keys    = make([]string, len(queries))
+	)
+	varDefs = append(varDefs, "$perPage: Int")
+	for i, q := range queries {
+		alias := fmt.Sprintf("q%d", i)
+		varName := fmt.Sprintf("s%d", i)
+		keys[i] = alias
+		varDefs = append(varDefs, fmt.Sprintf("$%s: String", varName))
+		vars[varName] = q
+		fields = append(fields, fmt.Sprintf(`%s: Page(page: 1, perPage: $perPage) {
+    media(search: $%s, type: MANGA, sort: SEARCH_MATCH) {
+      id
+      status
+      format
+      description(asHtml: false)
+      genres
+      synonyms
+      title { romaji english native }
+      coverImage { extraLarge large }
+    }
+  }`, alias, varName))
+	}
+
+	gql := fmt.Sprintf("query (%s) {\n  %s\n}", strings.Join(varDefs, ", "), strings.Join(fields, "\n  "))
+
+	var resp struct {
+		Data map[string]struct {
+			Media []anilistMedia `json:"media"`
+		} `json:"data"`
+	}
+	if err := c.do(ctx, gql, vars, &resp); err != nil {
+		return nil, err
+	}
+
+	out := make(map[string][]SeriesMetadata, len(queries))
+	for i, q := range queries {
+		page, ok := resp.Data[keys[i]]
+		if !ok {
+			continue
+		}
+		items := make([]SeriesMetadata, 0, len(page.Media))
+		for _, m := range page.Media {
+			items = append(items, toSeriesMetadata(m))
+		}
+		out[q] = items
+	}
+	return out, nil
+}
+
+// MatchTitlesBatch resolves multiple titles using aliased GraphQL queries (1 HTTP request for primary titles,
+// plus at most 1 additional batched request for dual-language fallback segments that missed the threshold).
+func (c *AniListClient) MatchTitlesBatch(ctx context.Context, titles []string) map[string]TitleMatchResult {
+	results := make(map[string]TitleMatchResult, len(titles))
+	uniqueTitles := make([]string, 0, len(titles))
+	seen := make(map[string]bool, len(titles))
+	for _, raw := range titles {
+		t := strings.TrimSpace(raw)
+		if t == "" || seen[t] {
+			continue
+		}
+		seen[t] = true
+		uniqueTitles = append(uniqueTitles, t)
+	}
+	if len(uniqueTitles) == 0 {
+		return results
+	}
+
+	const maxBatchAliases = 12
+	pools := make(map[string][]SeriesMetadata, len(uniqueTitles))
+	seenIDs := make(map[string]map[int]bool, len(uniqueTitles))
+	mergePool := func(title string, cands []SeriesMetadata) {
+		if seenIDs[title] == nil {
+			seenIDs[title] = make(map[int]bool, len(cands))
+		}
+		for _, cand := range cands {
+			if !seenIDs[title][cand.AniListID] {
+				seenIDs[title][cand.AniListID] = true
+				pools[title] = append(pools[title], cand)
+			}
+		}
+	}
+
+	// Pass 1: primary titles in chunked aliased GraphQL calls.
+	for start := 0; start < len(uniqueTitles); start += maxBatchAliases {
+		end := min(start+maxBatchAliases, len(uniqueTitles))
+		chunk := uniqueTitles[start:end]
+		batchMap, err := c.searchMangaBatch(ctx, chunk, 8)
+		if err != nil {
+			for _, t := range chunk {
+				results[t] = TitleMatchResult{Err: err}
+			}
+			continue
+		}
+		for _, t := range chunk {
+			mergePool(t, batchMap[t])
+			best, score := MatchBest(t, pools[t])
+			if score >= DefaultMatchThreshold {
+				results[t] = TitleMatchResult{Metadata: best, Score: score}
+			}
+		}
+	}
+
+	// Pass 2: collect dual-language fallback segments for titles that missed threshold.
+	type segRef struct {
+		title string
+		seg   string
+	}
+	var segRefs []segRef
+	var segQueries []string
+	seenSegQ := make(map[string]bool)
+	for _, t := range uniqueTitles {
+		if r, done := results[t]; done && (r.Metadata.AniListID > 0 || r.Err != nil) {
+			continue
+		}
+		normTitle := nyaa.NormalizeTitle(t)
+		for _, seg := range splitDualTitleSegments(t) {
+			normSeg := nyaa.NormalizeTitle(seg)
+			if normSeg == "" || normSeg == normTitle {
+				continue
+			}
+			segRefs = append(segRefs, segRef{title: t, seg: seg})
+			if !seenSegQ[seg] {
+				seenSegQ[seg] = true
+				segQueries = append(segQueries, seg)
+			}
+		}
+	}
+
+	if len(segQueries) > 0 {
+		segCandidates := make(map[string][]SeriesMetadata, len(segQueries))
+		for start := 0; start < len(segQueries); start += maxBatchAliases {
+			end := min(start+maxBatchAliases, len(segQueries))
+			chunk := segQueries[start:end]
+			batchMap, err := c.searchMangaBatch(ctx, chunk, 8)
+			if err != nil {
+				continue
+			}
+			for q, cands := range batchMap {
+				segCandidates[q] = cands
+			}
+		}
+		for _, ref := range segRefs {
+			mergePool(ref.title, segCandidates[ref.seg])
+		}
+	}
+
+	for _, t := range uniqueTitles {
+		if r, done := results[t]; done && (r.Metadata.AniListID > 0 || r.Err != nil) {
+			continue
+		}
+		best, score := MatchBest(t, pools[t])
+		if score >= DefaultMatchThreshold {
+			results[t] = TitleMatchResult{Metadata: best, Score: score}
+		} else {
+			results[t] = TitleMatchResult{Score: score}
+		}
+	}
+	return results
 }
 
 // MatchBest finds the closest matching candidate for rawTitle and returns its similarity score in [0, 1].
@@ -395,7 +590,83 @@ func tokenJaccard(a, b string) float64 {
 	return float64(inter) / float64(union)
 }
 
+func (c *AniListClient) waitRateLimit(ctx context.Context) error {
+	c.rateMu.Lock()
+	blocked := c.blockedUntil
+	lim := c.limiter
+	c.rateMu.Unlock()
+
+	if now := time.Now(); blocked.After(now) {
+		wait := blocked.Sub(now)
+		// Avoid stalling a user request for a full 60s AniList lockout; fail fast so Nyaa fallback is used.
+		if wait > 5*time.Second {
+			return fmt.Errorf("anilist rate limit cooldown active (%ds remaining)", int(wait.Seconds())+1)
+		}
+		timer := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-timer.C:
+		}
+	}
+	if lim != nil {
+		return lim.Wait(ctx)
+	}
+	return nil
+}
+
+func (c *AniListClient) observeRateLimitHeaders(resp *http.Response) {
+	if resp == nil {
+		return
+	}
+	now := time.Now()
+	c.rateMu.Lock()
+	defer c.rateMu.Unlock()
+
+	if resp.StatusCode == http.StatusTooManyRequests {
+		wait := 60 * time.Second
+		if raw := strings.TrimSpace(resp.Header.Get("Retry-After")); raw != "" {
+			if sec, err := strconv.Atoi(raw); err == nil && sec > 0 {
+				wait = time.Duration(sec) * time.Second
+			}
+		} else if raw := strings.TrimSpace(resp.Header.Get("X-RateLimit-Reset")); raw != "" {
+			if ts, err := strconv.ParseInt(raw, 10, 64); err == nil {
+				if d := time.Until(time.Unix(ts, 0)); d > 0 {
+					wait = d
+				}
+			}
+		}
+		c.blockedUntil = now.Add(wait)
+		if c.limiter != nil {
+			c.limiter.SetLimit(rate.Every(2100 * time.Millisecond))
+			c.limiter.SetBurst(1)
+		}
+		return
+	}
+
+	limit, _ := strconv.Atoi(strings.TrimSpace(resp.Header.Get("X-RateLimit-Limit")))
+	remaining, remErr := strconv.Atoi(strings.TrimSpace(resp.Header.Get("X-RateLimit-Remaining")))
+	if c.limiter == nil {
+		return
+	}
+	if limit > 0 && limit <= 35 {
+		// AniList degraded mode (~30 req/min): pace to ~28 req/min.
+		c.limiter.SetLimit(rate.Every(2100 * time.Millisecond))
+		c.limiter.SetBurst(1)
+	} else if remErr == nil && remaining <= 3 {
+		c.limiter.SetLimit(rate.Every(2100 * time.Millisecond))
+		c.limiter.SetBurst(1)
+	} else if limit >= 60 && (remErr != nil || remaining > 10) {
+		c.limiter.SetLimit(rate.Every(700 * time.Millisecond))
+		c.limiter.SetBurst(2)
+	}
+}
+
 func (c *AniListClient) do(ctx context.Context, query string, vars map[string]any, out any) error {
+	if err := c.waitRateLimit(ctx); err != nil {
+		return err
+	}
 	payload, err := json.Marshal(gqlRequest{Query: query, Variables: vars})
 	if err != nil {
 		return err
@@ -414,6 +685,7 @@ func (c *AniListClient) do(ctx context.Context, query string, vars map[string]an
 		return fmt.Errorf("anilist request failed: %w", err)
 	}
 	defer resp.Body.Close()
+	c.observeRateLimitHeaders(resp)
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 4*1024*1024))
 	if err != nil {

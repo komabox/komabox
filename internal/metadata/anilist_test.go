@@ -272,3 +272,93 @@ func TestAniListMatchOneShotCueAndFallback(t *testing.T) {
 		t.Fatalf("expected standalone ONE_SHOT to still clear threshold, got %+v score=%.3f", standalone, standaloneScore)
 	}
 }
+
+func TestAniListMatchTitlesBatchSingleRequest(t *testing.T) {
+	var requests int
+	httpClient := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			requests++
+			body := `{
+  "data": {
+    "q0": {
+      "media": [
+        {
+          "id": 8001,
+          "status": "RELEASING",
+          "format": "MANGA",
+          "title": { "romaji": "Alpha Chronicles", "english": "Alpha Chronicles", "native": "" },
+          "coverImage": { "large": "https://img.example.test/alpha.jpg" }
+        }
+      ]
+    },
+    "q1": {
+      "media": [
+        {
+          "id": 8002,
+          "status": "FINISHED",
+          "format": "MANGA",
+          "title": { "romaji": "Beta Anthology", "english": "Beta Anthology", "native": "" },
+          "coverImage": { "large": "https://img.example.test/beta.jpg" }
+        }
+      ]
+    },
+    "q2": { "media": [] }
+  }
+}`
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": []string{"application/json"}},
+				Body:       io.NopCloser(bytes.NewBufferString(body)),
+			}, nil
+		}),
+	}
+
+	client := NewAniListClient("https://graphql.example.test", "komabox-test/0.1", httpClient)
+	res := client.MatchTitlesBatch(context.Background(), []string{
+		"Alpha Chronicles",
+		"Beta Anthology",
+		"Unmatched Story",
+	})
+
+	if requests != 1 {
+		t.Fatalf("expected 1 batched HTTP request for 3 titles, got %d", requests)
+	}
+	if r := res["Alpha Chronicles"]; r.Err != nil || r.Metadata.AniListID != 8001 {
+		t.Fatalf("unexpected Alpha Chronicles match: %+v", r)
+	}
+	if r := res["Beta Anthology"]; r.Err != nil || r.Metadata.AniListID != 8002 {
+		t.Fatalf("unexpected Beta Anthology match: %+v", r)
+	}
+	if r := res["Unmatched Story"]; r.Err != nil || r.Metadata.AniListID != 0 {
+		t.Fatalf("expected Unmatched Story to stay unmatched, got %+v", r)
+	}
+}
+
+func TestAniListRateLimitCooldown(t *testing.T) {
+	var requests int
+	httpClient := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			requests++
+			return &http.Response{
+				StatusCode: http.StatusTooManyRequests,
+				Header: http.Header{
+					"Content-Type": []string{"application/json"},
+					"Retry-After":  []string{"60"},
+				},
+				Body: io.NopCloser(bytes.NewBufferString(`{"errors":[{"message":"Too Many Requests."}]}`)),
+			}, nil
+		}),
+	}
+
+	client := NewAniListClient("https://graphql.example.test", "komabox-test/0.1", httpClient)
+	if _, err := client.SearchManga(context.Background(), "Sample Series", 5); err == nil {
+		t.Fatalf("expected error on 429 response")
+	}
+	// Second call during 60s cooldown should fail fast without sending another HTTP request.
+	if _, err := client.SearchManga(context.Background(), "Another Series", 5); err == nil {
+		t.Fatalf("expected fast-fail cooldown error")
+	}
+	if requests != 1 {
+		t.Fatalf("expected second request to be skipped during 429 cooldown, got %d HTTP calls", requests)
+	}
+}

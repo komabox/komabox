@@ -34,7 +34,6 @@ const (
 	maxSearchNyaaPages       = 3
 	maxReleaseTorrents       = 25
 	maxInspectConcurrency    = 5
-	maxEnrichConcurrency     = 3
 	recentTorrentWindow      = 400
 
 	// SortRecent lists series that have been downloaded/cached locally or triggered via Debrid, newest first.
@@ -143,6 +142,7 @@ func (s *Service) groupParsedTorrents(ctx context.Context, window []parsedTorren
 		norm           string
 		rawSeriesTitle string
 		torrentTitle   string
+		fallback       resolvedSeries
 	}
 	seenNorm := make(map[string]struct{}, len(window))
 	unique := make([]normSample, 0, browsePageSize)
@@ -159,35 +159,33 @@ func (s *Service) groupParsedTorrents(ctx context.Context, window []parsedTorren
 	}
 
 	resolvedByNorm := make(map[string]resolvedSeries, len(unique))
-	if len(unique) <= 1 {
-		for _, u := range unique {
-			resolvedByNorm[u.norm] = s.resolveSeriesForTitle(ctx, u.rawSeriesTitle, u.torrentTitle, u.norm)
+	var pending []normSample
+	for _, u := range unique {
+		if res, fallback, done := s.resolveSeriesFromCache(ctx, u.rawSeriesTitle, u.torrentTitle, u.norm); done {
+			resolvedByNorm[u.norm] = res
+		} else {
+			u.fallback = fallback
+			pending = append(pending, u)
 		}
-	} else {
-		workers := min(maxEnrichConcurrency, len(unique))
-		jobs := make(chan normSample, len(unique))
-		for _, u := range unique {
-			jobs <- u
-		}
-		close(jobs)
+	}
 
-		var (
-			mu sync.Mutex
-			wg sync.WaitGroup
-		)
-		for i := 0; i < workers; i++ {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				for u := range jobs {
-					res := s.resolveSeriesForTitle(ctx, u.rawSeriesTitle, u.torrentTitle, u.norm)
-					mu.Lock()
-					resolvedByNorm[u.norm] = res
-					mu.Unlock()
-				}
-			}()
+	if len(pending) > 0 {
+		if batchMatcher, ok := s.enricher.(metadata.BatchTitleMatcher); ok && len(pending) > 1 {
+			titles := make([]string, 0, len(pending))
+			for _, u := range pending {
+				titles = append(titles, strings.TrimSpace(u.rawSeriesTitle))
+			}
+			batchRes := batchMatcher.MatchTitlesBatch(ctx, titles)
+			for _, u := range pending {
+				r := batchRes[strings.TrimSpace(u.rawSeriesTitle)]
+				resolvedByNorm[u.norm] = s.applyTitleMatchResult(ctx, u.norm, u.rawSeriesTitle, u.fallback, r.Metadata, r.Score, r.Err)
+			}
+		} else {
+			for _, u := range pending {
+				matched, score, err := s.enricher.MatchTitle(ctx, u.rawSeriesTitle)
+				resolvedByNorm[u.norm] = s.applyTitleMatchResult(ctx, u.norm, u.rawSeriesTitle, u.fallback, matched, score, err)
+			}
 		}
-		wg.Wait()
 	}
 
 	var orderedKeys []string
@@ -896,7 +894,7 @@ type resolvedSeries struct {
 	Summary SeriesSummary
 }
 
-func (s *Service) resolveSeriesForTitle(ctx context.Context, rawSeriesTitle, rawTorrentTitle, norm string) resolvedSeries {
+func (s *Service) resolveSeriesFromCache(ctx context.Context, rawSeriesTitle, rawTorrentTitle, norm string) (resolvedSeries, resolvedSeries, bool) {
 	fallbackTitle := strings.TrimSpace(rawSeriesTitle)
 	if fallbackTitle == "" {
 		fallbackTitle = strings.TrimSpace(rawTorrentTitle)
@@ -935,22 +933,32 @@ func (s *Service) resolveSeriesForTitle(ctx context.Context, rawSeriesTitle, raw
 						Genres:    meta.Genres,
 						Matched:   true,
 					},
-				}
+				}, fallback, true
 			}
 		}
 		if mapping.ManualOverride || (!bypass && mapping.AniListID == 0 && now.Unix()-mapping.UpdatedAt < int64(negativeMatchTTL.Seconds())) {
 			if mapping.CustomCoverURL != "" {
 				fallback.Summary.CoverURL = mapping.CustomCoverURL
 			}
-			return fallback
+			return fallback, fallback, true
 		}
 	}
 
 	if s.enricher == nil || strings.TrimSpace(rawSeriesTitle) == "" {
-		return fallback
+		return fallback, fallback, true
 	}
+	return resolvedSeries{}, fallback, false
+}
 
-	matched, score, err := s.enricher.MatchTitle(ctx, rawSeriesTitle)
+func (s *Service) applyTitleMatchResult(
+	ctx context.Context,
+	norm, rawSeriesTitle string,
+	fallback resolvedSeries,
+	matched metadata.SeriesMetadata,
+	score float64,
+	err error,
+) resolvedSeries {
+	now := s.nowFn()
 	if err != nil {
 		logger.WarnContext(ctx, "anilist title match failed, using nyaa fallback", "title", rawSeriesTitle, "norm", norm, "err", err)
 		return fallback
@@ -995,6 +1003,15 @@ func (s *Service) resolveSeriesForTitle(ctx context.Context, rawSeriesTitle, raw
 			Genres:    matched.Genres,
 			Matched:   true,
 		},
+	}
+}
+
+func (s *Service) resolveSeriesForTitle(ctx context.Context, rawSeriesTitle, rawTorrentTitle, norm string) resolvedSeries {
+	if res, fallback, done := s.resolveSeriesFromCache(ctx, rawSeriesTitle, rawTorrentTitle, norm); done {
+		return res
+	} else {
+		matched, score, err := s.enricher.MatchTitle(ctx, rawSeriesTitle)
+		return s.applyTitleMatchResult(ctx, norm, rawSeriesTitle, fallback, matched, score, err)
 	}
 }
 

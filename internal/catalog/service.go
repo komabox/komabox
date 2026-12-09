@@ -1335,6 +1335,7 @@ func (s *Service) prefetchTorrentFiles(
 		return nil
 	}
 
+	startedAt := time.Now()
 	workers := min(maxInspectConcurrency, len(toFetch))
 	jobs := make(chan store.TorrentRecord, len(toFetch))
 	for _, t := range toFetch {
@@ -1365,6 +1366,12 @@ func (s *Service) prefetchTorrentFiles(
 		}()
 	}
 	wg.Wait()
+	logger.DebugContext(ctx, "parallel torrent inspection completed",
+		"requested", len(toFetch),
+		"inspected", len(results),
+		"workers", workers,
+		"durationMs", time.Since(startedAt).Milliseconds(),
+	)
 	return results
 }
 

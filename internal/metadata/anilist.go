@@ -323,6 +323,7 @@ func (c *AniListClient) MatchTitlesBatch(ctx context.Context, titles []string) m
 	if len(uniqueTitles) == 0 {
 		return results
 	}
+	startedAt := time.Now()
 
 	const maxBatchAliases = 12
 	pools := make(map[string][]SeriesMetadata, len(uniqueTitles))
@@ -403,17 +404,28 @@ func (c *AniListClient) MatchTitlesBatch(ctx context.Context, titles []string) m
 		}
 	}
 
+	matchedCount := 0
 	for _, t := range uniqueTitles {
 		if r, done := results[t]; done && (r.Metadata.AniListID > 0 || r.Err != nil) {
+			if r.Metadata.AniListID > 0 {
+				matchedCount++
+			}
 			continue
 		}
 		best, score := MatchBest(t, pools[t])
 		if score >= DefaultMatchThreshold {
 			results[t] = TitleMatchResult{Metadata: best, Score: score}
+			matchedCount++
 		} else {
 			results[t] = TitleMatchResult{Score: score}
 		}
 	}
+	logger.DebugContext(ctx, "anilist batch title match completed",
+		"titles", len(uniqueTitles),
+		"matched", matchedCount,
+		"fallbackQueries", len(segQueries),
+		"durationMs", time.Since(startedAt).Milliseconds(),
+	)
 	return results
 }
 
@@ -600,6 +612,7 @@ func (c *AniListClient) waitRateLimit(ctx context.Context) error {
 		wait := blocked.Sub(now)
 		// Avoid stalling a user request for a full 60s AniList lockout; fail fast so Nyaa fallback is used.
 		if wait > 5*time.Second {
+			logger.WarnContext(ctx, "skipping anilist request during rate-limit cooldown", "remainingSec", int(wait.Seconds())+1)
 			return fmt.Errorf("anilist rate limit cooldown active (%ds remaining)", int(wait.Seconds())+1)
 		}
 		timer := time.NewTimer(wait)
@@ -616,7 +629,7 @@ func (c *AniListClient) waitRateLimit(ctx context.Context) error {
 	return nil
 }
 
-func (c *AniListClient) observeRateLimitHeaders(resp *http.Response) {
+func (c *AniListClient) observeRateLimitHeaders(ctx context.Context, resp *http.Response) {
 	if resp == nil {
 		return
 	}
@@ -652,9 +665,15 @@ func (c *AniListClient) observeRateLimitHeaders(resp *http.Response) {
 	}
 	if limit > 0 && limit <= 35 {
 		// AniList degraded mode (~30 req/min): pace to ~28 req/min.
+		if c.limiter.Burst() != 1 {
+			logger.WarnContext(ctx, "anilist degraded rate limit detected, slowing request pacing", "limit", limit, "remaining", remaining)
+		}
 		c.limiter.SetLimit(rate.Every(2100 * time.Millisecond))
 		c.limiter.SetBurst(1)
 	} else if remErr == nil && remaining <= 3 {
+		if c.limiter.Burst() != 1 {
+			logger.WarnContext(ctx, "anilist rate limit nearly exhausted, slowing request pacing", "limit", limit, "remaining", remaining)
+		}
 		c.limiter.SetLimit(rate.Every(2100 * time.Millisecond))
 		c.limiter.SetBurst(1)
 	} else if limit >= 60 && (remErr != nil || remaining > 10) {
@@ -685,7 +704,7 @@ func (c *AniListClient) do(ctx context.Context, query string, vars map[string]an
 		return fmt.Errorf("anilist request failed: %w", err)
 	}
 	defer resp.Body.Close()
-	c.observeRateLimitHeaders(resp)
+	c.observeRateLimitHeaders(ctx, resp)
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 4*1024*1024))
 	if err != nil {

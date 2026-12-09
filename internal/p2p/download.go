@@ -594,6 +594,8 @@ func (m *Manager) runDebridDownloadJob(ctx context.Context, job *debridDownloadJ
 	}
 
 	dbCtx := context.Background()
+	finalState := "completed"
+	var bytesDone int64
 	if m.store != nil {
 		rec, err := m.store.GetP2PTorrent(dbCtx, job.hash)
 		if err == nil && rec != nil {
@@ -602,6 +604,7 @@ func (m *Manager) runDebridDownloadJob(ctx context.Context, job *debridDownloadJ
 				rec.Provider = provider
 			}
 			rec.BytesDone = sumExistingBytes(baseDir, job.storagePath, rootName, singleFile, job.filesByIndex, rec.SelectedFiles)
+			bytesDone = rec.BytesDone
 			rec.LastAccessed = time.Now().UTC().Unix()
 			switch {
 			case canceledByPause:
@@ -613,9 +616,17 @@ func (m *Manager) runDebridDownloadJob(ctx context.Context, job *debridDownloadJ
 			default:
 				rec.State = "paused"
 			}
+			finalState = rec.State
 			_ = m.store.UpsertP2PTorrent(dbCtx, *rec)
 		}
 	}
+	logger.Info("debrid local download finished",
+		"infoHash", job.hash,
+		"provider", provider,
+		"state", finalState,
+		"filesDone", completedCount,
+		"bytesDone", bytesDone,
+	)
 	m.invalidateUsageCache()
 }
 

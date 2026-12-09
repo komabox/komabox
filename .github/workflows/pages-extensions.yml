@@ -1,0 +1,172 @@
+name: Deploy Extension Repositories to GitHub Pages
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "extensions/**"
+      - "deploy/compose.mihon.yml"
+      - "deploy/compose.aidoku.yml"
+      - "deploy/compose.paperback.yml"
+      - ".github/workflows/pages-extensions.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages-extensions
+  cancel-in-progress: false
+
+jobs:
+  build-mihon:
+    name: Build Mihon Extension
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Restore signing keystore (if configured)
+        env:
+          MIHON_KEYSTORE_BASE64: ${{ secrets.MIHON_KEYSTORE_BASE64 }}
+        run: |
+          mkdir -p secrets repo/mihon
+          if [ -n "$MIHON_KEYSTORE_BASE64" ]; then
+            printf '%s' "$MIHON_KEYSTORE_BASE64" | base64 -d > secrets/mihon.jks
+          fi
+
+      - name: Build Mihon APK & repo
+        env:
+          KEYSTORE_ALIAS: ${{ secrets.MIHON_KEYSTORE_ALIAS || 'komabox' }}
+          KEYSTORE_PASS: ${{ secrets.MIHON_KEYSTORE_PASS || 'komabox-dev-pass' }}
+        run: |
+          docker compose --profile mihon run --rm --build \
+            -e KEYSTORE_ALIAS \
+            -e KEYSTORE_PASS \
+            mihon-builder
+          sudo chmod -R a+rX repo/mihon
+
+      - name: Upload Mihon artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: repo-mihon
+          path: repo/mihon
+          if-no-files-found: error
+
+  build-aidoku:
+    name: Build Aidoku Extension
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Build Aidoku .aix & repo
+        run: |
+          mkdir -p repo/aidoku
+          docker compose --profile aidoku run --rm --build aidoku-builder
+          sudo chmod -R a+rX repo/aidoku
+
+      - name: Upload Aidoku artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: repo-aidoku
+          path: repo/aidoku
+          if-no-files-found: error
+
+  build-paperback:
+    name: Build Paperback 0.9 Extension
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Build Paperback bundle & repo
+        run: |
+          mkdir -p repo/paperback
+          docker compose --profile paperback run --rm --build paperback-builder
+          sudo chmod -R a+rX repo/paperback
+
+      - name: Upload Paperback artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: repo-paperback
+          path: repo/paperback
+          if-no-files-found: error
+
+  deploy:
+    name: Deploy to GitHub Pages
+    needs: [build-mihon, build-aidoku, build-paperback]
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Setup Pages
+        id: pages
+        uses: actions/configure-pages@v6
+
+      - name: Download Mihon artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: repo-mihon
+          path: _site/mihon
+
+      - name: Download Aidoku artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: repo-aidoku
+          path: _site/aidoku
+
+      - name: Download Paperback artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: repo-paperback
+          path: _site/paperback
+
+      - name: Finalize static site
+        env:
+          PAGES_URL: ${{ steps.pages.outputs.base_url }}
+        run: |
+          BASE="${PAGES_URL%/}"
+          for f in _site/mihon/*.json; do
+            [ -f "$f" ] || continue
+            sed -i "s|__BASE_URL__/repo/mihon|${BASE}/mihon|g; s|__BASE_URL__|${BASE}|g" "$f"
+          done
+
+          touch _site/.nojekyll
+          cat > _site/index.html <<EOF
+          <!doctype html>
+          <html lang="en">
+          <head>
+            <meta charset="utf-8">
+            <meta name="viewport" content="width=device-width, initial-scale=1">
+            <title>Komabox Extension Repositories</title>
+            <style>
+              body { font-family: system-ui, -apple-system, sans-serif; max-width: 720px; margin: 3rem auto; padding: 0 1rem; line-height: 1.6; }
+              code { background: #f3f4f6; padding: 0.15rem 0.4rem; border-radius: 4px; word-break: break-all; }
+              li { margin: 0.75rem 0; }
+            </style>
+          </head>
+          <body>
+            <h1>Komabox Extension Repositories</h1>
+            <p>Add the repository URL for your client, then configure your <strong>Komabox Server URL</strong> in the extension settings.</p>
+            <ul>
+              <li><strong>Mihon:</strong> <code>${BASE}/mihon/index.min.json</code></li>
+              <li><strong>Aidoku:</strong> <code>${BASE}/aidoku/index.json</code></li>
+              <li><strong>Paperback 0.9:</strong> <code>${BASE}/paperback/versioning.json</code></li>
+            </ul>
+          </body>
+          </html>
+          EOF
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5

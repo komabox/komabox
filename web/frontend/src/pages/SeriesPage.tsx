@@ -3,7 +3,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { ArrowLeft, BookOpen, Link2, Terminal } from "lucide-react";
+import { ArrowLeft, BookOpen, Link2, Search, Terminal } from "lucide-react";
 import { SeriesDetailCard } from "../components/SeriesDetailCard";
 import {
   SeriesTorrentsCard,
@@ -154,17 +154,31 @@ export function SeriesPage() {
         {overview && (
           <div className="flex flex-wrap gap-2">
             {detail && (
-              <Link
-                to={`/admin/mappings?${new URLSearchParams({
-                  norm: detail.normalizedKey || "",
-                  anilistId: detail.anilistId ? String(detail.anilistId) : "",
-                  cover: detail.coverUrl || "",
-                }).toString()}`}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs text-slate-200 hover:border-slate-500"
-              >
-                <Link2 className="h-3.5 w-3.5" />
-                Override Mapping
-              </Link>
+              <>
+                <Link
+                  to={`/admin/indexer?${new URLSearchParams({
+                    q: detail.title || detail.normalizedKey || "",
+                    ...(category ? { category } : {}),
+                    sort: "seeders",
+                    page: "1",
+                  }).toString()}`}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs text-slate-200 hover:border-slate-500"
+                >
+                  <Search className="h-3.5 w-3.5" />
+                  Deep Search Indexer
+                </Link>
+                <Link
+                  to={`/admin/mappings?${new URLSearchParams({
+                    norm: detail.normalizedKey || "",
+                    anilistId: detail.anilistId ? String(detail.anilistId) : "",
+                    cover: detail.coverUrl || "",
+                  }).toString()}`}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs text-slate-200 hover:border-slate-500"
+                >
+                  <Link2 className="h-3.5 w-3.5" />
+                  Override Mapping
+                </Link>
+              </>
             )}
             <Link
               to={`/admin/explorer?${new URLSearchParams({ endpoint: "manga", seriesId: decodedId }).toString()}`}

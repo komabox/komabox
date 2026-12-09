@@ -71,6 +71,64 @@ type BrowseResult struct {
 	Source      string          `json:"source"`
 }
 
+// IndexerSearchRequest configures a direct, ungrouped indexer page query.
+type IndexerSearchRequest struct {
+	Query       string
+	Category    string
+	Sort        string
+	Page        int
+	CheckDebrid bool
+	BypassCache bool
+}
+
+// IndexerTorrentItem represents a single raw torrent row from the indexer with local catalog context.
+type IndexerTorrentItem struct {
+	NyaaID          int64  `json:"nyaaId"`
+	InfoHash        string `json:"infoHash"`
+	Title           string `json:"title"`
+	Category        string `json:"category"`
+	Size            int64  `json:"size"`
+	SizeLabel       string `json:"sizeLabel,omitempty"`
+	Seeders         int    `json:"seeders"`
+	Leechers        int    `json:"leechers"`
+	Completed       int    `json:"completed"`
+	PublishedAt     int64  `json:"publishedAt"`
+	NormalizedTitle string `json:"normalizedTitle"`
+	SeriesID        string `json:"seriesId"`
+	Matched         bool   `json:"matched"`
+	Volume          string `json:"volume,omitempty"`
+	Chapter         string `json:"chapter,omitempty"`
+	Group           string `json:"group,omitempty"`
+	Format          string `json:"format,omitempty"`
+	IsBatch         bool   `json:"isBatch,omitempty"`
+	Disregarded     bool   `json:"disregarded,omitempty"`
+	InCatalog       bool   `json:"inCatalog"`
+	Inspected       bool   `json:"inspected"`
+	P2PState        string `json:"p2pState,omitempty"`
+	DebridCached    *bool  `json:"debridCached,omitempty"`
+}
+
+// IndexerSearchResult holds one raw indexer page without series grouping or AniList lookups.
+type IndexerSearchResult struct {
+	Query       string               `json:"query"`
+	Category    string               `json:"category"`
+	Sort        string               `json:"sort"`
+	Page        int                  `json:"page"`
+	HasNextPage bool                 `json:"hasNextPage"`
+	Source      string               `json:"source"`
+	Items       []IndexerTorrentItem `json:"items"`
+}
+
+// IndexerImportResult summarizes an explicitly imported/inspected torrent from the indexer.
+type IndexerImportResult struct {
+	InfoHash        string        `json:"infoHash"`
+	SeriesID        string        `json:"seriesId"`
+	Matched         bool          `json:"matched"`
+	NormalizedTitle string        `json:"normalizedTitle"`
+	FileCount       int           `json:"fileCount"`
+	Releases        []ReleaseItem `json:"releases"`
+}
+
 // SeriesSummary represents a grouped manga entry in browse/search results.
 type SeriesSummary struct {
 	ID           string   `json:"id"`

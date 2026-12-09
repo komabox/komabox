@@ -1016,3 +1016,92 @@ func TestAdminDownloadsFiltersDebridToInitiatedItems(t *testing.T) {
 		t.Fatalf("expected refresh=true to trigger 2nd provider call, got %d", stubClient.listCalls)
 	}
 }
+
+func TestAdminIndexerSearchAndImport(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "admin-indexer.db"))
+	if err != nil {
+		t.Fatalf("Open store failed: %v", err)
+	}
+	defer st.Close()
+
+	const hash = "e111111111111111111111111111111111111111"
+	htmlPage := `<!doctype html><html><body><table class="torrent-list"><tbody>
+<tr>
+  <td><a href="/?c=3_1"></a></td>
+  <td><a href="/view/5501">[ScanTeam] Deep Archive Vol. 01-10 (CBZ)</a></td>
+  <td><a href="/download/5501.torrent">dl</a><a href="magnet:?xt=urn:btih:` + hash + `">m</a></td>
+  <td>512.0 MiB</td>
+  <td data-timestamp="1650000000">2022-04-15</td>
+  <td>95</td><td>4</td><td>600</td>
+</tr>
+</tbody></table><ul class="pagination"><li class="next"><a href="/?p=4">»</a></li></ul></body></html>`
+
+	nyaaClient := nyaa.NewClient("https://mirror.example.test", "test-agent", &http.Client{
+		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     make(http.Header),
+				Body:       io.NopCloser(strings.NewReader(htmlPage)),
+			}, nil
+		}),
+	})
+
+	cat := catalog.NewService(st, nyaaClient, nil)
+	cat.SetDebridChecker(stubDebridChecker{cached: map[string]bool{hash: true}})
+
+	router := NewRouterWithDeps(Dependencies{
+		Config:  config.Load(),
+		Store:   st,
+		Catalog: cat,
+		Nyaa:    nyaaClient,
+	})
+
+	// 1. GET /admin/api/indexer/search returns raw page with checkDebrid=1.
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/admin/api/indexer/search?q=Deep+Archive&page=3&sort=seeders&checkDebrid=1", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on GET /admin/api/indexer/search, got %d body=%s", rec.Code, rec.Body.String())
+	}
+	var searchResp catalog.IndexerSearchResult
+	if err := json.Unmarshal(rec.Body.Bytes(), &searchResp); err != nil {
+		t.Fatalf("unmarshal indexer search: %v", err)
+	}
+	if searchResp.Page != 3 || !searchResp.HasNextPage || len(searchResp.Items) != 1 {
+		t.Fatalf("unexpected indexer search response: %+v", searchResp)
+	}
+	if searchResp.Items[0].InfoHash != hash || searchResp.Items[0].InCatalog {
+		t.Fatalf("unexpected indexer item before import: %+v", searchResp.Items[0])
+	}
+	if searchResp.Items[0].DebridCached == nil || !*searchResp.Items[0].DebridCached {
+		t.Fatalf("expected debridCached=true, got %+v", searchResp.Items[0])
+	}
+
+	// 2. POST /admin/api/indexer/import stores the torrent and returns its seriesId.
+	payload := `{"torrent":{"infoHash":"` + hash + `","nyaaId":5501,"title":"[ScanTeam] Deep Archive Vol. 01-10 (CBZ)","category":"3_1","size":536870912,"sizeLabel":"512.0 MiB","seeders":95,"leechers":4,"completed":600,"publishedAt":1650000000},"inspect":false}`
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/admin/api/indexer/import", strings.NewReader(payload)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on POST /admin/api/indexer/import, got %d body=%s", rec.Code, rec.Body.String())
+	}
+	var importResp catalog.IndexerImportResult
+	if err := json.Unmarshal(rec.Body.Bytes(), &importResp); err != nil {
+		t.Fatalf("unmarshal indexer import: %v", err)
+	}
+	if importResp.InfoHash != hash || importResp.SeriesID != "nyaa:deep-archive" || len(importResp.Releases) != 1 {
+		t.Fatalf("unexpected import response: %+v", importResp)
+	}
+
+	// 3. Re-querying search now reports inCatalog=true.
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/admin/api/indexer/search?q=Deep+Archive&page=3", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on 2nd GET /admin/api/indexer/search, got %d", rec.Code)
+	}
+	var searchResp2 catalog.IndexerSearchResult
+	if err := json.Unmarshal(rec.Body.Bytes(), &searchResp2); err != nil {
+		t.Fatalf("unmarshal 2nd indexer search: %v", err)
+	}
+	if len(searchResp2.Items) != 1 || !searchResp2.Items[0].InCatalog {
+		t.Fatalf("expected inCatalog=true after import, got %+v", searchResp2.Items)
+	}
+}

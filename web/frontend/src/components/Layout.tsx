@@ -12,6 +12,7 @@ import {
   KeyRound,
   Link2,
   Menu,
+  Search,
   Settings,
   Terminal,
   X,
@@ -22,6 +23,7 @@ import { fmtDuration, fmtProviderName } from "../lib/format";
 const navItems = [
   { to: "/admin/downloads", label: "Downloads & Queue", icon: Download },
   { to: "/admin/browse", label: "Browse & Search", icon: Compass },
+  { to: "/admin/indexer", label: "Indexer Search", icon: Search },
   { to: "/admin/services", label: "Services", icon: Cloud },
   { to: "/admin/storage", label: "Storage & Cache", icon: HardDrive },
   { to: "/admin/mappings", label: "Catalog & Mappings", icon: Link2 },

@@ -1,0 +1,646 @@
+// Copyright 2026 The Komabox Authors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import {
+  BookOpen,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  Cloud,
+  Download,
+  ExternalLink,
+  FolderOpen,
+  Link2,
+  Loader2,
+  RefreshCw,
+  Search,
+  Square,
+} from "lucide-react";
+import { useApp } from "../context/AppContext";
+import { apiJSON, fetchHealthz } from "../lib/api";
+import { fmtBytes, fmtCatalogSource, fmtCategory, fmtDate } from "../lib/format";
+import type {
+  HealthzResponse,
+  IndexerImportResult,
+  IndexerSearchResult,
+  IndexerTorrentItem,
+} from "../types/api";
+
+export function IndexerPage() {
+  const { notify } = useApp();
+  const location = useLocation();
+  const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const currentRoute = `${location.pathname}${location.search}`;
+
+  const q = searchParams.get("q") || "";
+  const category = searchParams.get("category") || "";
+  const sort = searchParams.get("sort") || "seeders";
+  const page = Math.max(1, Number(searchParams.get("page") || "1") || 1);
+  const checkDebrid = searchParams.get("checkDebrid") === "1";
+
+  const [queryInput, setQueryInput] = useState(q);
+  const [pageJumpInput, setPageJumpInput] = useState(String(page));
+  const [hideDisregarded, setHideDisregarded] = useState(false);
+  const [healthz, setHealthz] = useState<HealthzResponse | null>(null);
+  const [result, setResult] = useState<IndexerSearchResult | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [importingHash, setImportingHash] = useState<string | null>(null);
+  const [importedByHash, setImportedByHash] = useState<Record<string, IndexerImportResult>>({});
+  const [bulkProgress, setBulkProgress] = useState<{
+    done: number;
+    total: number;
+    failed: number;
+  } | null>(null);
+  const bulkCancelRef = useRef(false);
+
+  useEffect(() => {
+    return () => {
+      bulkCancelRef.current = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    setQueryInput(q);
+  }, [q]);
+
+  useEffect(() => {
+    setPageJumpInput(String(page));
+  }, [page]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetchHealthz().then((h) => {
+      if (!cancelled && h) setHealthz(h);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const indexerBaseUrl = (healthz?.nyaaUrl || "").replace(/\/+$/, "");
+  const defaultCategoryLabel = healthz?.defaultCategory
+    ? fmtCategory(healthz.defaultCategory)
+    : "";
+
+  const apiEndpoint = useMemo(() => {
+    const params = new URLSearchParams({
+      page: String(page),
+      sort,
+    });
+    if (q.trim()) params.set("q", q.trim());
+    if (category) params.set("category", category);
+    if (checkDebrid) params.set("checkDebrid", "1");
+    return `/admin/api/indexer/search?${params.toString()}`;
+  }, [q, category, sort, page, checkDebrid]);
+
+  const fetchPage = useCallback(async () => {
+    bulkCancelRef.current = true;
+    setBulkProgress(null);
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await apiJSON<IndexerSearchResult>(apiEndpoint);
+      setResult(res);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Failed to query indexer";
+      setError(msg);
+      notify(msg, "error");
+    } finally {
+      setLoading(false);
+    }
+  }, [apiEndpoint, notify]);
+
+  useEffect(() => {
+    void fetchPage();
+  }, [fetchPage]);
+
+  const updateParams = (patch: Record<string, string>, scrollTop = false) => {
+    const next = new URLSearchParams(searchParams);
+    for (const [k, v] of Object.entries(patch)) {
+      if (v) next.set(k, v);
+      else next.delete(k);
+    }
+    setSearchParams(next);
+    if (scrollTop) {
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
+  };
+
+  const importOne = async (item: IndexerTorrentItem): Promise<IndexerImportResult> => {
+    const res = await apiJSON<IndexerImportResult>("/admin/api/indexer/import", {
+      method: "POST",
+      body: JSON.stringify({
+        torrent: {
+          infoHash: item.infoHash,
+          nyaaId: item.nyaaId,
+          title: item.title,
+          category: item.category,
+          size: item.size,
+          sizeLabel: item.sizeLabel,
+          seeders: item.seeders,
+          leechers: item.leechers,
+          completed: item.completed,
+          publishedAt: item.publishedAt,
+        },
+        inspect: true,
+      }),
+    });
+    setImportedByHash((prev) => ({ ...prev, [item.infoHash]: res }));
+    setResult((prev) =>
+      prev
+        ? {
+            ...prev,
+            items: prev.items.map((row) =>
+              row.infoHash === item.infoHash
+                ? {
+                    ...row,
+                    inCatalog: true,
+                    inspected: res.fileCount > 0 || row.inspected,
+                    seriesId: res.seriesId || row.seriesId,
+                    matched: res.matched,
+                  }
+                : row,
+            ),
+          }
+        : prev,
+    );
+    return res;
+  };
+
+  const handleImport = async (item: IndexerTorrentItem, openAfter = false) => {
+    setImportingHash(item.infoHash);
+    try {
+      const res = await importOne(item);
+      notify(
+        `Imported torrent (${res.releases.length} release${res.releases.length === 1 ? "" : "s"}, ${res.fileCount} file${res.fileCount === 1 ? "" : "s"})`,
+        "success",
+      );
+      if (openAfter && res.seriesId) {
+        navigate(`/admin/series/${encodeURIComponent(res.seriesId)}`, {
+          state: { from: currentRoute },
+        });
+      }
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Failed to import torrent", "error");
+    } finally {
+      setImportingHash(null);
+    }
+  };
+
+  const visibleItems = useMemo(() => {
+    const list = result?.items || [];
+    if (!hideDisregarded) return list;
+    return list.filter((it) => !it.disregarded);
+  }, [result, hideDisregarded]);
+
+  const importableItems = useMemo(
+    () => visibleItems.filter((it) => !it.disregarded && !it.inspected),
+    [visibleItems],
+  );
+
+  const handleBulkImport = async () => {
+    const targets = importableItems;
+    if (targets.length === 0) return;
+
+    bulkCancelRef.current = false;
+    let done = 0;
+    let failed = 0;
+    setBulkProgress({ done: 0, total: targets.length, failed: 0 });
+
+    for (const item of targets) {
+      if (bulkCancelRef.current) break;
+      setImportingHash(item.infoHash);
+      try {
+        await importOne(item);
+      } catch {
+        failed++;
+      } finally {
+        done++;
+        setBulkProgress({ done, total: targets.length, failed });
+      }
+    }
+
+    setImportingHash(null);
+    const stopped = bulkCancelRef.current;
+    setBulkProgress(null);
+
+    const succeeded = done - failed;
+    if (stopped) {
+      notify(
+        `Stopped bulk import after ${succeeded}/${targets.length} torrent${succeeded === 1 ? "" : "s"}${failed > 0 ? ` (${failed} failed)` : ""}`,
+        "info",
+      );
+    } else if (failed > 0) {
+      notify(
+        `Imported ${succeeded}/${targets.length} torrents (${failed} failed)`,
+        "info",
+      );
+    } else {
+      notify(
+        `Imported & inspected ${succeeded} torrent${succeeded === 1 ? "" : "s"} from page ${result?.page ?? page}`,
+        "success",
+      );
+    }
+  };
+
+  const isBulkRunning = bulkProgress !== null;
+
+  const hiddenDisregardedCount = (result?.items?.length || 0) - visibleItems.length;
+
+  const paginationBar = (
+    <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
+      <div className="flex flex-wrap items-center gap-2">
+        <span>
+          Indexer Page <strong className="text-slate-200">{result?.page ?? page}</strong>
+          {result ? ` · ${visibleItems.length} shown` : ""}
+          {hiddenDisregardedCount > 0 ? ` (${hiddenDisregardedCount} non-manga hidden)` : ""}
+          {result?.source ? ` · via ${fmtCatalogSource(result.source)}` : ""}
+        </span>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          disabled={page <= 1 || loading}
+          onClick={() => updateParams({ page: String(Math.max(1, page - 1)) }, true)}
+          className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs text-slate-200 hover:border-slate-500 disabled:opacity-40"
+        >
+          <ChevronLeft className="h-3.5 w-3.5" />
+          Prev
+        </button>
+
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            const target = Math.max(1, Number(pageJumpInput) || 1);
+            updateParams({ page: String(target) }, true);
+          }}
+          className="inline-flex items-center gap-1"
+        >
+          <span className="text-[11px] text-slate-500">Page</span>
+          <input
+            type="number"
+            min={1}
+            value={pageJumpInput}
+            onChange={(e) => setPageJumpInput(e.target.value)}
+            aria-label="Go to indexer page"
+            className="w-16 rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-center text-xs text-slate-100 outline-none focus:border-indigo-500"
+          />
+          <button
+            type="submit"
+            disabled={loading}
+            className="rounded-lg border border-slate-700 bg-slate-800 px-2 py-1 text-xs text-slate-200 hover:border-slate-500 disabled:opacity-40"
+          >
+            Go
+          </button>
+        </form>
+
+        <button
+          type="button"
+          disabled={!result?.hasNextPage || loading}
+          onClick={() => updateParams({ page: String(page + 1) }, true)}
+          className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs text-slate-200 hover:border-slate-500 disabled:opacity-40"
+        >
+          Next
+          <ChevronRight className="h-3.5 w-3.5" />
+        </button>
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-xl font-bold text-slate-100">Indexer Search</h2>
+          <p className="text-xs text-slate-400">
+            Direct 1:1 indexer pagination without series grouping or AniList overhead — import any torrent from any page into Komabox
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {isBulkRunning ? (
+            <>
+              <span className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-500/40 bg-indigo-500/15 px-3 py-1.5 text-xs font-medium text-indigo-200">
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                Importing {bulkProgress.done} / {bulkProgress.total}…
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  bulkCancelRef.current = true;
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-500/15 px-3 py-1.5 text-xs font-medium text-rose-200 hover:bg-rose-500/25"
+              >
+                <Square className="h-3 w-3 fill-current" />
+                Stop
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              onClick={() => void handleBulkImport()}
+              disabled={loading || importingHash !== null || importableItems.length === 0}
+              title="Sequentially import and inspect all uninspected manga torrents on this page (skips already-inspected and unsupported items)"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-500/40 bg-indigo-600/20 px-3 py-1.5 text-xs font-medium text-indigo-200 hover:bg-indigo-600/35 disabled:opacity-40"
+            >
+              <Download className="h-3.5 w-3.5" />
+              Import &amp; Inspect Page ({importableItems.length})
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => void fetchPage()}
+            disabled={loading || isBulkRunning}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs text-slate-200 hover:border-slate-500 disabled:opacity-50"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+            Reload Page
+          </button>
+        </div>
+      </div>
+
+      {/* Search & Filter Controls */}
+      <div className="rounded-xl border border-slate-800 bg-slate-900/80 p-4">
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            updateParams({ q: queryInput.trim(), page: "1" });
+          }}
+          className="flex flex-wrap gap-2"
+        >
+          <div className="relative min-w-[220px] flex-1">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
+            <input
+              type="text"
+              value={queryInput}
+              onChange={(e) => setQueryInput(e.target.value)}
+              placeholder="Search raw indexer torrents (e.g. series title, batch, group)..."
+              className="w-full rounded-lg border border-slate-700 bg-slate-950 py-2 pl-9 pr-3 text-sm text-slate-100 outline-none focus:border-indigo-500"
+            />
+          </div>
+
+          <select
+            value={category}
+            onChange={(e) => updateParams({ category: e.target.value, page: "1" })}
+            aria-label="Category"
+            className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-indigo-500"
+          >
+            <option value="">
+              Default{defaultCategoryLabel ? ` (${defaultCategoryLabel})` : ""}
+            </option>
+            <option value="3_0">All Literature</option>
+            <option value="3_1">English-translated</option>
+            <option value="3_2">Non-English-translated</option>
+            <option value="3_3">Raw</option>
+          </select>
+
+          <select
+            value={sort}
+            onChange={(e) => updateParams({ sort: e.target.value, page: "1" })}
+            aria-label="Sort order"
+            className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 outline-none focus:border-indigo-500"
+          >
+            <option value="seeders">Sort: Seeders</option>
+            <option value="latest">Sort: Latest</option>
+            <option value="downloads">Sort: Downloads</option>
+            <option value="leechers">Sort: Leechers</option>
+          </select>
+
+          <button
+            type="submit"
+            className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500"
+          >
+            Search
+          </button>
+        </form>
+
+        <div className="mt-3 flex flex-wrap items-center gap-4 border-t border-slate-800/80 pt-3 text-xs text-slate-300">
+          <label className="inline-flex cursor-pointer items-center gap-2">
+            <input
+              type="checkbox"
+              checked={checkDebrid}
+              onChange={(e) =>
+                updateParams({ checkDebrid: e.target.checked ? "1" : "" })
+              }
+              className="h-3.5 w-3.5 rounded border-slate-600 bg-slate-900 text-indigo-500"
+            />
+            <span className="inline-flex items-center gap-1">
+              <Cloud className="h-3.5 w-3.5 text-sky-400" />
+              Check Debrid cache for this page
+            </span>
+          </label>
+
+          <label className="inline-flex cursor-pointer items-center gap-2">
+            <input
+              type="checkbox"
+              checked={hideDisregarded}
+              onChange={(e) => setHideDisregarded(e.target.checked)}
+              className="h-3.5 w-3.5 rounded border-slate-600 bg-slate-900 text-indigo-500"
+            />
+            <span>Hide unsupported formats / non-manga</span>
+          </label>
+        </div>
+      </div>
+
+      {/* Top Pagination */}
+      {paginationBar}
+
+      {/* Results List */}
+      {error && !loading && (
+        <div className="rounded-xl border border-rose-500/40 bg-rose-950/30 p-4 text-sm text-rose-200">
+          {error}
+        </div>
+      )}
+
+      {loading ? (
+        <div className="flex items-center justify-center gap-2 rounded-xl border border-slate-800 bg-slate-900/60 py-14 text-sm text-slate-400">
+          <Loader2 className="h-4 w-4 animate-spin text-indigo-400" />
+          Fetching indexer page {page}...
+        </div>
+      ) : visibleItems.length === 0 ? (
+        <div className="rounded-xl border border-slate-800 bg-slate-900/60 py-14 text-center text-sm text-slate-400">
+          No torrents found on indexer page {page}.
+        </div>
+      ) : (
+        <div className="divide-y divide-slate-800/80 overflow-hidden rounded-xl border border-slate-800 bg-slate-900/80">
+          {visibleItems.map((item) => {
+            const isBusy = importingHash === item.infoHash;
+            const imported = importedByHash[item.infoHash];
+            const firstRelease = imported?.releases?.[0];
+            return (
+              <div
+                key={item.infoHash}
+                className={`flex flex-col gap-3 p-3.5 transition-colors hover:bg-slate-800/40 lg:flex-row lg:items-center lg:justify-between ${
+                  item.disregarded ? "opacity-65" : ""
+                }`}
+              >
+                <div className="min-w-0 flex-1 space-y-1.5">
+                  <div className="flex flex-wrap items-start gap-2">
+                    <span className="break-words text-sm font-medium text-slate-100">
+                      {item.title}
+                    </span>
+                    {indexerBaseUrl && item.nyaaId > 0 && (
+                      <a
+                        href={`${indexerBaseUrl}/view/${item.nyaaId}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        title="Open on indexer"
+                        className="mt-0.5 inline-flex shrink-0 items-center text-slate-500 hover:text-indigo-400"
+                      >
+                        <ExternalLink className="h-3.5 w-3.5" />
+                      </a>
+                    )}
+                  </div>
+
+                  {/* Badges & Stats */}
+                  <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                    <span className="rounded bg-slate-800 px-1.5 py-0.5 text-slate-300">
+                      {fmtCategory(item.category)}
+                    </span>
+                    {item.isBatch && (
+                      <span className="rounded bg-indigo-500/20 px-1.5 py-0.5 font-medium text-indigo-300">
+                        Batch
+                      </span>
+                    )}
+                    {item.volume && (
+                      <span className="rounded bg-slate-800 px-1.5 py-0.5 text-slate-300">
+                        Vol. {item.volume}
+                      </span>
+                    )}
+                    {item.chapter && (
+                      <span className="rounded bg-slate-800 px-1.5 py-0.5 text-slate-300">
+                        Ch. {item.chapter}
+                      </span>
+                    )}
+                    {item.format && (
+                      <span className="rounded bg-slate-800 px-1.5 py-0.5 uppercase text-slate-400">
+                        {item.format}
+                      </span>
+                    )}
+                    {item.disregarded && (
+                      <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-amber-300">
+                        Unsupported / Non-Manga
+                      </span>
+                    )}
+                    {item.p2pState && (
+                      <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 font-medium text-emerald-300">
+                        P2P: {item.p2pState}
+                      </span>
+                    )}
+                    {item.debridCached === true && (
+                      <span className="rounded bg-sky-500/20 px-1.5 py-0.5 font-medium text-sky-300">
+                        Debrid Cached
+                      </span>
+                    )}
+                    {item.debridCached === false && (
+                      <span className="rounded bg-slate-800 px-1.5 py-0.5 text-slate-500">
+                        Not Cached
+                      </span>
+                    )}
+                    {item.inspected ? (
+                      <span className="inline-flex items-center gap-1 rounded bg-emerald-500/15 px-1.5 py-0.5 text-emerald-300">
+                        <CheckCircle2 className="h-3 w-3" />
+                        Inspected
+                      </span>
+                    ) : item.inCatalog ? (
+                      <span className="rounded bg-slate-800 px-1.5 py-0.5 text-slate-300">
+                        In Catalog
+                      </span>
+                    ) : null}
+                    <span
+                      className={`rounded px-1.5 py-0.5 ${
+                        item.matched
+                          ? "bg-violet-500/15 text-violet-300"
+                          : "bg-slate-800/80 text-slate-400"
+                      }`}
+                    >
+                      {item.matched ? item.seriesId : "Indexer Fallback"}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-3 text-xs text-slate-400">
+                    <span>{item.sizeLabel || fmtBytes(item.size)}</span>
+                    <span className={item.seeders > 0 ? "text-emerald-400" : "text-slate-500"}>
+                      {item.seeders} seed{item.seeders === 1 ? "" : "s"}
+                    </span>
+                    <span>{item.leechers} leech</span>
+                    <span>{item.completed} done</span>
+                    <span>{fmtDate(item.publishedAt)}</span>
+                  </div>
+                </div>
+
+                {/* Actions */}
+                <div className="flex shrink-0 flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={isBusy || isBulkRunning}
+                    onClick={() => void handleImport(item, false)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-500/40 bg-indigo-600/20 px-2.5 py-1.5 text-xs font-medium text-indigo-200 hover:bg-indigo-600/35 disabled:opacity-50"
+                  >
+                    {isBusy ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Download className="h-3.5 w-3.5" />
+                    )}
+                    {item.inspected ? "Re-inspect" : "Import & Inspect"}
+                  </button>
+
+                  {firstRelease && (
+                    <Link
+                      to={`/admin/reader/${encodeURIComponent(firstRelease.releaseToken)}?series=${encodeURIComponent(item.seriesId)}`}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-indigo-500"
+                    >
+                      <BookOpen className="h-3.5 w-3.5" />
+                      Read
+                    </Link>
+                  )}
+
+                  {item.inCatalog ? (
+                    <Link
+                      to={`/admin/series/${encodeURIComponent(item.seriesId)}`}
+                      state={{ from: currentRoute }}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs text-slate-200 hover:border-slate-500"
+                    >
+                      <FolderOpen className="h-3.5 w-3.5" />
+                      Open Series
+                    </Link>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={isBusy || isBulkRunning}
+                      onClick={() => void handleImport(item, true)}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs text-slate-200 hover:border-slate-500 disabled:opacity-50"
+                    >
+                      <FolderOpen className="h-3.5 w-3.5" />
+                      Import &amp; Open
+                    </button>
+                  )}
+
+                  {item.normalizedTitle && (
+                    <Link
+                      to={`/admin/mappings?${new URLSearchParams({
+                        norm: item.normalizedTitle,
+                      }).toString()}`}
+                      title="Map normalized title to an AniList manga"
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2 py-1.5 text-xs text-slate-300 hover:border-slate-500"
+                    >
+                      <Link2 className="h-3.5 w-3.5" />
+                      Map
+                    </Link>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Bottom Pagination */}
+      {!loading && visibleItems.length > 0 && paginationBar}
+    </div>
+  );
+}

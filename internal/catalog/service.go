@@ -28,6 +28,7 @@ const (
 	seriesSearchTTL          = 6 * time.Hour
 	browsePageSize           = 12
 	maxBrowseNyaaPages       = 25
+	maxSearchNyaaPages       = 3
 	maxReleaseTorrents       = 25
 	recentTorrentWindow      = 400
 
@@ -357,18 +358,35 @@ func (s *Service) GetReleases(ctx context.Context, seriesID string, opts Release
 	hideChapters := opts.HideChapters && !isIndexerFallback
 	dedupVolumes := opts.DedupVolumes && !isIndexerFallback
 
+	candidateHashes := make([]string, 0, len(torrents))
+	for _, t := range torrents {
+		candidateHashes = append(candidateHashes, t.InfoHash)
+	}
+	catalogStatus, _ := s.store.GetTorrentCatalogStatus(ctx, candidateHashes)
+
 	var filtered []store.TorrentRecord
+	uninspectedCount := 0
 	for _, t := range torrents {
 		if catFilter != "" && t.Category != "" && t.Category != catFilter {
 			continue
 		}
-		if isDisregardedRelease(nyaa.ParseTitleWithCategory(t.Title, t.Category)) {
+		pm := nyaa.ParseTitleWithCategory(t.Title, t.Category)
+		if isDisregardedRelease(pm) {
 			continue
 		}
-		filtered = append(filtered, t)
-		if len(filtered) >= maxReleaseTorrents {
-			break
+		// Skip single-chapter torrents before enforcing maxReleaseTorrents so
+		// newer chapter uploads cannot crowd out volume/batch releases.
+		if hideChapters && pm.Chapter != "" && !pm.IsBatch {
+			continue
 		}
+		isReadyLocal := catalogStatus.Inspected[t.InfoHash] || catalogStatus.P2PStates[t.InfoHash] != ""
+		if !isReadyLocal {
+			if uninspectedCount >= maxReleaseTorrents {
+				continue
+			}
+			uninspectedCount++
+		}
+		filtered = append(filtered, t)
 	}
 
 	hashes := make([]string, 0, len(filtered))
@@ -456,6 +474,184 @@ func (s *Service) ResolveSeriesForRelease(ctx context.Context, releaseToken stri
 	return FormatNyaaSeriesID(parsed.norm), nil
 }
 
+// SearchIndexer fetches a single raw page directly from the indexer without series grouping,
+// AniList enrichment, or SQLite auto-ingestion, annotated with local catalog and optional Debrid status.
+func (s *Service) SearchIndexer(ctx context.Context, req IndexerSearchRequest) (IndexerSearchResult, error) {
+	if s.nyaa == nil {
+		return IndexerSearchResult{}, fmt.Errorf("indexer client unavailable")
+	}
+	if req.BypassCache {
+		ctx = config.WithCacheBypass(ctx)
+	}
+	q := strings.TrimSpace(req.Query)
+	cat := nyaa.NormalizeCategory(req.Category)
+	sortKey := nyaa.NormalizeSort(req.Sort)
+	page := req.Page
+	if page < 1 {
+		page = 1
+	}
+
+	res, err := s.nyaa.Search(ctx, nyaa.SearchQuery{
+		Query:    q,
+		Category: cat,
+		Sort:     sortKey,
+		Page:     page,
+	})
+	if err != nil {
+		return IndexerSearchResult{}, fmt.Errorf("indexer search: %w", err)
+	}
+
+	hashes := make([]string, 0, len(res.Torrents))
+	for _, t := range res.Torrents {
+		if h := strings.ToLower(strings.TrimSpace(t.InfoHash)); h != "" {
+			hashes = append(hashes, h)
+		}
+	}
+
+	catalogStatus, _ := s.store.GetTorrentCatalogStatus(ctx, hashes)
+
+	var debridCached map[string]bool
+	if req.CheckDebrid && s.debrid != nil && len(hashes) > 0 {
+		checked, checkErr := s.debrid.CheckCached(ctx, hashes)
+		if checkErr != nil {
+			slog.Warn("debrid cache check failed during indexer search", "query", q, "page", page, "err", checkErr)
+		} else {
+			debridCached = checked
+		}
+	}
+
+	mappingCache := make(map[string]*store.TitleMappingRecord)
+	items := make([]IndexerTorrentItem, 0, len(res.Torrents))
+	for _, t := range res.Torrents {
+		rec := toTorrentRecord(t)
+		rec.InfoHash = strings.ToLower(strings.TrimSpace(rec.InfoHash))
+		pt := parseNormalizedTorrent(rec)
+
+		mapping, seen := mappingCache[pt.norm]
+		if !seen {
+			if m, err := s.store.GetTitleMapping(ctx, pt.norm); err == nil {
+				mapping = m
+			}
+			mappingCache[pt.norm] = mapping
+		}
+
+		seriesID := FormatNyaaSeriesID(pt.norm)
+		matched := false
+		if mapping != nil && mapping.AniListID > 0 {
+			seriesID = fmt.Sprintf("al:%d", mapping.AniListID)
+			matched = true
+		}
+
+		var debridPtr *bool
+		if debridCached != nil {
+			v := debridCached[rec.InfoHash]
+			debridPtr = &v
+		}
+
+		items = append(items, IndexerTorrentItem{
+			NyaaID:          rec.NyaaID,
+			InfoHash:        rec.InfoHash,
+			Title:           rec.Title,
+			Category:        rec.Category,
+			Size:            rec.Size,
+			SizeLabel:       rec.SizeLabel,
+			Seeders:         rec.Seeders,
+			Leechers:        rec.Leechers,
+			Completed:       rec.Completed,
+			PublishedAt:     rec.PublishedAt,
+			NormalizedTitle: pt.norm,
+			SeriesID:        seriesID,
+			Matched:         matched,
+			Volume:          pt.meta.Volume,
+			Chapter:         pt.meta.Chapter,
+			Group:           pt.meta.Group,
+			Format:          pt.meta.Format,
+			IsBatch:         pt.meta.IsBatch,
+			Disregarded:     isDisregardedRelease(pt.meta),
+			InCatalog:       catalogStatus.InCatalog[rec.InfoHash],
+			Inspected:       catalogStatus.Inspected[rec.InfoHash],
+			P2PState:        catalogStatus.P2PStates[rec.InfoHash],
+			DebridCached:    debridPtr,
+		})
+	}
+
+	return IndexerSearchResult{
+		Query:       q,
+		Category:    cat,
+		Sort:        sortKey,
+		Page:        res.Page,
+		HasNextPage: res.HasNextPage,
+		Source:      res.Source,
+		Items:       items,
+	}, nil
+}
+
+// ImportIndexerTorrent persists a torrent from raw indexer search into SQLite, optionally inspects
+// its .torrent file list, resolves its series ID, and returns its expanded releases.
+func (s *Service) ImportIndexerTorrent(ctx context.Context, rec store.TorrentRecord, inspect bool) (IndexerImportResult, error) {
+	hash := strings.ToLower(strings.TrimSpace(rec.InfoHash))
+	if hash == "" {
+		return IndexerImportResult{}, fmt.Errorf("infoHash is required")
+	}
+	title := strings.TrimSpace(rec.Title)
+	if title == "" {
+		return IndexerImportResult{}, fmt.Errorf("title is required")
+	}
+	rec.InfoHash = hash
+	rec.Title = title
+	if strings.TrimSpace(rec.Category) == "" {
+		rec.Category = nyaa.CategoryEnglish
+	} else {
+		rec.Category = nyaa.NormalizeCategory(rec.Category)
+	}
+
+	if err := s.store.UpsertTorrents(ctx, []store.TorrentRecord{rec}); err != nil {
+		return IndexerImportResult{}, fmt.Errorf("upsert torrent: %w", err)
+	}
+
+	stored := rec
+	if existing, err := s.store.GetTorrentByInfoHash(ctx, hash); err == nil && existing != nil {
+		stored = *existing
+	}
+
+	pt := parseNormalizedTorrent(stored)
+	resolved := s.resolveSeriesForTitle(ctx, pt.rawSeriesTitle, stored.Title, pt.norm)
+
+	var files []store.TorrentFileRecord
+	if inspect {
+		if f, err := s.ensureTorrentFiles(ctx, stored); err == nil {
+			files = f
+		}
+	} else if f, err := s.store.GetTorrentFiles(ctx, hash); err == nil {
+		files = f
+	}
+
+	isDebrid := false
+	if s.debrid != nil {
+		if checked, err := s.debrid.CheckCached(ctx, []string{hash}); err == nil {
+			isDebrid = checked[hash]
+		}
+	}
+	avail := classifyFallbackAvailability(stored, isDebrid)
+
+	var releases []ReleaseItem
+	if len(files) > 0 {
+		releases = s.expandFilesToReleases(ctx, stored, files, avail, nil)
+	} else if item, ok := s.releaseFromTorrentOnly(ctx, stored, avail); ok {
+		releases = append(releases, item)
+	}
+	sortReleases(releases)
+
+	return IndexerImportResult{
+		InfoHash:        hash,
+		SeriesID:        resolved.Summary.ID,
+		Matched:         resolved.Summary.Matched,
+		NormalizedTitle: pt.norm,
+		FileCount:       len(files),
+		Releases:        releases,
+	}, nil
+}
+
 type parsedTorrent struct {
 	rec            store.TorrentRecord
 	meta           nyaa.ReleaseMeta
@@ -482,11 +678,15 @@ func parseNormalizedTorrent(rec store.TorrentRecord) parsedTorrent {
 
 // loadBrowsePageWindow slices Nyaa's (typically ~75-item) pages into internal pages of browsePageSize (12)
 // distinct normalized titles so each client page triggers at most browsePageSize AniList lookups.
+// For keyword searches (q != ""), each client page scans at most maxSearchNyaaPages Nyaa pages to avoid
+// crawling dozens of duplicate pages for massive series.
 func (s *Service) loadBrowsePageWindow(ctx context.Context, q, cat, sortKey string, targetPage int) ([]parsedTorrent, bool, string, error) {
 	currentPage := 1
 	currentNorms := make(map[string]struct{}, browsePageSize)
 	var window []parsedTorrent
 	source := ""
+	isSearch := strings.TrimSpace(q) != ""
+	nyaaPagesInCurrentClientPage := 0
 
 	for nyaaPage := 1; nyaaPage <= maxBrowseNyaaPages; nyaaPage++ {
 		recs, nyaaHasNext, pageSource, err := s.fetchOrLoadQuery(ctx, q, cat, sortKey, nyaaPage)
@@ -506,6 +706,7 @@ func (s *Service) loadBrowsePageWindow(ctx context.Context, q, cat, sortKey stri
 			}
 			return nil, false, source, nil
 		}
+		nyaaPagesInCurrentClientPage++
 
 		for _, rec := range recs {
 			pt := parseNormalizedTorrent(rec)
@@ -518,6 +719,7 @@ func (s *Service) loadBrowsePageWindow(ctx context.Context, q, cat, sortKey stri
 				}
 				currentPage++
 				currentNorms = make(map[string]struct{}, browsePageSize)
+				nyaaPagesInCurrentClientPage = 1
 			}
 			currentNorms[pt.norm] = struct{}{}
 			if currentPage == targetPage {
@@ -525,12 +727,14 @@ func (s *Service) loadBrowsePageWindow(ctx context.Context, q, cat, sortKey stri
 			}
 		}
 
-		if len(currentNorms) >= browsePageSize {
+		reachedSearchCap := isSearch && nyaaPagesInCurrentClientPage >= maxSearchNyaaPages
+		if len(currentNorms) >= browsePageSize || reachedSearchCap {
 			if currentPage == targetPage {
 				return window, nyaaHasNext && nyaaPage < maxBrowseNyaaPages, source, nil
 			}
 			currentPage++
 			currentNorms = make(map[string]struct{}, browsePageSize)
+			nyaaPagesInCurrentClientPage = 0
 		}
 
 		if !nyaaHasNext {
@@ -819,6 +1023,18 @@ func (s *Service) findTorrentsForSeries(ctx context.Context, anilistID int, nyaa
 	recent, err := s.store.ListRecentTorrents(ctx, recentTorrentWindow)
 	if err != nil {
 		return nil, err
+	}
+	// Also search full torrent history by target normalized titles so older imported
+	// batch torrents from deep indexer pages are never pushed out by recentTorrentWindow.
+	if len(targetNorms) > 0 {
+		normList := make([]string, 0, len(targetNorms))
+		for n := range targetNorms {
+			normList = append(normList, n)
+		}
+		sort.Strings(normList)
+		if historic, err := s.store.SearchTorrentsByNorms(ctx, normList, recentTorrentWindow); err == nil && len(historic) > 0 {
+			recent = append(recent, historic...)
+		}
 	}
 
 	seen := make(map[string]struct{})

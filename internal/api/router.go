@@ -113,6 +113,8 @@ func NewRouterWithDeps(deps Dependencies) http.Handler {
 	mux.HandleFunc("GET /admin/api/services", s.withAdminAuth(s.handleAdminListServices))
 	mux.HandleFunc("PUT /admin/api/services/order", s.withAdminAuth(s.handleAdminReorderServices))
 	mux.HandleFunc("PUT /admin/api/services/{id}", s.withAdminAuth(s.handleAdminUpdateService))
+	mux.HandleFunc("GET /admin/api/indexer/search", s.withAdminAuth(s.handleAdminIndexerSearch))
+	mux.HandleFunc("POST /admin/api/indexer/import", s.withAdminAuth(s.handleAdminIndexerImport))
 
 	if deps.WebHandler != nil {
 		mux.Handle("GET /", deps.WebHandler)

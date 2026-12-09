@@ -7,6 +7,7 @@ import { AppProvider } from "./context/AppContext";
 import { BrowsePage } from "./pages/BrowsePage";
 import { DownloadsPage } from "./pages/DownloadsPage";
 import { ExplorerPage } from "./pages/ExplorerPage";
+import { IndexerPage } from "./pages/IndexerPage";
 import { MappingsPage } from "./pages/MappingsPage";
 import { MangaPage, MangaReleaseRedirectPage } from "./pages/MangaPage";
 import { ReaderPage } from "./pages/ReaderPage";
@@ -23,6 +24,7 @@ function AdminRoutes() {
           <Route index element={<Navigate to="/admin/downloads" replace />} />
           <Route path="downloads" element={<DownloadsPage />} />
           <Route path="browse" element={<BrowsePage />} />
+          <Route path="indexer" element={<IndexerPage />} />
           <Route path="series/:seriesId" element={<SeriesPage />} />
           <Route path="reader/:releaseToken" element={<ReaderPage />} />
           <Route path="explorer" element={<ExplorerPage />} />

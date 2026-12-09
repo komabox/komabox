@@ -592,6 +592,177 @@ LIMIT ?
 	return out, rows.Err()
 }
 
+// SearchTorrentsByNorms searches all stored torrents regardless of age for rows whose title
+// contains all whitespace-separated tokens of at least one normalized title, ordered by seeders
+// and publish date descending. Callers should verify exact normalized-title matching afterward.
+func (s *Store) SearchTorrentsByNorms(ctx context.Context, norms []string, limit int) ([]TorrentRecord, error) {
+	if len(norms) == 0 {
+		return nil, nil
+	}
+	if limit <= 0 {
+		limit = 200
+	}
+
+	const (
+		maxNorms  = 8
+		maxTokens = 8
+	)
+
+	var clauses []string
+	var args []any
+	seenNorm := make(map[string]struct{}, len(norms))
+	for _, raw := range norms {
+		norm := strings.ToLower(strings.TrimSpace(raw))
+		if norm == "" {
+			continue
+		}
+		if _, dup := seenNorm[norm]; dup {
+			continue
+		}
+		seenNorm[norm] = struct{}{}
+		tokens := strings.Fields(norm)
+		if len(tokens) == 0 {
+			continue
+		}
+		if len(tokens) > maxTokens {
+			tokens = tokens[:maxTokens]
+		}
+		parts := make([]string, 0, len(tokens))
+		for _, tok := range tokens {
+			parts = append(parts, `LOWER(title) LIKE ? ESCAPE '\'`)
+			args = append(args, "%"+escapeLike(tok)+"%")
+		}
+		clauses = append(clauses, "("+strings.Join(parts, " AND ")+")")
+		if len(clauses) >= maxNorms {
+			break
+		}
+	}
+	if len(clauses) == 0 {
+		return nil, nil
+	}
+
+	args = append(args, limit)
+	query := fmt.Sprintf(`
+SELECT info_hash, nyaa_id, title, raw_metainfo, category, size, size_label,
+       seeders, leechers, completed, published_at, updated_at
+FROM torrents
+WHERE %s
+ORDER BY seeders DESC, published_at DESC
+LIMIT ?
+`, strings.Join(clauses, " OR "))
+
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("search torrents by norms: %w", err)
+	}
+	defer rows.Close()
+
+	var out []TorrentRecord
+	for rows.Next() {
+		rec, err := scanTorrentRecord(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, rec)
+	}
+	return out, rows.Err()
+}
+
+func escapeLike(s string) string {
+	r := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+	return r.Replace(s)
+}
+
+// TorrentCatalogStatus summarizes local SQLite presence for a batch of infohashes.
+type TorrentCatalogStatus struct {
+	InCatalog map[string]bool
+	Inspected map[string]bool
+	P2PStates map[string]string
+}
+
+// GetTorrentCatalogStatus batch-loads catalog presence, file inspection, and P2P state for hashes.
+func (s *Store) GetTorrentCatalogStatus(ctx context.Context, hashes []string) (TorrentCatalogStatus, error) {
+	status := TorrentCatalogStatus{
+		InCatalog: make(map[string]bool, len(hashes)),
+		Inspected: make(map[string]bool, len(hashes)),
+		P2PStates: make(map[string]string, len(hashes)),
+	}
+	clean := make([]string, 0, len(hashes))
+	seen := make(map[string]struct{}, len(hashes))
+	for _, h := range hashes {
+		lh := strings.ToLower(strings.TrimSpace(h))
+		if lh == "" {
+			continue
+		}
+		if _, ok := seen[lh]; ok {
+			continue
+		}
+		seen[lh] = struct{}{}
+		clean = append(clean, lh)
+	}
+	if len(clean) == 0 {
+		return status, nil
+	}
+
+	placeholders := make([]string, len(clean))
+	args := make([]any, len(clean))
+	for i, h := range clean {
+		placeholders[i] = "?"
+		args[i] = h
+	}
+	inClause := strings.Join(placeholders, ",")
+
+	rows, err := s.db.QueryContext(ctx, fmt.Sprintf(`SELECT info_hash FROM torrents WHERE info_hash IN (%s)`, inClause), args...)
+	if err != nil {
+		return status, fmt.Errorf("query catalog status torrents: %w", err)
+	}
+	for rows.Next() {
+		var h string
+		if err := rows.Scan(&h); err != nil {
+			_ = rows.Close()
+			return status, err
+		}
+		status.InCatalog[h] = true
+	}
+	if err := rows.Close(); err != nil {
+		return status, err
+	}
+
+	fileRows, err := s.db.QueryContext(ctx, fmt.Sprintf(`SELECT DISTINCT info_hash FROM torrent_files WHERE info_hash IN (%s)`, inClause), args...)
+	if err != nil {
+		return status, fmt.Errorf("query catalog status files: %w", err)
+	}
+	for fileRows.Next() {
+		var h string
+		if err := fileRows.Scan(&h); err != nil {
+			_ = fileRows.Close()
+			return status, err
+		}
+		status.Inspected[h] = true
+	}
+	if err := fileRows.Close(); err != nil {
+		return status, err
+	}
+
+	p2pRows, err := s.db.QueryContext(ctx, fmt.Sprintf(`SELECT info_hash, state FROM p2p_torrents WHERE info_hash IN (%s)`, inClause), args...)
+	if err != nil {
+		return status, fmt.Errorf("query catalog status p2p: %w", err)
+	}
+	for p2pRows.Next() {
+		var h, state string
+		if err := p2pRows.Scan(&h, &state); err != nil {
+			_ = p2pRows.Close()
+			return status, err
+		}
+		status.P2PStates[h] = state
+	}
+	if err := p2pRows.Close(); err != nil {
+		return status, err
+	}
+
+	return status, nil
+}
+
 // SaveTorrentMetainfo stores immutable raw .torrent bytes for an infohash if not already stored.
 func (s *Store) SaveTorrentMetainfo(ctx context.Context, infoHash string, raw []byte) error {
 	hash := strings.ToLower(strings.TrimSpace(infoHash))

@@ -588,3 +588,83 @@ func TestQueryTitleMappings(t *testing.T) {
 		t.Fatalf("search by anilist id: got %+v err=%v", byID, err)
 	}
 }
+
+func TestSearchTorrentsByNormsAndCatalogStatus(t *testing.T) {
+	ctx := context.Background()
+	s, err := Open(filepath.Join(t.TempDir(), "search-norms.db"))
+	if err != nil {
+		t.Fatalf("Open failed: %v", err)
+	}
+	defer s.Close()
+
+	hOldBatch := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	hNewOther := "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	hUnderscore := "cccccccccccccccccccccccccccccccccccccccc"
+	hMissing := "dddddddddddddddddddddddddddddddddddddddd"
+
+	if err := s.UpsertTorrents(ctx, []TorrentRecord{
+		{
+			InfoHash:    hOldBatch,
+			NyaaID:      1001,
+			Title:       "[GroupA] Long Adventure Vol. 01-50 (CBZ)",
+			Category:    "3_1",
+			Seeders:     250,
+			PublishedAt: 1500000000,
+		},
+		{
+			InfoHash:    hUnderscore,
+			NyaaID:      1002,
+			Title:       "[GroupB] Long_Adventure_-_Vol._51.cbz",
+			Category:    "3_1",
+			Seeders:     80,
+			PublishedAt: 1600000000,
+		},
+		{
+			InfoHash:    hNewOther,
+			NyaaID:      1003,
+			Title:       "[GroupC] Unrelated Anthology Vol. 01 (CBZ)",
+			Category:    "3_1",
+			Seeders:     500,
+			PublishedAt: 1750000000,
+		},
+	}); err != nil {
+		t.Fatalf("UpsertTorrents failed: %v", err)
+	}
+
+	if err := s.ReplaceTorrentFiles(ctx, hOldBatch, []TorrentFileRecord{
+		{InfoHash: hOldBatch, FileIndex: 0, Path: "Long Adventure Vol. 01.cbz", Size: 1024, IsArchive: true},
+	}); err != nil {
+		t.Fatalf("ReplaceTorrentFiles failed: %v", err)
+	}
+	if err := s.UpsertP2PTorrent(ctx, P2PTorrentRecord{
+		InfoHash: hUnderscore,
+		State:    "seeding",
+	}); err != nil {
+		t.Fatalf("UpsertP2PTorrent failed: %v", err)
+	}
+
+	found, err := s.SearchTorrentsByNorms(ctx, []string{"long adventure"}, 10)
+	if err != nil {
+		t.Fatalf("SearchTorrentsByNorms failed: %v", err)
+	}
+	if len(found) != 2 {
+		t.Fatalf("expected 2 matching torrents, got %d: %+v", len(found), found)
+	}
+	if found[0].InfoHash != hOldBatch || found[1].InfoHash != hUnderscore {
+		t.Fatalf("expected seeders-desc ordering [oldBatch, underscore], got %+v", found)
+	}
+
+	status, err := s.GetTorrentCatalogStatus(ctx, []string{hOldBatch, hUnderscore, hMissing})
+	if err != nil {
+		t.Fatalf("GetTorrentCatalogStatus failed: %v", err)
+	}
+	if !status.InCatalog[hOldBatch] || !status.Inspected[hOldBatch] || status.P2PStates[hOldBatch] != "" {
+		t.Fatalf("unexpected status for hOldBatch: %+v", status)
+	}
+	if !status.InCatalog[hUnderscore] || status.Inspected[hUnderscore] || status.P2PStates[hUnderscore] != "seeding" {
+		t.Fatalf("unexpected status for hUnderscore: %+v", status)
+	}
+	if status.InCatalog[hMissing] || status.Inspected[hMissing] {
+		t.Fatalf("expected hMissing absent from catalog status: %+v", status)
+	}
+}

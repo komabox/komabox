@@ -265,3 +265,48 @@ export interface DebridServiceView {
 export interface ServicesResponse {
   services: DebridServiceView[];
 }
+
+export interface IndexerTorrentItem {
+  nyaaId: number;
+  infoHash: string;
+  title: string;
+  category: string;
+  size: number;
+  sizeLabel?: string;
+  seeders: number;
+  leechers: number;
+  completed: number;
+  publishedAt: number;
+  normalizedTitle: string;
+  seriesId: string;
+  matched: boolean;
+  volume?: string;
+  chapter?: string;
+  group?: string;
+  format?: string;
+  isBatch?: boolean;
+  disregarded?: boolean;
+  inCatalog: boolean;
+  inspected: boolean;
+  p2pState?: string;
+  debridCached?: boolean;
+}
+
+export interface IndexerSearchResult {
+  query: string;
+  category: string;
+  sort: string;
+  page: number;
+  hasNextPage: boolean;
+  source: string;
+  items: IndexerTorrentItem[];
+}
+
+export interface IndexerImportResult {
+  infoHash: string;
+  seriesId: string;
+  matched: boolean;
+  normalizedTitle: string;
+  fileCount: number;
+  releases: ReleaseItem[];
+}

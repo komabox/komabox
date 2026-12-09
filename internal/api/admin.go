@@ -15,8 +15,10 @@ import (
 	"sync"
 	"time"
 
+	"github.com/komabox/komabox/internal/catalog"
 	"github.com/komabox/komabox/internal/config"
 	"github.com/komabox/komabox/internal/debrid"
+	"github.com/komabox/komabox/internal/nyaa"
 	"github.com/komabox/komabox/internal/p2p"
 	"github.com/komabox/komabox/internal/store"
 )
@@ -824,6 +826,94 @@ func (s *Server) handleAdminReorderServices(w http.ResponseWriter, r *http.Reque
 	writeJSON(w, http.StatusOK, map[string]any{
 		"services": s.buildServiceViews(updatedCfg),
 	})
+}
+
+func (s *Server) handleAdminIndexerSearch(w http.ResponseWriter, r *http.Request) {
+	if s.catalog == nil {
+		writeError(w, http.StatusServiceUnavailable, "catalog service unavailable")
+		return
+	}
+	cfg := s.getConfig()
+	q := r.URL.Query()
+	cat := strings.TrimSpace(q.Get("category"))
+	if cat == "" || strings.EqualFold(cat, "default") {
+		cat = cfg.DefaultCategory
+	}
+	sortKey := strings.TrimSpace(q.Get("sort"))
+	if sortKey == "" {
+		sortKey = nyaa.SortSeeders
+	}
+	page := parsePositiveInt(q.Get("page"), 1)
+	rawCheckDebrid := strings.TrimSpace(q.Get("checkDebrid"))
+	checkDebrid := strings.EqualFold(rawCheckDebrid, "true") || rawCheckDebrid == "1"
+
+	res, err := s.catalog.SearchIndexer(r.Context(), catalog.IndexerSearchRequest{
+		Query:       q.Get("q"),
+		Category:    cat,
+		Sort:        sortKey,
+		Page:        page,
+		CheckDebrid: checkDebrid,
+		BypassCache: s.requestCacheBypass(r),
+	})
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handleAdminIndexerImport(w http.ResponseWriter, r *http.Request) {
+	if s.catalog == nil {
+		writeError(w, http.StatusServiceUnavailable, "catalog service unavailable")
+		return
+	}
+	var body struct {
+		Torrent struct {
+			InfoHash    string `json:"infoHash"`
+			NyaaID      int64  `json:"nyaaId"`
+			Title       string `json:"title"`
+			Category    string `json:"category"`
+			Size        int64  `json:"size"`
+			SizeLabel   string `json:"sizeLabel"`
+			Seeders     int    `json:"seeders"`
+			Leechers    int    `json:"leechers"`
+			Completed   int    `json:"completed"`
+			PublishedAt int64  `json:"publishedAt"`
+		} `json:"torrent"`
+		Inspect *bool `json:"inspect"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json body")
+		return
+	}
+	inspect := true
+	if body.Inspect != nil {
+		inspect = *body.Inspect
+	}
+	res, err := s.catalog.ImportIndexerTorrent(r.Context(), store.TorrentRecord{
+		InfoHash:    body.Torrent.InfoHash,
+		NyaaID:      body.Torrent.NyaaID,
+		Title:       body.Torrent.Title,
+		Category:    body.Torrent.Category,
+		Size:        body.Torrent.Size,
+		SizeLabel:   body.Torrent.SizeLabel,
+		Seeders:     body.Torrent.Seeders,
+		Leechers:    body.Torrent.Leechers,
+		Completed:   body.Torrent.Completed,
+		PublishedAt: body.Torrent.PublishedAt,
+	}, inspect)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	slog.Info("admin imported indexer torrent",
+		"infoHash", res.InfoHash,
+		"seriesId", res.SeriesID,
+		"matched", res.Matched,
+		"fileCount", res.FileCount,
+		"releases", len(res.Releases),
+	)
+	writeJSON(w, http.StatusOK, res)
 }
 
 func maskSecret(s string) string {

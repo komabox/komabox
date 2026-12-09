@@ -1311,3 +1311,296 @@ func TestGetReleasesFilteringAndVolumeDedup(t *testing.T) {
 		}
 	}
 }
+
+func TestBrowseKeywordSearchCapsNyaaPages(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "search-cap.db"))
+	if err != nil {
+		t.Fatalf("Open store failed: %v", err)
+	}
+	defer st.Close()
+
+	nyaaHits := make(map[string]int)
+	nyaaClient := nyaa.NewClient("https://mirror.example.test", "test-agent", &http.Client{
+		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			p := req.URL.Query().Get("p")
+			nyaaHits[p]++
+			pageNum := 1
+			_, _ = fmt.Sscanf(p, "%d", &pageNum)
+			hash := fmt.Sprintf("%040x", pageNum)
+			nextHTML := `<ul class="pagination"><li class="next"><a href="/?p=next">»</a></li></ul>`
+			if pageNum >= 6 {
+				nextHTML = `<ul class="pagination"><li class="next disabled"><span>»</span></li></ul>`
+			}
+			body := fmt.Sprintf(`<!doctype html><html><body><table class="torrent-list"><tbody>
+<tr>
+  <td><a href="/?c=3_1"></a></td>
+  <td><a href="/view/%d">[ScanTeam] Sample Epic Vol. %02d (CBZ)</a></td>
+  <td><a href="/download/%d.torrent">dl</a><a href="magnet:?xt=urn:btih:%s">m</a></td>
+  <td>100.0 MiB</td>
+  <td data-timestamp="%d">2026-01-01</td>
+  <td>50</td><td>1</td><td>100</td>
+</tr>
+</tbody></table>%s</body></html>`, 9000+pageNum, pageNum, 9000+pageNum, hash, 1700000000+pageNum*100, nextHTML)
+			return &http.Response{
+				StatusCode: 200,
+				Header:     make(http.Header),
+				Body:       io.NopCloser(strings.NewReader(body)),
+			}, nil
+		}),
+	})
+
+	svc := NewService(st, nyaaClient, nil)
+
+	// Client page 1 for a keyword search should stop after maxSearchNyaaPages (3) instead of crawling all 6+ pages.
+	res1, err := svc.Browse(context.Background(), BrowseRequest{
+		Query:    "Sample Epic",
+		Category: nyaa.CategoryEnglish,
+		Sort:     nyaa.SortSeeders,
+		Page:     1,
+	})
+	if err != nil {
+		t.Fatalf("Browse search page 1 failed: %v", err)
+	}
+	if len(res1.Items) != 1 || !res1.HasNextPage {
+		t.Fatalf("expected 1 grouped series with hasNextPage=true, got len=%d hasNext=%v", len(res1.Items), res1.HasNextPage)
+	}
+	if len(nyaaHits) != maxSearchNyaaPages {
+		t.Fatalf("expected exactly %d Nyaa page hits on search page 1, got %d: %+v", maxSearchNyaaPages, len(nyaaHits), nyaaHits)
+	}
+
+	// Client page 2 reuses cached Nyaa pages 1..3 and fetches pages 4..6.
+	res2, err := svc.Browse(context.Background(), BrowseRequest{
+		Query:    "Sample Epic",
+		Category: nyaa.CategoryEnglish,
+		Sort:     nyaa.SortSeeders,
+		Page:     2,
+	})
+	if err != nil {
+		t.Fatalf("Browse search page 2 failed: %v", err)
+	}
+	if len(res2.Items) != 1 || res2.HasNextPage {
+		t.Fatalf("expected 1 grouped series with hasNextPage=false on page 2, got len=%d hasNext=%v", len(res2.Items), res2.HasNextPage)
+	}
+	if nyaaHits["1"] != 1 || nyaaHits["2"] != 1 || nyaaHits["3"] != 1 || nyaaHits["4"] != 1 || nyaaHits["5"] != 1 || nyaaHits["6"] != 1 {
+		t.Fatalf("unexpected Nyaa page hit counts across pages 1..6: %+v", nyaaHits)
+	}
+}
+
+func TestGetReleasesPreCapChapterFilterAndInspectedRetention(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "precap.db"))
+	if err != nil {
+		t.Fatalf("Open store failed: %v", err)
+	}
+	defer st.Close()
+
+	ctx := context.Background()
+	if err := st.UpsertTitleMapping(ctx, store.TitleMappingRecord{
+		NormalizedTitle: "epic saga",
+		AniListID:       888,
+		ManualOverride:  true,
+	}); err != nil {
+		t.Fatalf("UpsertTitleMapping failed: %v", err)
+	}
+
+	var recs []store.TorrentRecord
+	// 30 newer single-chapter torrents (more than maxReleaseTorrents = 25).
+	for i := 1; i <= 30; i++ {
+		recs = append(recs, store.TorrentRecord{
+			InfoHash:    fmt.Sprintf("a%039x", i),
+			NyaaID:      int64(2000 + i),
+			Title:       fmt.Sprintf("[WeeklyTeam] Epic Saga Ch. %03d (CBZ)", 100+i),
+			Category:    nyaa.CategoryEnglish,
+			Seeders:     20,
+			PublishedAt: int64(1750000000 + i*100),
+		})
+	}
+	// 1 older volume torrent that would have been pushed past maxReleaseTorrents by the 30 chapters.
+	hOlderVol := "b000000000000000000000000000000000000001"
+	recs = append(recs, store.TorrentRecord{
+		InfoHash:    hOlderVol,
+		NyaaID:      1500,
+		Title:       "[VolTeam] Epic Saga Vol. 10 (CBZ)",
+		Category:    nyaa.CategoryEnglish,
+		Seeders:     45,
+		PublishedAt: 1700000000,
+	})
+	// 1 very old batch torrent that was explicitly imported & inspected from deep Nyaa pages.
+	hOldInspectedBatch := "c000000000000000000000000000000000000001"
+	recs = append(recs, store.TorrentRecord{
+		InfoHash:    hOldInspectedBatch,
+		NyaaID:      1100,
+		Title:       "[BatchTeam] Epic Saga Vol. 01-09 (CBZ)",
+		Category:    nyaa.CategoryEnglish,
+		Seeders:     180,
+		PublishedAt: 1550000000,
+	})
+	if err := st.UpsertTorrents(ctx, recs); err != nil {
+		t.Fatalf("UpsertTorrents failed: %v", err)
+	}
+	if err := st.ReplaceTorrentFiles(ctx, hOldInspectedBatch, []store.TorrentFileRecord{
+		{
+			InfoHash:         hOldInspectedBatch,
+			FileIndex:        0,
+			Path:             "Epic Saga Vol. 01.cbz",
+			Size:             2048,
+			ParsedVolume:     "1",
+			NormalizedSeries: "epic saga",
+			IsArchive:        true,
+		},
+	}); err != nil {
+		t.Fatalf("ReplaceTorrentFiles failed: %v", err)
+	}
+
+	svc := NewService(st, nil, nil)
+	releases, err := svc.GetReleases(ctx, "al:888", ReleasesOptions{
+		UncachedPolicy: "p2p",
+		HideChapters:   true,
+	})
+	if err != nil {
+		t.Fatalf("GetReleases failed: %v", err)
+	}
+	if len(releases) != 2 {
+		t.Fatalf("expected 2 volume releases (Vol. 10 + old inspected batch Vol. 01), got %d: %+v", len(releases), releases)
+	}
+	seenHashes := map[string]bool{}
+	for _, r := range releases {
+		seenHashes[r.InfoHash] = true
+	}
+	if !seenHashes[hOlderVol] || !seenHashes[hOldInspectedBatch] {
+		t.Fatalf("expected both older volume and inspected batch to survive cap, got %+v", releases)
+	}
+}
+
+func TestSearchIndexerAndImport(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "indexer-search.db"))
+	if err != nil {
+		t.Fatalf("Open store failed: %v", err)
+	}
+	defer st.Close()
+
+	ctx := context.Background()
+	hBatch := "f111111111111111111111111111111111111111"
+	hOther := "f222222222222222222222222222222222222222"
+
+	metaBytes := buildBatchTorrentBytes(
+		"Deep Quest Vol. 01.cbz",
+		"Deep Quest Vol. 02.cbz",
+	)
+
+	htmlPage := fmt.Sprintf(`<!doctype html><html><body><table class="torrent-list"><tbody>
+<tr>
+  <td><a href="/?c=3_1"></a></td>
+  <td><a href="/view/4401">[BatchGroup] Deep Quest Vol. 01-02 (CBZ)</a></td>
+  <td><a href="/download/4401.torrent">dl</a><a href="magnet:?xt=urn:btih:%s">m</a></td>
+  <td>420.0 MiB</td>
+  <td data-timestamp="1600000000">2020-09-13</td>
+  <td>120</td><td>5</td><td>900</td>
+</tr>
+<tr>
+  <td><a href="/?c=3_1"></a></td>
+  <td><a href="/view/4402">[NovelGroup] Deep Quest Vol. 01 (EPUB)</a></td>
+  <td><a href="/download/4402.torrent">dl</a><a href="magnet:?xt=urn:btih:%s">m</a></td>
+  <td>12.0 MiB</td>
+  <td data-timestamp="1600000100">2020-09-13</td>
+  <td>15</td><td>1</td><td>50</td>
+</tr>
+</tbody></table><ul class="pagination"><li class="next"><a href="/?p=3">»</a></li></ul></body></html>`, hBatch, hOther)
+
+	nyaaClient := nyaa.NewClient("https://mirror.example.test", "test-agent", &http.Client{
+		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			if strings.HasSuffix(req.URL.Path, "/download/4401.torrent") {
+				return &http.Response{
+					StatusCode: 200,
+					Header:     make(http.Header),
+					Body:       io.NopCloser(bytes.NewReader(metaBytes)),
+				}, nil
+			}
+			return &http.Response{
+				StatusCode: 200,
+				Header:     make(http.Header),
+				Body:       io.NopCloser(strings.NewReader(htmlPage)),
+			}, nil
+		}),
+	})
+
+	enricher := &fakeEnricher{
+		byTitle: map[string]metadata.SeriesMetadata{
+			"deep quest": {
+				AniListID: 7777,
+				Title:     "Deep Quest Official",
+				Status:    "RELEASING",
+			},
+		},
+		byID: map[int]metadata.SeriesMetadata{
+			7777: {
+				AniListID: 7777,
+				Title:     "Deep Quest Official",
+				Status:    "RELEASING",
+			},
+		},
+	}
+
+	svc := NewService(st, nyaaClient, enricher)
+	svc.SetDebridChecker(&fakeDebrid{cached: map[string]bool{hBatch: true}})
+
+	// 1. Raw indexer search does NOT call AniList and does NOT auto-insert into SQLite.
+	res, err := svc.SearchIndexer(ctx, IndexerSearchRequest{
+		Query:       "Deep Quest",
+		Category:    nyaa.CategoryEnglish,
+		Sort:        nyaa.SortSeeders,
+		Page:        2,
+		CheckDebrid: true,
+	})
+	if err != nil {
+		t.Fatalf("SearchIndexer failed: %v", err)
+	}
+	if res.Page != 2 || !res.HasNextPage || len(res.Items) != 2 {
+		t.Fatalf("unexpected SearchIndexer result: %+v", res)
+	}
+	if enricher.matchCalls != 0 {
+		t.Fatalf("expected 0 AniList calls during raw SearchIndexer, got %d", enricher.matchCalls)
+	}
+	if res.Items[0].InCatalog || res.Items[0].Inspected {
+		t.Fatalf("expected batch torrent not in catalog before import: %+v", res.Items[0])
+	}
+	if res.Items[0].DebridCached == nil || !*res.Items[0].DebridCached {
+		t.Fatalf("expected DebridCached=true for hBatch: %+v", res.Items[0])
+	}
+	if !res.Items[1].Disregarded {
+		t.Fatalf("expected EPUB item flagged as disregarded: %+v", res.Items[1])
+	}
+
+	// 2. Import & inspect persists the torrent, expands its files, and resolves AniList series.
+	imp, err := svc.ImportIndexerTorrent(ctx, store.TorrentRecord{
+		InfoHash:    res.Items[0].InfoHash,
+		NyaaID:      res.Items[0].NyaaID,
+		Title:       res.Items[0].Title,
+		Category:    res.Items[0].Category,
+		Size:        res.Items[0].Size,
+		SizeLabel:   res.Items[0].SizeLabel,
+		Seeders:     res.Items[0].Seeders,
+		Leechers:    res.Items[0].Leechers,
+		Completed:   res.Items[0].Completed,
+		PublishedAt: res.Items[0].PublishedAt,
+	}, true)
+	if err != nil {
+		t.Fatalf("ImportIndexerTorrent failed: %v", err)
+	}
+	if imp.SeriesID != "al:7777" || !imp.Matched || imp.FileCount != 2 || len(imp.Releases) != 2 {
+		t.Fatalf("unexpected import result: %+v", imp)
+	}
+
+	// 3. Subsequent SearchIndexer reports the torrent as InCatalog, Inspected, and Mapped.
+	resAfter, err := svc.SearchIndexer(ctx, IndexerSearchRequest{
+		Query:    "Deep Quest",
+		Category: nyaa.CategoryEnglish,
+		Sort:     nyaa.SortSeeders,
+		Page:     2,
+	})
+	if err != nil {
+		t.Fatalf("SearchIndexer after import failed: %v", err)
+	}
+	if !resAfter.Items[0].InCatalog || !resAfter.Items[0].Inspected || !resAfter.Items[0].Matched || resAfter.Items[0].SeriesID != "al:7777" {
+		t.Fatalf("expected imported status reflected in SearchIndexer: %+v", resAfter.Items[0])
+	}
+}

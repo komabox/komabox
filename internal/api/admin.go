@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/komabox/komabox/internal/config"
@@ -90,47 +91,73 @@ func repoURLs(repoDir, baseURL string) map[string]string {
 }
 
 func (s *Server) handleAdminDownloads(w http.ResponseWriter, r *http.Request) {
-	var p2pViews []downloadView
+	ctx := r.Context()
+	forceRefresh := strings.EqualFold(r.URL.Query().Get("refresh"), "true")
+
+	var (
+		wg          sync.WaitGroup
+		p2pViews    []downloadView
+		p2pErr      error
+		debTorrents []debrid.UserTorrent
+		debErr      string
+	)
+
 	if s.p2p != nil {
-		statuses, err := s.p2p.ListStatus(r.Context())
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-		for _, st := range statuses {
-			files := s.p2p.ListTorrentFiles(r.Context(), st.InfoHash)
-			selected := st.SelectedFiles
-			if selected == nil {
-				if rec, _ := s.store.GetP2PTorrent(r.Context(), st.InfoHash); rec != nil {
-					selected = rec.SelectedFiles
-				}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			statuses, err := s.p2p.ListStatus(ctx)
+			if err != nil {
+				p2pErr = err
+				return
 			}
-			p2pViews = append(p2pViews, downloadView{
-				TransferStatus: st,
-				SelectedFiles:  selected,
-				Files:          files,
-			})
-		}
+			views := make([]downloadView, 0, len(statuses))
+			for _, st := range statuses {
+				files := s.p2p.ListTorrentFiles(ctx, st.InfoHash)
+				views = append(views, downloadView{
+					TransferStatus: st,
+					SelectedFiles:  st.SelectedFiles,
+					Files:          files,
+				})
+			}
+			p2pViews = views
+		}()
 	}
 
-	var debTorrents []debrid.UserTorrent
-	var debErr string
 	if s.debrid != nil && s.debrid.Enabled() {
-		initiated, err := s.store.ListDebridDownloadHashes(r.Context())
-		if err != nil {
-			debErr = err.Error()
-		} else if len(initiated) > 0 {
-			items, err := s.debrid.ListUserTorrents(r.Context())
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			initiated, err := s.store.ListDebridDownloadHashes(ctx)
 			if err != nil {
 				debErr = err.Error()
+				return
+			}
+			if len(initiated) == 0 {
+				return
+			}
+			var items []debrid.UserTorrent
+			if forceRefresh {
+				items, err = s.debrid.ListUserTorrentsFresh(ctx)
 			} else {
-				for _, item := range items {
-					if _, ok := initiated[strings.ToLower(strings.TrimSpace(item.Hash))]; ok {
-						debTorrents = append(debTorrents, item)
-					}
+				items, err = s.debrid.ListUserTorrents(ctx)
+			}
+			if err != nil {
+				debErr = err.Error()
+				return
+			}
+			for _, item := range items {
+				if _, ok := initiated[strings.ToLower(strings.TrimSpace(item.Hash))]; ok {
+					debTorrents = append(debTorrents, item)
 				}
 			}
-		}
+		}()
+	}
+
+	wg.Wait()
+	if p2pErr != nil {
+		writeError(w, http.StatusInternalServerError, p2pErr.Error())
+		return
 	}
 
 	writeJSON(w, http.StatusOK, map[string]any{

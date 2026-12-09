@@ -14,7 +14,7 @@ import {
 } from "lucide-react";
 import { useApp } from "../context/AppContext";
 import { apiJSON } from "../lib/api";
-import { fmtBytes, fmtRate, fmtTransferState } from "../lib/format";
+import { fmtBytes, fmtProviderName, fmtRate, fmtTransferState } from "../lib/format";
 import type { DownloadsResponse, P2PDownload } from "../types/api";
 
 type PollSetting = "auto" | "2000" | "5000" | "10000" | "off";
@@ -52,10 +52,11 @@ export function DownloadsPage() {
   const [busyHash, setBusyHash] = useState<string | null>(null);
 
   const fetchDownloads = useCallback(
-    async (silent: boolean) => {
+    async (silent: boolean, forceRefresh = false) => {
       if (!silent) setRefreshing(true);
       try {
-        const res = await apiJSON<DownloadsResponse>("/admin/api/downloads");
+        const endpoint = forceRefresh ? "/admin/api/downloads?refresh=true" : "/admin/api/downloads";
+        const res = await apiJSON<DownloadsResponse>(endpoint);
         setData({
           p2p: res.p2p || [],
           debrid: res.debrid || [],
@@ -90,7 +91,7 @@ export function DownloadsPage() {
 
   const effectiveIntervalMs = useMemo(() => {
     if (pollSetting === "off") return 0;
-    if (pollSetting === "auto") return hasActiveTransfer ? 2000 : 5000;
+    if (pollSetting === "auto") return hasActiveTransfer ? 2000 : 15000;
     return Number(pollSetting);
   }, [pollSetting, hasActiveTransfer]);
 
@@ -267,7 +268,7 @@ export function DownloadsPage() {
               className="bg-transparent text-xs font-medium text-slate-100 outline-none"
             >
               <option value="auto" className="bg-slate-900">
-                Smart ({hasActiveTransfer ? "2s" : "5s"})
+                Smart ({hasActiveTransfer ? "2s" : "15s"})
               </option>
               <option value="2000" className="bg-slate-900">
                 Every 2s
@@ -285,7 +286,7 @@ export function DownloadsPage() {
           </div>
           <button
             type="button"
-            onClick={() => void fetchDownloads(false)}
+            onClick={() => void fetchDownloads(false, true)}
             disabled={refreshing}
             className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-slate-500 disabled:opacity-60"
           >
@@ -573,7 +574,7 @@ export function DownloadsPage() {
                     <div className="flex flex-wrap items-center gap-2">
                       {d.provider && (
                         <span className="rounded bg-indigo-500/15 px-1.5 py-0.5 text-[11px] font-medium text-indigo-300">
-                          {d.provider}
+                          {fmtProviderName(d.provider)}
                         </span>
                       )}
                       <span className="text-sm font-medium text-slate-100">{d.name || d.hash}</span>

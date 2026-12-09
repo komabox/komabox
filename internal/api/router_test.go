@@ -980,4 +980,24 @@ func TestAdminDownloadsFiltersDebridToInitiatedItems(t *testing.T) {
 	if stubClient.listCalls != 1 {
 		t.Fatalf("expected 1 provider call, got %d", stubClient.listCalls)
 	}
+
+	// 3. Immediate repeat call hits the in-memory cache without re-querying provider.
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/admin/api/downloads", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on cached GET /admin/api/downloads, got %d", rec.Code)
+	}
+	if stubClient.listCalls != 1 {
+		t.Fatalf("expected cached call to keep provider calls at 1, got %d", stubClient.listCalls)
+	}
+
+	// 4. Explicit refresh=true bypasses the cache.
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/admin/api/downloads?refresh=true", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on refresh GET /admin/api/downloads, got %d", rec.Code)
+	}
+	if stubClient.listCalls != 2 {
+		t.Fatalf("expected refresh=true to trigger 2nd provider call, got %d", stubClient.listCalls)
+	}
 }

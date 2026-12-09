@@ -17,7 +17,7 @@ import {
   X,
 } from "lucide-react";
 import { useApp } from "../context/AppContext";
-import { fmtDuration } from "../lib/format";
+import { fmtDuration, fmtProviderName } from "../lib/format";
 
 const navItems = [
   { to: "/downloads", label: "Downloads & Queue", icon: Download },
@@ -125,8 +125,8 @@ export function Layout() {
               <span>Debrid</span>
               <span className="truncate pl-2 text-slate-300">
                 {overview.debridProviders && overview.debridProviders.length > 0
-                  ? overview.debridProviders.join(", ")
-                  : overview.debridProvider || "Disabled"}
+                  ? overview.debridProviders.map((p) => fmtProviderName(p)).join(", ")
+                  : fmtProviderName(overview.debridProvider) || "Disabled"}
               </span>
             </div>
           </div>

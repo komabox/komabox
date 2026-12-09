@@ -17,7 +17,12 @@ import (
 	"github.com/komabox/komabox/internal/store"
 )
 
-const debridCacheTTL = 15 * time.Minute
+const (
+	debridCacheTTL             = 15 * time.Minute
+	userTorrentsActiveFreshTTL = 5 * time.Second
+	userTorrentsIdleFreshTTL   = 30 * time.Second
+	userTorrentsStaleTTL       = 5 * time.Minute
+)
 
 // CachedFile describes a file inside a Debrid-cached torrent.
 type CachedFile struct {
@@ -65,6 +70,17 @@ type DebridClient interface {
 	ResolveOrQueueFile(ctx context.Context, magnet, infoHash, filePath string, allowUncached bool) (ResolveResult, error)
 }
 
+type userTorrentsCache struct {
+	mu           sync.Mutex
+	items        []UserTorrent
+	fetchedAt    time.Time
+	hasValue     bool
+	refreshing   bool
+	inflightDone chan struct{}
+	inflightRes  []UserTorrent
+	inflightErr  error
+}
+
 // Manager coordinates one or more priority-ordered DebridClients with provider-scoped SQLite caching
 // and satisfies catalog.DebridChecker.
 type Manager struct {
@@ -72,6 +88,7 @@ type Manager struct {
 	clients []DebridClient
 	store   *store.Store
 	nowFn   func() time.Time
+	utCache userTorrentsCache
 }
 
 // NewManager wraps a single DebridClient with SQLite debrid_cache persistence.
@@ -113,6 +130,18 @@ func (m *Manager) SetClients(clients []DebridClient) {
 	m.mu.Lock()
 	m.clients = filtered
 	m.mu.Unlock()
+	m.invalidateUserTorrentsCache()
+}
+
+func (m *Manager) invalidateUserTorrentsCache() {
+	if m == nil {
+		return
+	}
+	m.utCache.mu.Lock()
+	m.utCache.items = nil
+	m.utCache.fetchedAt = time.Time{}
+	m.utCache.hasValue = false
+	m.utCache.mu.Unlock()
 }
 
 func (m *Manager) enabledClients() []DebridClient {
@@ -260,8 +289,11 @@ func (m *Manager) ResolveOrQueueFile(ctx context.Context, magnet, infoHash, file
 	}
 	if len(clients) == 1 {
 		res, err := clients[0].ResolveOrQueueFile(ctx, magnet, infoHash, filePath, allowUncached)
-		if err == nil && res.Provider == "" {
-			res.Provider = clients[0].Name()
+		if err == nil {
+			if res.Provider == "" {
+				res.Provider = clients[0].Name()
+			}
+			m.invalidateUserTorrentsCache()
 		}
 		return res, err
 	}
@@ -290,6 +322,7 @@ func (m *Manager) ResolveOrQueueFile(ctx context.Context, magnet, infoHash, file
 		if res.Provider == "" {
 			res.Provider = cl.Name()
 		}
+		m.invalidateUserTorrentsCache()
 		return res, nil
 	}
 
@@ -306,6 +339,7 @@ func (m *Manager) ResolveOrQueueFile(ctx context.Context, magnet, infoHash, file
 			if res.Provider == "" {
 				res.Provider = cl.Name()
 			}
+			m.invalidateUserTorrentsCache()
 			return res, nil
 		}
 	}
@@ -316,36 +350,191 @@ func (m *Manager) ResolveOrQueueFile(ctx context.Context, magnet, infoHash, file
 	return ResolveResult{}, errors.New("no debrid provider had torrent cached")
 }
 
-// ListUserTorrents aggregates user torrents from all active Debrid providers in priority order.
+// ListUserTorrents aggregates user torrents from all active Debrid providers in priority order,
+// using a short-lived stale-while-revalidate cache to avoid blocking frequent dashboard polls on
+// remote provider latency.
 func (m *Manager) ListUserTorrents(ctx context.Context) ([]UserTorrent, error) {
 	clients := m.enabledClients()
 	if len(clients) == 0 {
 		return nil, nil
 	}
+
+	m.utCache.mu.Lock()
+	now := m.nowFn()
+	if m.utCache.hasValue {
+		age := now.Sub(m.utCache.fetchedAt)
+		freshTTL := userTorrentsIdleFreshTTL
+		if hasActiveUserTorrent(m.utCache.items) {
+			freshTTL = userTorrentsActiveFreshTTL
+		}
+		if age < freshTTL {
+			out := cloneUserTorrents(m.utCache.items)
+			m.utCache.mu.Unlock()
+			return out, nil
+		}
+		if age < userTorrentsStaleTTL {
+			out := cloneUserTorrents(m.utCache.items)
+			if !m.utCache.refreshing {
+				m.utCache.refreshing = true
+				go m.refreshUserTorrentsBackground()
+			}
+			m.utCache.mu.Unlock()
+			return out, nil
+		}
+	}
+
+	if done := m.utCache.inflightDone; done != nil {
+		m.utCache.mu.Unlock()
+		select {
+		case <-done:
+			m.utCache.mu.Lock()
+			res := cloneUserTorrents(m.utCache.inflightRes)
+			err := m.utCache.inflightErr
+			m.utCache.mu.Unlock()
+			return res, err
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+
+	done := make(chan struct{})
+	m.utCache.inflightDone = done
+	m.utCache.mu.Unlock()
+
+	items, err := m.fetchUserTorrentsFromClients(ctx, clients)
+
+	m.utCache.mu.Lock()
+	if err == nil {
+		m.utCache.items = items
+		m.utCache.fetchedAt = m.nowFn()
+		m.utCache.hasValue = true
+	}
+	m.utCache.inflightRes = items
+	m.utCache.inflightErr = err
+	m.utCache.inflightDone = nil
+	close(done)
+	m.utCache.mu.Unlock()
+
+	if err != nil {
+		return nil, err
+	}
+	return cloneUserTorrents(items), nil
+}
+
+// ListUserTorrentsFresh bypasses the in-memory cache and queries all active Debrid providers directly,
+// updating the cache on success.
+func (m *Manager) ListUserTorrentsFresh(ctx context.Context) ([]UserTorrent, error) {
+	clients := m.enabledClients()
+	if len(clients) == 0 {
+		return nil, nil
+	}
+	items, err := m.fetchUserTorrentsFromClients(ctx, clients)
+	if err != nil {
+		return nil, err
+	}
+	m.utCache.mu.Lock()
+	m.utCache.items = items
+	m.utCache.fetchedAt = m.nowFn()
+	m.utCache.hasValue = true
+	m.utCache.mu.Unlock()
+	return cloneUserTorrents(items), nil
+}
+
+func (m *Manager) refreshUserTorrentsBackground() {
+	bgCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	clients := m.enabledClients()
+	var (
+		items []UserTorrent
+		err   error
+	)
+	if len(clients) > 0 {
+		items, err = m.fetchUserTorrentsFromClients(bgCtx, clients)
+	}
+	m.utCache.mu.Lock()
+	m.utCache.refreshing = false
+	if err == nil && len(clients) > 0 {
+		m.utCache.items = items
+		m.utCache.fetchedAt = m.nowFn()
+		m.utCache.hasValue = true
+	}
+	m.utCache.mu.Unlock()
+}
+
+func (m *Manager) fetchUserTorrentsFromClients(ctx context.Context, clients []DebridClient) ([]UserTorrent, error) {
+	if len(clients) == 1 {
+		items, err := clients[0].ListUserTorrents(ctx)
+		if err != nil {
+			slog.Warn("debrid list user torrents failed", "provider", clients[0].Name(), "err", err)
+			return nil, err
+		}
+		for i := range items {
+			if items[i].Provider == "" {
+				items[i].Provider = clients[0].Name()
+			}
+		}
+		return items, nil
+	}
+
+	type clientResult struct {
+		items []UserTorrent
+		err   error
+	}
+	results := make([]clientResult, len(clients))
+	var wg sync.WaitGroup
+	for idx, cl := range clients {
+		wg.Add(1)
+		go func(i int, c DebridClient) {
+			defer wg.Done()
+			items, err := c.ListUserTorrents(ctx)
+			if err != nil {
+				slog.Warn("debrid list user torrents failed", "provider", c.Name(), "err", err)
+				results[i].err = err
+				return
+			}
+			for j := range items {
+				if items[j].Provider == "" {
+					items[j].Provider = c.Name()
+				}
+			}
+			results[i].items = items
+		}(idx, cl)
+	}
+	wg.Wait()
+
 	var all []UserTorrent
 	var firstErr error
 	anySucceeded := false
-	for _, cl := range clients {
-		items, err := cl.ListUserTorrents(ctx)
-		if err != nil {
-			slog.Warn("debrid list user torrents failed", "provider", cl.Name(), "err", err)
+	for _, r := range results {
+		if r.err != nil {
 			if firstErr == nil {
-				firstErr = err
+				firstErr = r.err
 			}
 			continue
 		}
 		anySucceeded = true
-		for i := range items {
-			if items[i].Provider == "" {
-				items[i].Provider = cl.Name()
-			}
-		}
-		all = append(all, items...)
+		all = append(all, r.items...)
 	}
 	if !anySucceeded && firstErr != nil {
 		return nil, firstErr
 	}
 	return all, nil
+}
+
+func hasActiveUserTorrent(items []UserTorrent) bool {
+	for _, item := range items {
+		if !item.Ready && item.Progress < 1 {
+			return true
+		}
+	}
+	return false
+}
+
+func cloneUserTorrents(items []UserTorrent) []UserTorrent {
+	if items == nil {
+		return nil
+	}
+	return append([]UserTorrent(nil), items...)
 }
 
 func normalizeHashes(hashes []string) []string {

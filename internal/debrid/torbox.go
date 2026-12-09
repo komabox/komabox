@@ -139,7 +139,7 @@ func (c *TorBoxClient) ListUserTorrents(ctx context.Context) ([]UserTorrent, err
 	if !c.Enabled() {
 		return nil, errors.New("torbox api key not configured")
 	}
-	items, err := c.fetchUserTorrents(ctx, true)
+	items, err := c.fetchUserTorrents(ctx, true, false)
 	if err != nil {
 		return nil, err
 	}
@@ -231,10 +231,17 @@ func (c *TorBoxClient) ResolveOrQueueFile(
 	}, nil
 }
 
-func (c *TorBoxClient) fetchUserTorrents(ctx context.Context, includeFiles bool) ([]torboxTorrent, error) {
-	endpoint := "/v1/api/torrents/mylist?bypass_cache=true"
+func (c *TorBoxClient) fetchUserTorrents(ctx context.Context, includeFiles, bypassCache bool) ([]torboxTorrent, error) {
+	params := url.Values{}
 	if includeFiles {
-		endpoint = "/v1/api/torrents/mylist?files=true&bypass_cache=true"
+		params.Set("files", "true")
+	}
+	if bypassCache {
+		params.Set("bypass_cache", "true")
+	}
+	endpoint := "/v1/api/torrents/mylist"
+	if encoded := params.Encode(); encoded != "" {
+		endpoint += "?" + encoded
 	}
 	var env torboxEnvelope
 	if err := c.doJSON(ctx, http.MethodGet, endpoint, nil, "", true, &env); err != nil {
@@ -251,7 +258,7 @@ func (c *TorBoxClient) fetchUserTorrents(ctx context.Context, includeFiles bool)
 }
 
 func (c *TorBoxClient) findUserTorrentByHash(ctx context.Context, targetHash string) (torboxTorrent, bool, error) {
-	items, err := c.fetchUserTorrents(ctx, false)
+	items, err := c.fetchUserTorrents(ctx, false, true)
 	if err != nil {
 		return torboxTorrent{}, false, err
 	}

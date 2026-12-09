@@ -15,7 +15,7 @@ import {
 } from "lucide-react";
 import { useApp } from "../context/AppContext";
 import { apiJSON } from "../lib/api";
-import { fmtRate, fmtTransferState, streamPageUrl } from "../lib/format";
+import { fmtProviderName, fmtRate, fmtTransferState, streamPageUrl } from "../lib/format";
 import type { PagesResult } from "../types/api";
 
 type ReaderMode = "single" | "strip";
@@ -287,7 +287,7 @@ export function ReaderPage() {
                   </span>
                   {result.provider && (
                     <span className="rounded-full bg-indigo-500/20 px-2 py-0.5 text-indigo-300">
-                      {result.provider}
+                      {fmtProviderName(result.provider)}
                     </span>
                   )}
                   {result.state && <span>{fmtTransferState(result.state)}</span>}
@@ -339,7 +339,7 @@ export function ReaderPage() {
                 Transfer in progress — live PNG placeholder active
               </div>
               <div className="text-xs text-amber-200/80">
-                Provider: {result.provider || "-"} • State: {fmtTransferState(result.state || "buffering")} • {pct}% •{" "}
+                Provider: {fmtProviderName(result.provider) || "-"} • State: {fmtTransferState(result.state || "buffering")} • {pct}% •{" "}
                 {fmtRate(result.speedBps)} • Peers {result.peers || 0} (Seeds {result.seeders || 0})
               </div>
             </div>

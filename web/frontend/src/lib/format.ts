@@ -213,6 +213,27 @@ export function fmtTransferState(state?: string): string {
   }
 }
 
+export function fmtProviderName(provider?: string): string {
+  const p = (provider || "").trim();
+  if (!p) return "";
+  switch (p.toLowerCase()) {
+    case "torbox":
+      return "TorBox";
+    case "realdebrid":
+    case "real-debrid":
+      return "Real-Debrid";
+    case "alldebrid":
+      return "AllDebrid";
+    case "premiumize":
+      return "Premiumize";
+    case "debridlink":
+    case "debrid-link":
+      return "Debrid-Link";
+    default:
+      return humanizeLabel(p);
+  }
+}
+
 export function fmtSeriesStatus(status?: string): string {
   const s = (status || "").trim();
   if (!s) return "";

@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/komabox/komabox/internal/store"
 )
@@ -79,11 +80,12 @@ func TestTorBoxManagerCheckCachedAndResolve(t *testing.T) {
 }
 
 type stubDebridClient struct {
-	name     string
-	enabled  bool
-	cached   map[string]CachedTorrent
-	resolve  func(hash string, allowUncached bool) (ResolveResult, error)
-	torrents []UserTorrent
+	name      string
+	enabled   bool
+	cached    map[string]CachedTorrent
+	resolve   func(hash string, allowUncached bool) (ResolveResult, error)
+	torrents  []UserTorrent
+	listCalls atomic.Int32
 }
 
 func (s *stubDebridClient) Name() string  { return s.name }
@@ -98,6 +100,7 @@ func (s *stubDebridClient) CheckCached(_ context.Context, hashes []string) (map[
 	return out, nil
 }
 func (s *stubDebridClient) ListUserTorrents(_ context.Context) ([]UserTorrent, error) {
+	s.listCalls.Add(1)
 	return append([]UserTorrent(nil), s.torrents...), nil
 }
 func (s *stubDebridClient) ResolveOrQueueFile(_ context.Context, _, infoHash, _ string, allowUncached bool) (ResolveResult, error) {
@@ -168,5 +171,85 @@ func TestMultiProviderPriorityAndScopedCache(t *testing.T) {
 	list, err := mgr.ListUserTorrents(context.Background())
 	if err != nil || len(list) != 2 || list[0].Provider != "ProviderA" || list[1].Provider != "ProviderB" {
 		t.Fatalf("unexpected aggregated user torrents: %+v err=%v", list, err)
+	}
+}
+
+func TestListUserTorrentsCacheAndStaleWhileRevalidate(t *testing.T) {
+	now := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+	client := &stubDebridClient{
+		name:     "ProviderA",
+		enabled:  true,
+		torrents: []UserTorrent{{ID: 1, Hash: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", Name: "Sample Vol. 1", Ready: true, Progress: 1}},
+	}
+	mgr := NewManager(client, nil)
+	mgr.nowFn = func() time.Time { return now }
+
+	// 1. Cold call hits provider.
+	items, err := mgr.ListUserTorrents(context.Background())
+	if err != nil || len(items) != 1 || client.listCalls.Load() != 1 {
+		t.Fatalf("expected 1 upstream call, got calls=%d len=%d err=%v", client.listCalls.Load(), len(items), err)
+	}
+
+	// 2. When all torrents are ready (idle), cache stays fresh for userTorrentsIdleFreshTTL (30s).
+	now = now.Add(userTorrentsIdleFreshTTL - time.Second)
+	items, err = mgr.ListUserTorrents(context.Background())
+	if err != nil || len(items) != 1 || client.listCalls.Load() != 1 {
+		t.Fatalf("expected idle cache hit, got calls=%d len=%d err=%v", client.listCalls.Load(), len(items), err)
+	}
+
+	// 3. Past idle fresh TTL (within stale window), returns cached result immediately and refreshes in background.
+	client.torrents = []UserTorrent{{ID: 2, Hash: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", Name: "Sample Vol. 2", Ready: false, Progress: 0.4}}
+	now = now.Add(2 * time.Second)
+	items, err = mgr.ListUserTorrents(context.Background())
+	if err != nil || len(items) != 1 {
+		t.Fatalf("expected stale cache return, got len=%d err=%v", len(items), err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for client.listCalls.Load() < 2 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if client.listCalls.Load() != 2 {
+		t.Fatalf("expected background refresh call, got calls=%d", client.listCalls.Load())
+	}
+
+	// 4. Now that an active (!Ready) torrent is cached, fresh TTL drops to userTorrentsActiveFreshTTL (5s).
+	now = now.Add(userTorrentsActiveFreshTTL - time.Second)
+	items, err = mgr.ListUserTorrents(context.Background())
+	if err != nil || len(items) != 1 || items[0].ID != 2 || client.listCalls.Load() != 2 {
+		t.Fatalf("expected active cache hit, got calls=%d items=%+v err=%v", client.listCalls.Load(), items, err)
+	}
+	now = now.Add(2 * time.Second)
+	if _, err := mgr.ListUserTorrents(context.Background()); err != nil {
+		t.Fatalf("ListUserTorrents failed: %v", err)
+	}
+	deadline = time.Now().Add(2 * time.Second)
+	for client.listCalls.Load() < 3 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if client.listCalls.Load() != 3 {
+		t.Fatalf("expected active background refresh call, got calls=%d", client.listCalls.Load())
+	}
+
+	// 5. ListUserTorrentsFresh bypasses fresh cache.
+	items, err = mgr.ListUserTorrentsFresh(context.Background())
+	if err != nil || len(items) != 1 || client.listCalls.Load() != 4 {
+		t.Fatalf("expected fresh call, got calls=%d len=%d err=%v", client.listCalls.Load(), len(items), err)
+	}
+}
+
+func TestTorBoxListUserTorrentsOmitsBypassCache(t *testing.T) {
+	var seenQuery string
+	httpClient := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			seenQuery = r.URL.RawQuery
+			return jsonResp(`{"success":true,"data":[]}`), nil
+		}),
+	}
+	tb := NewTorBoxClient("https://api.example.test", "tb-test-key", "komabox-test/0.1", httpClient)
+	if _, err := tb.ListUserTorrents(context.Background()); err != nil {
+		t.Fatalf("ListUserTorrents failed: %v", err)
+	}
+	if seenQuery != "files=true" {
+		t.Fatalf("expected query files=true without bypass_cache, got %q", seenQuery)
 	}
 }

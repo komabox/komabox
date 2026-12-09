@@ -108,6 +108,7 @@ func TestLoadFromEnvAndApplySettings(t *testing.T) {
 		"hide_uncached_torrents":    json.RawMessage(`false`),
 		"dedup_volumes":             json.RawMessage(`false`),
 		"hide_chapters":             json.RawMessage(`false`),
+		"series_admin_mode":         json.RawMessage(`"admin"`),
 		"torbox_api_key":            json.RawMessage(`"tb-secret-key"`),
 		"torbox_enabled":            json.RawMessage(`false`),
 		"log_level":                 json.RawMessage(`"debug"`),
@@ -143,6 +144,9 @@ func TestLoadFromEnvAndApplySettings(t *testing.T) {
 	}
 	if !merged.CacheBypass {
 		t.Fatalf("expected CacheBypass true after ApplySettings")
+	}
+	if merged.SeriesAdminMode != SeriesAdminModeAdmin {
+		t.Fatalf("expected SeriesAdminMode %q after ApplySettings, got %q", SeriesAdminModeAdmin, merged.SeriesAdminMode)
 	}
 	if merged.HideUncachedTorrents || merged.DedupVolumes || merged.HideChapters {
 		t.Fatalf("expected release filtering settings disabled after ApplySettings: hideUncached=%v dedupVolumes=%v hideChapters=%v",

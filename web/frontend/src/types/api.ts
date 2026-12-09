@@ -9,6 +9,7 @@ export interface HealthzResponse {
   storageLimitBytes: number;
   defaultBrowseOrder?: string;
   defaultCategory?: string;
+  seriesAdminMode?: "admin" | "show" | "hide" | string;
 }
 
 export interface CacheStats {
@@ -233,6 +234,7 @@ export interface AdminSettings {
   hideUncachedTorrents: boolean;
   dedupVolumes: boolean;
   hideChapters: boolean;
+  seriesAdminMode: string;
   torboxEnabled: boolean;
   hasTorboxApiKey: boolean;
   torboxApiKeyMasked: string;

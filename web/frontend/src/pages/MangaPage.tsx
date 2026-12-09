@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { KeyRound, RefreshCw } from "lucide-react";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { KeyRound, RefreshCw, Shield } from "lucide-react";
 import { SeriesDetailCard } from "../components/SeriesDetailCard";
 import {
   SeriesTorrentsCard,
@@ -11,7 +11,7 @@ import {
   type DiscoverSort,
 } from "../components/SeriesTorrentsCard";
 import { groupReleasesByTorrent, type TorrentSortBy } from "../components/TorrentGroupsList";
-import { ApiError, getStoredToken } from "../lib/api";
+import { ApiError, fetchHealthz, getStoredToken } from "../lib/api";
 import type { ReleaseItem, ReleasesResponse, SeriesDetail } from "../types/api";
 
 async function fetchPublicAPI<T>(path: string, token: string): Promise<T> {
@@ -31,6 +31,7 @@ async function fetchPublicAPI<T>(path: string, token: string): Promise<T> {
 export function MangaPage() {
   const { seriesId = "" } = useParams();
   const decodedId = decodeURIComponent(seriesId);
+  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
 
   const urlToken = searchParams.get("token")?.trim() || "";
@@ -50,6 +51,23 @@ export function MangaPage() {
   const [authNeeded, setAuthNeeded] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [reloadNonce, setReloadNonce] = useState(0);
+  const [seriesAdminMode, setSeriesAdminMode] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetchHealthz().then((h) => {
+      if (cancelled || !h) return;
+      const mode = h.seriesAdminMode || "show";
+      if (mode === "admin" && decodedId) {
+        navigate(`/admin/series/${encodeURIComponent(decodedId)}`, { replace: true });
+        return;
+      }
+      setSeriesAdminMode(mode);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [decodedId, navigate]);
 
   const [sortBy, setSortBy] = useState<TorrentSortBy>("published");
   const { viewMode, setViewMode, showAllFiles, setShowAllFiles } = useSeriesViewMode();
@@ -174,6 +192,15 @@ export function MangaPage() {
               <div className="text-[11px] text-neutral-400">Series &amp; Torrent Details</div>
             </div>
           </div>
+          {seriesAdminMode === "show" && decodedId && (
+            <Link
+              to={`/admin/series/${encodeURIComponent(decodedId)}`}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-700 bg-neutral-800/80 px-3 py-1.5 text-xs font-medium text-neutral-200 transition hover:border-brand-500/60 hover:bg-neutral-800 hover:text-white"
+            >
+              <Shield className="h-3.5 w-3.5 text-brand-400" />
+              Admin View
+            </Link>
+          )}
         </div>
       </header>
 

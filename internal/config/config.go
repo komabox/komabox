@@ -24,6 +24,10 @@ const (
 	BrowseOrderSeeders = "seeders"
 	BrowseOrderLatest  = "latest"
 
+	SeriesAdminModeShow  = "show"
+	SeriesAdminModeAdmin = "admin"
+	SeriesAdminModeHide  = "hide"
+
 	CategoryAllLiterature = "3_0"
 	CategoryEnglish       = "3_1"
 	CategoryNonEnglish    = "3_2"
@@ -70,8 +74,9 @@ type Config struct {
 	P2PMaxDownloadBps     int64
 	CacheBypass           bool
 	HideUncachedTorrents  bool
-	DedupVolumes          bool
-	HideChapters          bool
+	DedupVolumes    bool
+	HideChapters    bool
+	SeriesAdminMode string
 	LogLevel              string
 	LogFormat             string
 	LogColor              string
@@ -96,8 +101,9 @@ type RuntimeOverrides struct {
 	P2PMaxDownloadBps     *int64   `json:"p2pMaxDownloadBps,omitempty"`
 	CacheBypass           *bool    `json:"cacheBypass,omitempty"`
 	HideUncachedTorrents  *bool    `json:"hideUncachedTorrents,omitempty"`
-	DedupVolumes          *bool    `json:"dedupVolumes,omitempty"`
-	HideChapters          *bool    `json:"hideChapters,omitempty"`
+	DedupVolumes    *bool    `json:"dedupVolumes,omitempty"`
+	HideChapters    *bool    `json:"hideChapters,omitempty"`
+	SeriesAdminMode *string  `json:"seriesAdminMode,omitempty"`
 	LogLevel              *string  `json:"logLevel,omitempty"`
 	LogFormat             *string  `json:"logFormat,omitempty"`
 }
@@ -152,8 +158,9 @@ func Load() Config {
 		P2PSeedRatio:          1.0,
 		P2PSeedMaxDuration:    24 * time.Hour,
 		HideUncachedTorrents:  true,
-		DedupVolumes:          true,
-		HideChapters:          true,
+		DedupVolumes:    true,
+		HideChapters:    true,
+		SeriesAdminMode: SeriesAdminModeShow,
 		LogLevel:              logging.NormalizeLevel(os.Getenv("KOMABOX_LOG_LEVEL")),
 		LogFormat:             logging.NormalizeFormat(os.Getenv("KOMABOX_LOG_FORMAT")),
 		LogColor:              envOrDefault("KOMABOX_LOG_COLOR", "auto"),
@@ -321,6 +328,9 @@ func (c Config) ApplySettings(settings map[string]json.RawMessage) Config {
 	if v, ok := decodeSetting[bool](settings, "hide_chapters"); ok {
 		c.HideChapters = v
 	}
+	if v, ok := decodeSetting[string](settings, "series_admin_mode"); ok && v != "" {
+		c.SeriesAdminMode = NormalizeSeriesAdminMode(v)
+	}
 	if v, ok := decodeSetting[string](settings, "log_level"); ok && strings.TrimSpace(v) != "" {
 		c.LogLevel = logging.NormalizeLevel(v)
 	}
@@ -359,6 +369,18 @@ func NormalizeCategory(raw string) string {
 		return strings.TrimSpace(raw)
 	default:
 		return CategoryEnglish
+	}
+}
+
+// NormalizeSeriesAdminMode canonicalizes the user series page admin link mode, defaulting invalid values to "show".
+func NormalizeSeriesAdminMode(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case SeriesAdminModeAdmin:
+		return SeriesAdminModeAdmin
+	case SeriesAdminModeHide:
+		return SeriesAdminModeHide
+	default:
+		return SeriesAdminModeShow
 	}
 }
 

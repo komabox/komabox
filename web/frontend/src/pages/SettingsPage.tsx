@@ -24,6 +24,7 @@ interface FormState {
   hideUncachedTorrents: boolean;
   dedupVolumes: boolean;
   hideChapters: boolean;
+  seriesAdminMode: string;
 }
 
 function buildFormState(s: AdminSettings): FormState {
@@ -42,6 +43,7 @@ function buildFormState(s: AdminSettings): FormState {
     hideUncachedTorrents: s.hideUncachedTorrents ?? true,
     dedupVolumes: s.dedupVolumes ?? true,
     hideChapters: s.hideChapters ?? true,
+    seriesAdminMode: s.seriesAdminMode || "show",
   };
 }
 
@@ -70,6 +72,7 @@ export function SettingsPage() {
     hideUncachedTorrents: true,
     dedupVolumes: true,
     hideChapters: true,
+    seriesAdminMode: "show",
   });
   const [saving, setSaving] = useState(false);
 
@@ -117,6 +120,7 @@ export function SettingsPage() {
         hideUncachedTorrents: form.hideUncachedTorrents,
         dedupVolumes: form.dedupVolumes,
         hideChapters: form.hideChapters,
+        seriesAdminMode: form.seriesAdminMode,
       };
 
       await apiJSON("/admin/api/settings", {
@@ -351,6 +355,22 @@ export function SettingsPage() {
               </span>
               <span className="text-[11px] text-neutral-500">
                 Only hides individual chapter releases in client apps; still shown in Admin/Web UI and Indexer Fallback entries.
+              </span>
+            </label>
+
+            <label className="flex flex-col gap-1 text-xs text-neutral-400">
+              Series Page Admin Link
+              <select
+                value={form.seriesAdminMode}
+                onChange={(e) => setForm({ ...form, seriesAdminMode: e.target.value })}
+                className="rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100 outline-none focus:border-brand-500"
+              >
+                <option value="show">Show button (default)</option>
+                <option value="admin">Always open in admin view</option>
+                <option value="hide">Hide button</option>
+              </select>
+              <span className="text-[11px] text-neutral-500">
+                Controls whether opening a series from a reader app redirects directly to the Admin UI, shows an &ldquo;Admin View&rdquo; button, or hides it.
               </span>
             </label>
           </div>

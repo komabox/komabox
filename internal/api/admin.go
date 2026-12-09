@@ -410,6 +410,7 @@ func (s *Server) handleAdminGetSettings(w http.ResponseWriter, _ *http.Request) 
 		"hideUncachedTorrents":  cfg.HideUncachedTorrents,
 		"dedupVolumes":          cfg.DedupVolumes,
 		"hideChapters":          cfg.HideChapters,
+		"seriesAdminMode":       cfg.SeriesAdminMode,
 		"torboxEnabled":         cfg.TorBoxEnabled,
 		"hasTorboxApiKey":       cfg.TorBoxAPIKey != "",
 		"torboxApiKeyMasked":    maskSecret(cfg.TorBoxAPIKey),
@@ -526,6 +527,12 @@ func (s *Server) handleAdminUpdateSettings(w http.ResponseWriter, r *http.Reques
 	}
 	if body.HideChapters != nil {
 		if err := save("hide_chapters", *body.HideChapters); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
+	if body.SeriesAdminMode != nil {
+		if err := save("series_admin_mode", config.NormalizeSeriesAdminMode(*body.SeriesAdminMode)); err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}

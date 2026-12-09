@@ -163,6 +163,7 @@ func (s *Server) handleHealthz(w http.ResponseWriter, r *http.Request) {
 		"storageLimitBytes":  cfg.StorageLimitBytes,
 		"defaultBrowseOrder": cfg.DefaultBrowseOrder,
 		"defaultCategory":    cfg.DefaultCategory,
+		"seriesAdminMode":    cfg.SeriesAdminMode,
 	})
 }
 

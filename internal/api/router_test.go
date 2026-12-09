@@ -356,17 +356,17 @@ func TestAdminAPIRepoHostAndWebUI(t *testing.T) {
 	}
 
 	// Admin settings hot-update.
-	putReq := httptest.NewRequest(http.MethodPut, "/admin/api/settings", bytes.NewBufferString(`{"nyaaUrl":"https://mirror2.example.test","defaultUncachedPolicy":"hide","defaultBrowseOrder":"latest","defaultCategory":"3_3","storageLimitBytes":0,"debridCacheLimitBytes":0}`))
+	putReq := httptest.NewRequest(http.MethodPut, "/admin/api/settings", bytes.NewBufferString(`{"nyaaUrl":"https://mirror2.example.test","defaultUncachedPolicy":"hide","defaultBrowseOrder":"latest","defaultCategory":"3_3","seriesAdminMode":"admin","storageLimitBytes":0,"debridCacheLimitBytes":0}`))
 	rec = httptest.NewRecorder()
 	router.ServeHTTP(rec, putReq)
-	if rec.Code != http.StatusOK || !bytes.Contains(rec.Body.Bytes(), []byte("mirror2.example.test")) || !bytes.Contains(rec.Body.Bytes(), []byte(`"defaultBrowseOrder":"latest"`)) || !bytes.Contains(rec.Body.Bytes(), []byte(`"defaultCategory":"3_3"`)) {
+	if rec.Code != http.StatusOK || !bytes.Contains(rec.Body.Bytes(), []byte("mirror2.example.test")) || !bytes.Contains(rec.Body.Bytes(), []byte(`"defaultBrowseOrder":"latest"`)) || !bytes.Contains(rec.Body.Bytes(), []byte(`"defaultCategory":"3_3"`)) || !bytes.Contains(rec.Body.Bytes(), []byte(`"seriesAdminMode":"admin"`)) {
 		t.Fatalf("unexpected settings update response: code=%d body=%s", rec.Code, rec.Body.String())
 	}
 
-	// /healthz reflects updated defaultBrowseOrder and defaultCategory.
+	// /healthz reflects updated defaultBrowseOrder, defaultCategory, and seriesAdminMode.
 	rec = httptest.NewRecorder()
 	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
-	if rec.Code != http.StatusOK || !bytes.Contains(rec.Body.Bytes(), []byte(`"defaultBrowseOrder":"latest"`)) || !bytes.Contains(rec.Body.Bytes(), []byte(`"defaultCategory":"3_3"`)) {
+	if rec.Code != http.StatusOK || !bytes.Contains(rec.Body.Bytes(), []byte(`"defaultBrowseOrder":"latest"`)) || !bytes.Contains(rec.Body.Bytes(), []byte(`"defaultCategory":"3_3"`)) || !bytes.Contains(rec.Body.Bytes(), []byte(`"seriesAdminMode":"admin"`)) {
 		t.Fatalf("unexpected healthz response: code=%d body=%s", rec.Code, rec.Body.String())
 	}
 

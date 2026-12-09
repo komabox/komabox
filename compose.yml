@@ -24,12 +24,9 @@ services:
       KOMABOX_TORRENT_DIR: "/torrents"
       KOMABOX_REPO_DIR: "/repo"
     volumes:
-      - komabox_data:/data
+      - ./data:/data
       - ./repo:/repo:ro
       - ./torrents:/torrents
     dns:
       - 1.1.1.1
       - 8.8.8.8
-
-volumes:
-  komabox_data:

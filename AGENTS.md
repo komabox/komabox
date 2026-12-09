@@ -57,7 +57,7 @@ Komabox is a self-hosted **manga torrent aggregation and streaming server** writ
 ### Unified Storage, Grouping & Streaming
 - **Single Torrent Library (`KOMABOX_TORRENT_DIR`, default `./torrents`)**:
   - All P2P downloads live in one managed directory. `StorageLimitBytes` (`0` = unlimited) counts actual on-disk bytes of unpinned torrent roots; least-recently-accessed unpinned torrents are evicted when over the limit.
-  - In Docker Compose the host `./torrents` directory is bind-mounted at `/torrents`. Komabox runs as `PUID`/`PGID` (default `65532`), so `./torrents` and the `komabox_data` volume must be owned by that UID; a one-off `chown` is required when using a different UID.
+  - In Docker Compose the host `./data` and `./torrents` directories are bind-mounted at `/data` and `/torrents`. Komabox runs as `PUID`/`PGID` (default `65532`), so `./data` and `./torrents` must be owned by that UID; a one-off `chown` is required when using a different UID.
   - **Pinned torrents are never auto-evicted or auto-deleted.** Adopted entries start pinned; unpinning makes them ordinary cache entries. Explicit Remove & Delete deletes files inside `TorrentDir` for pinned and unpinned alike.
   - Startup only prunes stale records; adoption is explicit via Rescan & Adopt. Missing files are re-verified from disk (presence + expected size), and pinned records are kept as `missing` for re-download.
   - Debrid RAR cache lives in `DataDir/debrid`, with its own `DebridCacheLimitBytes`; it is never scanned, listed, seeded, or counted against the torrent limit.

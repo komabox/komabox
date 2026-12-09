@@ -3,7 +3,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { ArrowLeft, BookOpen, Link2, Search, Terminal } from "lucide-react";
+import { ArrowLeft, BookOpen, Download, Link2, Loader2, Search, Terminal } from "lucide-react";
 import { SeriesDetailCard } from "../components/SeriesDetailCard";
 import {
   SeriesTorrentsCard,
@@ -32,6 +32,7 @@ export function SeriesPage() {
   const [loadingDetail, setLoadingDetail] = useState(true);
   const [loadingReleases, setLoadingReleases] = useState(true);
   const [discovering, setDiscovering] = useState(false);
+  const [downloadingKeys, setDownloadingKeys] = useState<Record<string, boolean>>({});
   const [sortBy, setSortBy] = useState<TorrentSortBy>("published");
   const { viewMode, setViewMode, showAllFiles, setShowAllFiles } = useSeriesViewMode();
 
@@ -112,6 +113,34 @@ export function SeriesPage() {
   const torrentGroups = useMemo(
     () => groupReleasesByTorrent(releases, { sortBy }),
     [releases, sortBy],
+  );
+
+  const startLocalDownload = useCallback(
+    async (
+      busyKey: string,
+      payload: { infoHash?: string; releaseToken?: string; allFiles?: boolean },
+      label: string,
+    ) => {
+      setDownloadingKeys((prev) => ({ ...prev, [busyKey]: true }));
+      try {
+        const res = await apiJSON<{ status: string; source?: string }>("/admin/api/downloads", {
+          method: "POST",
+          body: JSON.stringify({ ...payload, pinned: true }),
+        });
+        const via = res.source === "debrid" ? "Debrid" : "P2P";
+        notify(`Queued ${label} for local download via ${via} (pinned)`, "success");
+        await fetchReleases(true);
+      } catch (err) {
+        notify(err instanceof Error ? err.message : `Failed to start download for ${label}`, "error");
+      } finally {
+        setDownloadingKeys((prev) => {
+          const next = { ...prev };
+          delete next[busyKey];
+          return next;
+        });
+      }
+    },
+    [fetchReleases, notify],
   );
 
   useEffect(() => {
@@ -219,33 +248,89 @@ export function SeriesPage() {
         onCategoryChange={(value) => updateFilter("category", value)}
         onReload={() => void fetchReleases(false)}
         emptyMessage="No releases match the current filter/policy."
-        renderFileActions={(r) => (
-          <>
-            <Link
-              to={`/admin/reader/${encodeURIComponent(r.releaseToken)}${readerQS}`}
-              state={{
-                backTo: `${location.pathname}${location.search}`,
-                browseFrom: backTo,
-              }}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-brand-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-brand-500"
+        renderTorrentActions={(g) => {
+          if (!g.infoHash || (g.totalCount > 0 && g.localCount >= g.totalCount)) {
+            return null;
+          }
+          const busyKey = `torrent:${g.infoHash}`;
+          const isBusy = Boolean(downloadingKeys[busyKey]);
+          return (
+            <button
+              type="button"
+              disabled={isBusy}
+              onClick={() =>
+                void startLocalDownload(
+                  busyKey,
+                  { infoHash: g.infoHash, allFiles: true },
+                  "entire torrent",
+                )
+              }
+              title="Download entire torrent to local storage (pinned)"
+              className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-600/20 px-2.5 py-1.5 text-xs font-medium text-emerald-200 hover:bg-emerald-600/35 disabled:opacity-50"
             >
-              <BookOpen className="h-3.5 w-3.5" />
-              Read / Stream
-            </Link>
-            {overview && (
+              {isBusy ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Download className="h-3.5 w-3.5" />
+              )}
+              Download All
+            </button>
+          );
+        }}
+        renderFileActions={(r) => {
+          const busyKey = `file:${r.releaseToken}`;
+          const isBusy = Boolean(downloadingKeys[busyKey]);
+          const isDownloading = r.availability === "downloading";
+          return (
+            <>
               <Link
-                to={`/admin/explorer?${new URLSearchParams({
-                  endpoint: "pages",
-                  releaseToken: r.releaseToken,
-                  uncached,
-                }).toString()}`}
-                className="inline-flex items-center gap-1 rounded-lg border border-neutral-700 bg-neutral-800 px-2.5 py-1.5 text-xs text-neutral-200 hover:border-neutral-500"
+                to={`/admin/reader/${encodeURIComponent(r.releaseToken)}${readerQS}`}
+                state={{
+                  backTo: `${location.pathname}${location.search}`,
+                  browseFrom: backTo,
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-brand-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-brand-500"
               >
-                Pages JSON
+                <BookOpen className="h-3.5 w-3.5" />
+                Read / Stream
               </Link>
-            )}
-          </>
-        )}
+              {r.availability !== "local" && (
+                <button
+                  type="button"
+                  disabled={isBusy || isDownloading}
+                  onClick={() =>
+                    void startLocalDownload(
+                      busyKey,
+                      { releaseToken: r.releaseToken },
+                      r.title || "file",
+                    )
+                  }
+                  title="Download this file to local storage (pinned)"
+                  className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-600/20 px-2.5 py-1.5 text-xs font-medium text-emerald-200 hover:bg-emerald-600/35 disabled:opacity-50"
+                >
+                  {isBusy || isDownloading ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Download className="h-3.5 w-3.5" />
+                  )}
+                  {isDownloading ? "Downloading" : "Download"}
+                </button>
+              )}
+              {overview && (
+                <Link
+                  to={`/admin/explorer?${new URLSearchParams({
+                    endpoint: "pages",
+                    releaseToken: r.releaseToken,
+                    uncached,
+                  }).toString()}`}
+                  className="inline-flex items-center gap-1 rounded-lg border border-neutral-700 bg-neutral-800 px-2.5 py-1.5 text-xs text-neutral-200 hover:border-neutral-500"
+                >
+                  Pages JSON
+                </Link>
+              )}
+            </>
+          );
+        }}
         extraControls={
           overview ? (
             <Link

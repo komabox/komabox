@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { Link } from "react-router-dom";
 import {
   ChevronDown,
   ChevronRight,
@@ -15,7 +16,7 @@ import {
 import { useApp } from "../context/AppContext";
 import { apiJSON } from "../lib/api";
 import { fmtBytes, fmtProviderName, fmtRate, fmtTransferState } from "../lib/format";
-import type { DownloadsResponse, P2PDownload } from "../types/api";
+import type { DebridTorrent, DownloadsResponse, P2PDownload } from "../types/api";
 
 type PollSetting = "auto" | "2000" | "5000" | "10000" | "off";
 
@@ -50,6 +51,7 @@ export function DownloadsPage() {
   const [expandedHashes, setExpandedHashes] = useState<Record<string, boolean>>({});
   const [draftFiles, setDraftFiles] = useState<Record<string, number[]>>({});
   const [busyHash, setBusyHash] = useState<string | null>(null);
+  const [busyDebridKey, setBusyDebridKey] = useState<string | null>(null);
 
   const fetchDownloads = useCallback(
     async (silent: boolean, forceRefresh = false) => {
@@ -238,6 +240,33 @@ export function DownloadsPage() {
     setDraftFiles((prev) => ({ ...prev, [t.infoHash]: next }));
   };
 
+  const removeDebridTorrent = async (d: DebridTorrent) => {
+    const provider = d.provider || "";
+    const ok = await confirm({
+      title: "Remove from Debrid?",
+      message: `Remove "${d.name || d.hash || d.id}" from your ${fmtProviderName(provider) || "Debrid"} account? Local files already saved on this server will not be deleted.`,
+      confirmLabel: "Remove",
+      danger: true,
+    });
+    if (!ok) return;
+
+    const key = `${provider}-${d.hash || d.id}`;
+    setBusyDebridKey(key);
+    try {
+      const qs = d.hash ? `?hash=${encodeURIComponent(d.hash)}` : "";
+      await apiJSON(
+        `/admin/api/downloads/debrid/${encodeURIComponent(provider || "default")}/${encodeURIComponent(d.id)}${qs}`,
+        { method: "DELETE" },
+      );
+      notify("Removed torrent from Debrid account", "success");
+      await fetchDownloads(true, true);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Failed to remove Debrid torrent", "error");
+    } finally {
+      setBusyDebridKey(null);
+    }
+  };
+
   return (
     <div className="space-y-6">
       {/* Header & Live Refresh Controls */}
@@ -299,7 +328,7 @@ export function DownloadsPage() {
       {/* Live Metrics Summary */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <div className="rounded-xl border border-neutral-800 bg-neutral-900/80 p-3.5">
-          <div className="text-[11px] uppercase tracking-wider text-neutral-400">Tracked P2P</div>
+          <div className="text-[11px] uppercase tracking-wider text-neutral-400">Local Library</div>
           <div className="mt-1 text-lg font-semibold text-neutral-100">
             {p2pList.length}{" "}
             <span className="text-xs font-normal text-neutral-400">({totals.activeCount} downloading)</span>
@@ -314,15 +343,15 @@ export function DownloadsPage() {
           <div className="mt-1 text-lg font-semibold text-emerald-300">↑ {fmtRate(totals.upBps)}</div>
         </div>
         <div className="rounded-xl border border-neutral-800 bg-neutral-900/80 p-3.5">
-          <div className="text-[11px] uppercase tracking-wider text-neutral-400">Debrid Queue</div>
+          <div className="text-[11px] uppercase tracking-wider text-neutral-400">Debrid Cloud</div>
           <div className="mt-1 text-lg font-semibold text-neutral-100">{debridList.length}</div>
         </div>
       </div>
 
-      {/* P2P Torrents */}
+      {/* Local Transfers & Library */}
       <section className="rounded-xl border border-neutral-800 bg-neutral-900/80 p-4">
         <div className="mb-3 flex items-center justify-between">
-          <h3 className="text-sm font-semibold text-neutral-100">P2P Torrents</h3>
+          <h3 className="text-sm font-semibold text-neutral-100">Local Transfers &amp; Library</h3>
           <span className="text-xs text-neutral-400">{p2pList.length} tracked</span>
         </div>
 
@@ -330,7 +359,7 @@ export function DownloadsPage() {
           <div className="text-sm text-neutral-400">Loading transfers...</div>
         ) : p2pList.length === 0 ? (
           <div className="rounded-lg border border-dashed border-neutral-800 p-6 text-center text-sm text-neutral-400">
-            No active or cached P2P torrents. Stream an uncached release to start a transfer.
+            No active or local downloads. Download a release or stream an uncached item to start a transfer.
           </div>
         ) : (
           <div className="space-y-3">
@@ -351,9 +380,30 @@ export function DownloadsPage() {
                   <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                     <div className="min-w-0 flex-1">
                       <div className="break-words text-sm font-semibold text-neutral-100">
-                        {t.name || t.infoHash}
+                        {t.seriesId ? (
+                          <Link
+                            to={`/admin/series/${encodeURIComponent(t.seriesId)}`}
+                            state={{ from: "/admin/downloads" }}
+                            className="hover:text-brand-300 hover:underline"
+                          >
+                            {t.name || t.infoHash}
+                          </Link>
+                        ) : (
+                          t.name || t.infoHash
+                        )}
                       </div>
                       <div className="mt-1.5 flex flex-wrap gap-1.5">
+                        {t.source === "debrid" ? (
+                          <span className="rounded-full bg-violet-500/20 px-2 py-0.5 text-[11px] text-violet-300">
+                            Debrid{t.provider ? ` · ${fmtProviderName(t.provider)}` : ""}
+                          </span>
+                        ) : (
+                          !t.external && (
+                            <span className="rounded-full bg-sky-500/15 px-2 py-0.5 text-[11px] text-sky-300">
+                              P2P
+                            </span>
+                          )
+                        )}
                         {t.external && (
                           <span className="rounded-full bg-brand-500/20 px-2 py-0.5 text-[11px] text-brand-300">
                             Adopted
@@ -455,11 +505,15 @@ export function DownloadsPage() {
                       {eff.isSelective ? ` selected (${fmtBytes(t.totalBytes)} total)` : ""}
                     </span>
                     <span className="text-sky-300">↓ {fmtRate(t.downloadRateBps)}</span>
-                    <span className="text-emerald-300">↑ {fmtRate(t.uploadRateBps)}</span>
-                    <span>Ratio {ratio}</span>
-                    <span>
-                      Peers {t.peers} (Seeds {t.seeders})
-                    </span>
+                    {t.source !== "debrid" && (
+                      <>
+                        <span className="text-emerald-300">↑ {fmtRate(t.uploadRateBps)}</span>
+                        <span>Ratio {ratio}</span>
+                        <span>
+                          Peers {t.peers} (Seeds {t.seeders})
+                        </span>
+                      </>
+                    )}
                   </div>
 
                   {t.files && t.files.length > 1 && (
@@ -548,10 +602,10 @@ export function DownloadsPage() {
         )}
       </section>
 
-      {/* Debrid Queue */}
+      {/* Debrid Cloud Queue */}
       <section className="rounded-xl border border-neutral-800 bg-neutral-900/80 p-4">
         <div className="mb-3 flex items-center justify-between">
-          <h3 className="text-sm font-semibold text-neutral-100">Debrid Queue &amp; Library</h3>
+          <h3 className="text-sm font-semibold text-neutral-100">Debrid Cloud Queue</h3>
           <span className="text-xs text-neutral-400">
             {data.debridError ? data.debridError : `${debridList.length} torrents`}
           </span>
@@ -565,9 +619,11 @@ export function DownloadsPage() {
           <div className="space-y-2.5">
             {debridList.map((d) => {
               const pct = Math.min(100, Math.round((d.progress || 0) * 100));
+              const debKey = `${d.provider || "debrid"}-${d.hash || d.id}`;
+              const isDebBusy = busyDebridKey === `${d.provider || ""}-${d.hash || d.id}`;
               return (
                 <div
-                  key={`${d.provider || "debrid"}-${d.hash || d.id}`}
+                  key={debKey}
                   className="rounded-lg border border-neutral-800 bg-neutral-950/70 p-3"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -577,17 +633,41 @@ export function DownloadsPage() {
                           {fmtProviderName(d.provider)}
                         </span>
                       )}
-                      <span className="text-sm font-medium text-neutral-100">{d.name || d.hash}</span>
+                      <span className="text-sm font-medium text-neutral-100">
+                        {d.seriesId ? (
+                          <Link
+                            to={`/admin/series/${encodeURIComponent(d.seriesId)}`}
+                            state={{ from: "/admin/downloads" }}
+                            className="hover:text-brand-300 hover:underline"
+                          >
+                            {d.name || d.hash}
+                          </Link>
+                        ) : (
+                          d.name || d.hash
+                        )}
+                      </span>
                     </div>
-                    <span
-                      className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
-                        d.ready
-                          ? "bg-emerald-500/20 text-emerald-300"
-                          : "bg-sky-500/20 text-sky-300"
-                      }`}
-                    >
-                      {fmtTransferState(d.state)} ({pct}%)
-                    </span>
+                    <div className="flex items-center gap-2">
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                          d.ready
+                            ? "bg-emerald-500/20 text-emerald-300"
+                            : "bg-sky-500/20 text-sky-300"
+                        }`}
+                      >
+                        {fmtTransferState(d.state)} ({pct}%)
+                      </span>
+                      {d.id && (
+                        <button
+                          type="button"
+                          disabled={isDebBusy}
+                          onClick={() => void removeDebridTorrent(d)}
+                          className="inline-flex items-center gap-1 rounded-md border border-red-500/40 bg-red-500/15 px-2 py-1 text-xs text-red-300 hover:bg-red-500/25 disabled:opacity-50"
+                        >
+                          <Trash2 className="h-3 w-3" /> Remove
+                        </button>
+                      )}
+                    </div>
                   </div>
                   <div className="mt-1 text-xs text-neutral-400">
                     {fmtBytes(d.size)} • {(d.files || []).length} files

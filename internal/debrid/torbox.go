@@ -346,6 +346,26 @@ func (c *TorBoxClient) requestDownloadLink(ctx context.Context, torrentID, fileI
 	return dlURL, nil
 }
 
+// DeleteTorrent removes a torrent from the user's TorBox account.
+func (c *TorBoxClient) DeleteTorrent(ctx context.Context, torrentID string) error {
+	if !c.Enabled() {
+		return errors.New("torbox api key not configured")
+	}
+	id, err := strconv.Atoi(strings.TrimSpace(torrentID))
+	if err != nil || id <= 0 {
+		return fmt.Errorf("invalid torbox torrent id %q", torrentID)
+	}
+	payload, err := json.Marshal(map[string]any{
+		"torrent_id": id,
+		"operation":  "delete",
+	})
+	if err != nil {
+		return err
+	}
+	var env torboxEnvelope
+	return c.doJSON(ctx, http.MethodPost, "/v1/api/torrents/controltorrent", payload, "application/json", true, &env)
+}
+
 func (c *TorBoxClient) doJSON(
 	ctx context.Context,
 	method, pathAndQuery string,

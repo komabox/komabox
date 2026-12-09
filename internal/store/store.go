@@ -55,10 +55,12 @@ type NyaaQueryCache struct {
 	ExpiresAt int64   `json:"expiresAt"`
 }
 
-// P2PTorrentRecord tracks P2P download/seeding state and retention flags.
+// P2PTorrentRecord tracks P2P / Debrid-to-local download/seeding state and retention flags.
 type P2PTorrentRecord struct {
 	InfoHash      string `json:"infoHash"`
 	State         string `json:"state"`
+	Source        string `json:"source,omitempty"`
+	Provider      string `json:"provider,omitempty"`
 	StoragePath   string `json:"storagePath"`
 	External      bool   `json:"external"`
 	SelectedFiles []int  `json:"selectedFiles"`
@@ -277,6 +279,8 @@ CREATE INDEX IF NOT EXISTS idx_debrid_cache_expires ON debrid_cache(expires_at);
 CREATE TABLE IF NOT EXISTS p2p_torrents (
 	info_hash TEXT PRIMARY KEY,
 	state TEXT NOT NULL DEFAULT 'idle',
+	source TEXT NOT NULL DEFAULT '',
+	provider TEXT NOT NULL DEFAULT '',
 	storage_path TEXT NOT NULL DEFAULT '',
 	external INTEGER NOT NULL DEFAULT 0,
 	selected_files_json TEXT NOT NULL DEFAULT '[]',
@@ -315,6 +319,8 @@ CREATE TABLE IF NOT EXISTS series_discovery (
 		{"storage_path", `ALTER TABLE p2p_torrents ADD COLUMN storage_path TEXT NOT NULL DEFAULT ''`},
 		{"external", `ALTER TABLE p2p_torrents ADD COLUMN external INTEGER NOT NULL DEFAULT 0`},
 		{"added_at", `ALTER TABLE p2p_torrents ADD COLUMN added_at INTEGER NOT NULL DEFAULT 0`},
+		{"source", `ALTER TABLE p2p_torrents ADD COLUMN source TEXT NOT NULL DEFAULT ''`},
+		{"provider", `ALTER TABLE p2p_torrents ADD COLUMN provider TEXT NOT NULL DEFAULT ''`},
 	}); err != nil {
 		return fmt.Errorf("migrate p2p_torrents columns: %w", err)
 	}
@@ -1060,11 +1066,13 @@ func (s *Store) UpsertP2PTorrent(ctx context.Context, rec P2PTorrentRecord) erro
 
 	_, err = s.db.ExecContext(ctx, `
 INSERT INTO p2p_torrents (
-	info_hash, state, storage_path, external, selected_files_json,
+	info_hash, state, source, provider, storage_path, external, selected_files_json,
 	bytes_done, bytes_uploaded, pinned, added_at, last_accessed_at, completed_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(info_hash) DO UPDATE SET
 	state = excluded.state,
+	source = CASE WHEN excluded.source != '' THEN excluded.source ELSE p2p_torrents.source END,
+	provider = CASE WHEN excluded.source != '' THEN excluded.provider WHEN excluded.provider != '' THEN excluded.provider ELSE p2p_torrents.provider END,
 	storage_path = CASE WHEN excluded.storage_path != '' THEN excluded.storage_path ELSE p2p_torrents.storage_path END,
 	external = excluded.external,
 	selected_files_json = excluded.selected_files_json,
@@ -1074,7 +1082,7 @@ ON CONFLICT(info_hash) DO UPDATE SET
 	added_at = CASE WHEN p2p_torrents.added_at > 0 THEN p2p_torrents.added_at ELSE excluded.added_at END,
 	last_accessed_at = excluded.last_accessed_at,
 	completed_at = CASE WHEN excluded.completed_at > 0 THEN excluded.completed_at ELSE p2p_torrents.completed_at END
-`, hash, state, rec.StoragePath, extInt, string(selectedJSON), rec.BytesDone, rec.BytesUploaded, pinnedInt, addedAt, rec.LastAccessed, rec.CompletedAt)
+`, hash, state, strings.TrimSpace(rec.Source), strings.TrimSpace(rec.Provider), rec.StoragePath, extInt, string(selectedJSON), rec.BytesDone, rec.BytesUploaded, pinnedInt, addedAt, rec.LastAccessed, rec.CompletedAt)
 	return err
 }
 
@@ -1082,7 +1090,7 @@ ON CONFLICT(info_hash) DO UPDATE SET
 func (s *Store) GetP2PTorrent(ctx context.Context, infoHash string) (*P2PTorrentRecord, error) {
 	hash := strings.ToLower(strings.TrimSpace(infoHash))
 	row := s.db.QueryRowContext(ctx, `
-SELECT info_hash, state, storage_path, external, selected_files_json,
+SELECT info_hash, state, source, provider, storage_path, external, selected_files_json,
        bytes_done, bytes_uploaded, pinned, added_at, last_accessed_at, completed_at
 FROM p2p_torrents
 WHERE info_hash = ?
@@ -1100,7 +1108,7 @@ WHERE info_hash = ?
 // ListP2PTorrents returns all tracked P2P torrents ordered by most recently accessed first.
 func (s *Store) ListP2PTorrents(ctx context.Context) ([]P2PTorrentRecord, error) {
 	return s.queryP2PTorrents(ctx, `
-SELECT info_hash, state, storage_path, external, selected_files_json,
+SELECT info_hash, state, source, provider, storage_path, external, selected_files_json,
        bytes_done, bytes_uploaded, pinned, added_at, last_accessed_at, completed_at
 FROM p2p_torrents
 ORDER BY last_accessed_at DESC
@@ -1110,7 +1118,7 @@ ORDER BY last_accessed_at DESC
 // ListEvictableTorrents returns unpinned torrents ordered oldest-accessed first for LRU eviction.
 func (s *Store) ListEvictableTorrents(ctx context.Context) ([]P2PTorrentRecord, error) {
 	return s.queryP2PTorrents(ctx, `
-SELECT info_hash, state, storage_path, external, selected_files_json,
+SELECT info_hash, state, source, provider, storage_path, external, selected_files_json,
        bytes_done, bytes_uploaded, pinned, added_at, last_accessed_at, completed_at
 FROM p2p_torrents
 WHERE pinned = 0
@@ -1134,6 +1142,16 @@ INSERT INTO debrid_downloads (info_hash, added_at)
 VALUES (?, ?)
 ON CONFLICT(info_hash) DO NOTHING
 `, hash, ts)
+	return err
+}
+
+// DeleteDebridDownload removes infoHash from the server's tracked debrid_downloads table.
+func (s *Store) DeleteDebridDownload(ctx context.Context, infoHash string) error {
+	hash := strings.ToLower(strings.TrimSpace(infoHash))
+	if hash == "" {
+		return nil
+	}
+	_, err := s.db.ExecContext(ctx, `DELETE FROM debrid_downloads WHERE info_hash = ?`, hash)
 	return err
 }
 
@@ -1800,7 +1818,7 @@ func scanP2PTorrentRecord(row rowScanner) (P2PTorrentRecord, error) {
 	var extInt, pinnedInt int
 	var selectedJSON string
 	err := row.Scan(
-		&rec.InfoHash, &rec.State, &rec.StoragePath, &extInt,
+		&rec.InfoHash, &rec.State, &rec.Source, &rec.Provider, &rec.StoragePath, &extInt,
 		&selectedJSON, &rec.BytesDone, &rec.BytesUploaded, &pinnedInt,
 		&rec.AddedAt, &rec.LastAccessed, &rec.CompletedAt,
 	)

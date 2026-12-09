@@ -162,6 +162,7 @@ interface TorrentGroupsListProps {
   showTorrentActions?: boolean;
   dimmed?: boolean;
   emptyMessage?: string;
+  renderTorrentActions?: (group: TorrentGroup) => ReactNode;
   renderFileActions?: (item: ReleaseItem) => ReactNode;
 }
 
@@ -320,6 +321,7 @@ export function TorrentGroupsList({
   showTorrentActions = false,
   dimmed = false,
   emptyMessage = "No torrents found.",
+  renderTorrentActions,
   renderFileActions,
 }: TorrentGroupsListProps) {
   const [expandedKeys, setExpandedKeys] = useState<Record<string, boolean>>({});
@@ -371,8 +373,21 @@ export function TorrentGroupsList({
           >
             <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
               <div className="min-w-0 flex-1 space-y-2">
-                <div className="break-words text-sm font-semibold text-neutral-100">
-                  {g.torrentTitle}
+                <div className="flex flex-wrap items-start gap-2">
+                  <span className="break-words text-sm font-semibold text-neutral-100">
+                    {g.torrentTitle}
+                  </span>
+                  {showTorrentActions && g.nyaaId > 0 && nyaaBaseUrl && (
+                    <a
+                      href={`${nyaaBaseUrl}/view/${g.nyaaId}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      title="Open on indexer"
+                      className="mt-0.5 inline-flex shrink-0 items-center text-neutral-500 hover:text-brand-400"
+                    >
+                      <ExternalLink className="h-3.5 w-3.5" />
+                    </a>
+                  )}
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1.5">
@@ -418,17 +433,7 @@ export function TorrentGroupsList({
               </div>
 
               <div className="flex flex-wrap gap-2 md:shrink-0 md:justify-end">
-                {showTorrentActions && g.nyaaId > 0 && nyaaBaseUrl && (
-                  <a
-                    href={`${nyaaBaseUrl}/view/${g.nyaaId}`}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1 rounded-lg border border-neutral-700 bg-neutral-800 px-2.5 py-1.5 text-xs text-neutral-200 hover:border-neutral-500"
-                  >
-                    <ExternalLink className="h-3.5 w-3.5" />
-                    Indexer
-                  </a>
-                )}
+                {renderTorrentActions && renderTorrentActions(g)}
                 <button
                   type="button"
                   onClick={() =>

@@ -41,11 +41,13 @@ type Options struct {
 	ListenPort     int
 }
 
-// TransferStatus describes the live state of a P2P torrent for placeholder rendering and dashboard views.
+// TransferStatus describes the live state of a P2P or Debrid-to-local torrent for placeholder rendering and dashboard views.
 type TransferStatus struct {
 	InfoHash           string  `json:"infoHash"`
 	Name               string  `json:"name"`
 	State              string  `json:"state"`
+	Source             string  `json:"source,omitempty"`
+	Provider           string  `json:"provider,omitempty"`
 	StoragePath        string  `json:"storagePath"`
 	External           bool    `json:"external"`
 	Pinned             bool    `json:"pinned"`
@@ -76,6 +78,8 @@ type rateSample struct {
 type pendingSelection struct {
 	fileIndex int
 	dirPrefix string
+	allFiles  bool
+	pinned    bool
 }
 
 // Manager wraps an anacrolix/torrent Client with unified storage, selective priorities, and quota enforcement.
@@ -93,6 +97,7 @@ type Manager struct {
 	pending     map[string][]pendingSelection
 	infoWaiters map[string]bool
 	readers     map[string]int
+	debridJobs  map[string]*debridDownloadJob
 	wakeCh      chan struct{}
 
 	usageMu     sync.Mutex
@@ -292,6 +297,7 @@ func (m *Manager) Close() error {
 	if m == nil {
 		return nil
 	}
+	m.cancelAllDebridJobs()
 	if m.client != nil {
 		m.client.Close()
 	}
@@ -664,22 +670,26 @@ func (m *Manager) waitForTorrentInfo(t *torrent.Torrent, hash, baseDir string) {
 }
 
 func (m *Manager) queuePendingSelection(ctx context.Context, t *torrent.Torrent, hash string, fileIndex int, dirPrefix string) {
+	m.queuePendingSelectionEx(ctx, t, hash, pendingSelection{
+		fileIndex: fileIndex,
+		dirPrefix: dirPrefix,
+	})
+}
+
+func (m *Manager) queuePendingSelectionEx(ctx context.Context, t *torrent.Torrent, hash string, sel pendingSelection) {
 	m.mu.Lock()
 	if m.pending == nil {
 		m.pending = make(map[string][]pendingSelection)
 	}
 	dup := false
 	for _, s := range m.pending[hash] {
-		if s.fileIndex == fileIndex && s.dirPrefix == dirPrefix {
+		if s.fileIndex == sel.fileIndex && s.dirPrefix == sel.dirPrefix && s.allFiles == sel.allFiles {
 			dup = true
 			break
 		}
 	}
 	if !dup {
-		m.pending[hash] = append(m.pending[hash], pendingSelection{
-			fileIndex: fileIndex,
-			dirPrefix: dirPrefix,
-		})
+		m.pending[hash] = append(m.pending[hash], sel)
 	}
 	waiterActive := m.infoWaiters != nil && m.infoWaiters[hash]
 	m.mu.Unlock()
@@ -721,12 +731,40 @@ func (m *Manager) applyPendingSelections(ctx context.Context, t *torrent.Torrent
 	files := t.Files()
 
 	for _, sel := range sels {
+		if sel.allFiles {
+			indices := make([]int, len(files))
+			for i := range files {
+				indices[i] = i
+			}
+			rec := m.recordSelectedFiles(ctx, t, hash, torrentRoot, indices...)
+			if rec != nil && sel.pinned && !rec.Pinned {
+				rec.Pinned = true
+				if m.store != nil {
+					_ = m.store.UpsertP2PTorrent(ctx, *rec)
+				}
+			}
+			if rec != nil && rec.State == "paused" {
+				continue
+			}
+			t.AllowDataDownload()
+			t.AllowDataUpload()
+			for _, f := range files {
+				f.SetPriority(torrent.PiecePriorityNormal)
+			}
+			continue
+		}
 		if sel.dirPrefix != "" {
 			selected, indices := matchingLooseDirFiles(t, sel.dirPrefix)
 			if len(selected) == 0 {
 				continue
 			}
 			rec := m.recordSelectedFiles(ctx, t, hash, torrentRoot, indices...)
+			if rec != nil && sel.pinned && !rec.Pinned {
+				rec.Pinned = true
+				if m.store != nil {
+					_ = m.store.UpsertP2PTorrent(ctx, *rec)
+				}
+			}
 			if rec != nil && rec.State == "paused" {
 				continue
 			}
@@ -746,6 +784,12 @@ func (m *Manager) applyPendingSelections(ctx context.Context, t *torrent.Torrent
 		}
 		targetFile := files[sel.fileIndex]
 		rec := m.recordSelectedFiles(ctx, t, hash, torrentRoot, sel.fileIndex)
+		if rec != nil && sel.pinned && !rec.Pinned {
+			rec.Pinned = true
+			if m.store != nil {
+				_ = m.store.UpsertP2PTorrent(ctx, *rec)
+			}
+		}
 		if rec != nil && rec.State == "paused" {
 			continue
 		}
@@ -1426,6 +1470,13 @@ func (m *Manager) CheckReleaseAvailability(ctx context.Context, infoHash string,
 		return catalog.LocalReleaseState{}
 	}
 
+	if job := m.getDebridJob(hash); job != nil {
+		rootName := filepath.Base(filepath.Clean(job.storagePath))
+		if st, ok := job.fileAvailability(fileIndex, dirPrefix, rootName); ok {
+			return st
+		}
+	}
+
 	var rec *store.P2PTorrentRecord
 	if m.store != nil {
 		rec, _ = m.store.GetP2PTorrent(ctx, hash)
@@ -1497,7 +1548,7 @@ func (m *Manager) CheckReleaseAvailability(ctx context.Context, infoHash string,
 		}
 	}
 
-	if rec != nil && (rec.External || rec.State == "seeding" || rec.State == "completed") {
+	if rec != nil && rec.StoragePath != "" {
 		if isStoredReleaseLocal(ctx, m.store, rec, fileIndex, dirPrefix) {
 			return catalog.LocalReleaseState{
 				Availability: catalog.AvailLocal,
@@ -1796,6 +1847,10 @@ func (m *Manager) ListStatus(ctx context.Context) ([]TransferStatus, error) {
 
 	out := make([]TransferStatus, 0, len(recs))
 	for _, r := range recs {
+		if job := m.getDebridJob(r.InfoHash); job != nil {
+			out = append(out, job.snapshot(r.SelectedFiles, r.LastAccessed))
+			continue
+		}
 		if t, ok := live[r.InfoHash]; ok {
 			st := m.snapshotForTorrentWithRecord(ctx, t, &r)
 			out = append(out, st)
@@ -1815,10 +1870,16 @@ func (m *Manager) ListStatus(ctx context.Context) ([]TransferStatus, error) {
 		if name == "" || name == "." {
 			name = r.InfoHash
 		}
+		source := strings.TrimSpace(r.Source)
+		if source == "" && !r.External {
+			source = "p2p"
+		}
 		out = append(out, TransferStatus{
 			InfoHash:       r.InfoHash,
 			Name:           name,
 			State:          r.State,
+			Source:         source,
+			Provider:       r.Provider,
 			StoragePath:    r.StoragePath,
 			External:       r.External,
 			Pinned:         r.Pinned,
@@ -1881,7 +1942,7 @@ func (m *Manager) SetPinned(ctx context.Context, infoHash string, pinned bool) e
 // PauseTorrent halts data transfers for infoHash in the active BitTorrent client.
 func (m *Manager) PauseTorrent(ctx context.Context, infoHash string) error {
 	hash := strings.ToLower(strings.TrimSpace(infoHash))
-	foundLive := false
+	foundLive := m.cancelDebridJob(hash, true, false)
 	for _, t := range m.client.Torrents() {
 		if strings.EqualFold(t.InfoHash().HexString(), hash) {
 			t.DisallowDataDownload()
@@ -1978,6 +2039,7 @@ func (m *Manager) ResumeTorrent(ctx context.Context, infoHash string) error {
 // the tracked files are deleted as long as they live inside TorrentDir, regardless of pin status.
 func (m *Manager) RemoveTorrent(ctx context.Context, infoHash string, deleteFiles bool) error {
 	hash := strings.ToLower(strings.TrimSpace(infoHash))
+	m.cancelDebridJobAndWait(hash, false, true)
 	var liveName string
 	for _, t := range m.client.Torrents() {
 		if strings.EqualFold(t.InfoHash().HexString(), hash) {
@@ -2115,6 +2177,7 @@ func (m *Manager) snapshotForTorrentWithRecord(ctx context.Context, t *torrent.T
 		InfoHash:        hash,
 		Name:            t.Name(),
 		State:           state,
+		Source:          "p2p",
 		StoragePath:     storagePath,
 		Missing:         storageMissing(storagePath, state, rec != nil && rec.Pinned),
 		SelectedFiles:   selected,

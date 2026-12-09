@@ -122,7 +122,7 @@ export function SeriesDetailCard({
                   target="_blank"
                   rel="noreferrer"
                   title="Open on AniList"
-                  className="inline-flex items-center gap-1.5 rounded-full border border-[#02A9FF]/30 bg-[#152232] px-2.5 py-0.5 font-mono text-xs text-sky-300 hover:border-[#02A9FF]/60 hover:bg-[#1b2c42]"
+                  className="inline-flex items-center gap-1.5 rounded-full border border-[#02A9FF]/30 bg-[#152232] px-2.5 py-0.5 text-xs text-sky-300 hover:border-[#02A9FF]/60 hover:bg-[#1b2c42]"
                 >
                   <img src={ANILIST_LOGO_URL} alt="AniList" className="h-3.5 w-3.5" />
                   {detail.anilistId}

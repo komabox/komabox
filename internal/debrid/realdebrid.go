@@ -286,6 +286,18 @@ func (c *RealDebridClient) deleteTorrent(ctx context.Context, torrentID string) 
 	return c.doJSON(ctx, http.MethodDelete, "/torrents/delete/"+url.PathEscape(torrentID), nil, "", nil)
 }
 
+// DeleteTorrent removes a torrent from the user's Real-Debrid account.
+func (c *RealDebridClient) DeleteTorrent(ctx context.Context, torrentID string) error {
+	if !c.Enabled() {
+		return errors.New("realdebrid api key not configured")
+	}
+	id := strings.TrimSpace(torrentID)
+	if id == "" {
+		return errors.New("realdebrid torrent id is required")
+	}
+	return c.deleteTorrent(ctx, id)
+}
+
 func (c *RealDebridClient) unrestrictLink(ctx context.Context, link string) (rdUnrestrictResponse, error) {
 	form := url.Values{}
 	form.Set("link", link)

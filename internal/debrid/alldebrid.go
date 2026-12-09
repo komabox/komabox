@@ -349,6 +349,18 @@ func (c *AllDebridClient) deleteMagnet(ctx context.Context, magnetID int) error 
 	return c.doForm(ctx, http.MethodPost, "/v4/magnet/delete?agent=komabox", form, &env)
 }
 
+// DeleteTorrent removes a magnet from the user's AllDebrid account.
+func (c *AllDebridClient) DeleteTorrent(ctx context.Context, torrentID string) error {
+	if !c.Enabled() {
+		return errors.New("alldebrid api key not configured")
+	}
+	id, err := strconv.Atoi(strings.TrimSpace(torrentID))
+	if err != nil || id <= 0 {
+		return fmt.Errorf("invalid alldebrid magnet id %q", torrentID)
+	}
+	return c.deleteMagnet(ctx, id)
+}
+
 func (c *AllDebridClient) unlockLink(ctx context.Context, link string) (adUnlockData, error) {
 	form := url.Values{}
 	form.Set("link", link)

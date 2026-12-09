@@ -250,6 +250,18 @@ func (c *DebridLinkClient) removeSeedbox(ctx context.Context, torrentID string) 
 	return c.doJSON(ctx, http.MethodDelete, "/seedbox/"+url.PathEscape(torrentID)+"/remove", nil, "", &env)
 }
 
+// DeleteTorrent removes a seedbox torrent from the user's Debrid-Link account.
+func (c *DebridLinkClient) DeleteTorrent(ctx context.Context, torrentID string) error {
+	if !c.Enabled() {
+		return errors.New("debrid-link api key not configured")
+	}
+	id := strings.TrimSpace(torrentID)
+	if id == "" {
+		return errors.New("debrid-link torrent id is required")
+	}
+	return c.removeSeedbox(ctx, id)
+}
+
 func (c *DebridLinkClient) doJSON(ctx context.Context, method, pathAndQuery string, payload []byte, contentType string, dst *dlEnvelope) error {
 	var bodyReader io.Reader
 	if payload != nil {

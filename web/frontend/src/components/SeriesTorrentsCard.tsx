@@ -65,6 +65,7 @@ export interface SeriesTorrentsCardProps {
   onReload: () => void;
   highlightedRelease?: string;
   emptyMessage?: string;
+  renderTorrentActions?: (group: TorrentGroup) => ReactNode;
   renderFileActions?: (item: ReleaseItem) => ReactNode;
   extraControls?: ReactNode;
 }
@@ -89,6 +90,7 @@ export function SeriesTorrentsCard({
   onReload,
   highlightedRelease,
   emptyMessage = "No releases match the current filter/policy.",
+  renderTorrentActions,
   renderFileActions,
   extraControls,
 }: SeriesTorrentsCardProps) {
@@ -265,6 +267,7 @@ export function SeriesTorrentsCard({
           nyaaBaseUrl={nyaaBaseUrl}
           showTorrentActions
           emptyMessage={emptyMessage}
+          renderTorrentActions={renderTorrentActions}
           renderFileActions={renderFileActions}
         />
       )}

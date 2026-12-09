@@ -93,6 +93,10 @@ type freshUserTorrentsLister interface {
 	ListUserTorrentsFresh(ctx context.Context) ([]UserTorrent, error)
 }
 
+type torrentDeleter interface {
+	DeleteTorrent(ctx context.Context, torrentID string) error
+}
+
 // Manager coordinates one or more priority-ordered DebridClients with provider-scoped SQLite caching
 // and satisfies catalog.DebridChecker.
 type Manager struct {
@@ -155,6 +159,45 @@ func (m *Manager) invalidateUserTorrentsCache() {
 	m.utCache.hasValue = false
 	m.utCache.bypassNext = true
 	m.utCache.mu.Unlock()
+}
+
+// DeleteUserTorrent removes a torrent from the specified Debrid provider account,
+// invalidates the user-torrents cache, and removes debrid_downloads tracking when infoHash is provided.
+func (m *Manager) DeleteUserTorrent(ctx context.Context, provider, torrentID, infoHash string) error {
+	if m == nil {
+		return errors.New("debrid manager unavailable")
+	}
+	prov := strings.ToLower(strings.TrimSpace(provider))
+	id := strings.TrimSpace(torrentID)
+	if id == "" {
+		return errors.New("torrent id is required")
+	}
+	clients := m.enabledClients()
+	if len(clients) == 0 {
+		return errors.New("no debrid provider configured")
+	}
+	var target DebridClient
+	for _, cl := range clients {
+		if prov == "" || strings.EqualFold(cl.Name(), prov) {
+			target = cl
+			break
+		}
+	}
+	if target == nil {
+		return errors.New("debrid provider not configured or disabled: " + prov)
+	}
+	deleter, ok := target.(torrentDeleter)
+	if !ok {
+		return errors.New("debrid provider does not support torrent deletion: " + target.Name())
+	}
+	if err := deleter.DeleteTorrent(ctx, id); err != nil {
+		return err
+	}
+	m.invalidateUserTorrentsCache()
+	if h := strings.ToLower(strings.TrimSpace(infoHash)); h != "" && m.store != nil {
+		_ = m.store.DeleteDebridDownload(ctx, h)
+	}
+	return nil
 }
 
 func (m *Manager) enabledClients() []DebridClient {

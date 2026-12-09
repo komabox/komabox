@@ -260,25 +260,6 @@ export function HomePage() {
       {/* Summary Metric Cards */}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <Link
-          to="/admin/downloads"
-          className="group rounded-xl border border-neutral-800 bg-neutral-900/80 p-4 transition-colors hover:border-neutral-700"
-        >
-          <div className="flex items-center justify-between text-xs text-neutral-400">
-            <span>Active Transfers</span>
-            <Download className="h-4 w-4 text-brand-400" />
-          </div>
-          <div className="mt-2 text-2xl font-bold text-neutral-100">
-            {activeP2P.length + activeDebrid.length}
-          </div>
-          <div className="mt-1 flex items-center justify-between text-[11px] text-neutral-400">
-            <span>
-              ↓ {fmtRate(totalDownBps)} · ↑ {fmtRate(totalUpBps)}
-            </span>
-            <ArrowRight className="h-3 w-3 opacity-0 transition-opacity group-hover:opacity-100" />
-          </div>
-        </Link>
-
-        <Link
           to="/admin/storage"
           className="group rounded-xl border border-neutral-800 bg-neutral-900/80 p-4 transition-colors hover:border-neutral-700"
         >
@@ -311,6 +292,25 @@ export function HomePage() {
           </div>
           <div className="mt-1 flex items-center justify-between text-[11px] text-neutral-400">
             <span>{st ? `${st.torrentsCount.toLocaleString()} indexed torrents` : "Loading..."}</span>
+            <ArrowRight className="h-3 w-3 opacity-0 transition-opacity group-hover:opacity-100" />
+          </div>
+        </Link>
+
+        <Link
+          to="/admin/downloads"
+          className="group rounded-xl border border-neutral-800 bg-neutral-900/80 p-4 transition-colors hover:border-neutral-700"
+        >
+          <div className="flex items-center justify-between text-xs text-neutral-400">
+            <span>Active Transfers</span>
+            <Download className="h-4 w-4 text-brand-400" />
+          </div>
+          <div className="mt-2 text-2xl font-bold text-neutral-100">
+            {activeP2P.length + activeDebrid.length}
+          </div>
+          <div className="mt-1 flex items-center justify-between text-[11px] text-neutral-400">
+            <span>
+              ↓ {fmtRate(totalDownBps)} · ↑ {fmtRate(totalUpBps)}
+            </span>
             <ArrowRight className="h-3 w-3 opacity-0 transition-opacity group-hover:opacity-100" />
           </div>
         </Link>
@@ -476,7 +476,7 @@ export function HomePage() {
           <div className="space-y-3">
             <div>
               <div className="flex items-center justify-between text-xs">
-                <span className="text-neutral-300">P2P Cache (Unpinned)</span>
+                <span className="text-neutral-300">Download Cache (Unpinned)</span>
                 <span className="text-neutral-400">
                   {fmtBytes(unpinnedBytes)} / {storageUnlimited ? "Unlimited" : fmtBytes(limit)}
                 </span>

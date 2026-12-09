@@ -462,18 +462,34 @@ func (s *Service) ResolveSeriesForRelease(ctx context.Context, releaseToken stri
 	if err != nil {
 		return "", err
 	}
-	title := strings.TrimSpace(payload.Torrent)
-	if t, err := s.store.GetTorrentByInfoHash(ctx, payload.InfoHash); err == nil && t != nil && strings.TrimSpace(t.Title) != "" {
-		title = t.Title
+	return s.ResolveSeriesForTorrent(ctx, payload.InfoHash, payload.Torrent), nil
+}
+
+// ResolveSeriesForTorrent resolves the parent series ID ("al:<id>" or "nyaa:<slug>") for a torrent infoHash
+// using local store metadata and title mappings without making external network calls.
+func (s *Service) ResolveSeriesForTorrent(ctx context.Context, infoHash, fallbackTitle string) string {
+	title := strings.TrimSpace(fallbackTitle)
+	if s.store != nil && strings.TrimSpace(infoHash) != "" {
+		if t, err := s.store.GetTorrentByInfoHash(ctx, infoHash); err == nil && t != nil && strings.TrimSpace(t.Title) != "" {
+			title = t.Title
+		}
+	}
+	if title == "" {
+		return ""
 	}
 	parsed := parseNormalizedTorrent(store.TorrentRecord{
-		InfoHash: payload.InfoHash,
+		InfoHash: infoHash,
 		Title:    title,
 	})
-	if mapping, err := s.store.GetTitleMapping(ctx, parsed.norm); err == nil && mapping != nil && mapping.AniListID > 0 {
-		return fmt.Sprintf("al:%d", mapping.AniListID), nil
+	if parsed.norm == "" {
+		return ""
 	}
-	return FormatNyaaSeriesID(parsed.norm), nil
+	if s.store != nil {
+		if mapping, err := s.store.GetTitleMapping(ctx, parsed.norm); err == nil && mapping != nil && mapping.AniListID > 0 {
+			return fmt.Sprintf("al:%d", mapping.AniListID)
+		}
+	}
+	return FormatNyaaSeriesID(parsed.norm)
 }
 
 // SearchIndexer fetches a single raw page directly from the indexer without series grouping,

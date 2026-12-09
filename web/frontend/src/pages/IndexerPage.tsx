@@ -11,6 +11,7 @@ import {
   Cloud,
   Download,
   ExternalLink,
+  FileSearch,
   FolderOpen,
   Link2,
   Loader2,
@@ -20,7 +21,7 @@ import {
 } from "lucide-react";
 import { useApp } from "../context/AppContext";
 import { apiJSON, fetchHealthz } from "../lib/api";
-import { fmtBytes, fmtCatalogSource, fmtCategory, fmtDate } from "../lib/format";
+import { ANILIST_LOGO_URL, fmtBytes, fmtCatalogSource, fmtCategory, fmtDate } from "../lib/format";
 import type {
   HealthzResponse,
   IndexerImportResult,
@@ -49,6 +50,7 @@ export function IndexerPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [importingHash, setImportingHash] = useState<string | null>(null);
+  const [downloadingHash, setDownloadingHash] = useState<string | null>(null);
   const [importedByHash, setImportedByHash] = useState<Record<string, IndexerImportResult>>({});
   const [bulkProgress, setBulkProgress] = useState<{
     done: number;
@@ -188,6 +190,25 @@ export function IndexerPage() {
       notify(err instanceof Error ? err.message : "Failed to import torrent", "error");
     } finally {
       setImportingHash(null);
+    }
+  };
+
+  const handleDownloadTorrent = async (item: IndexerTorrentItem) => {
+    setDownloadingHash(item.infoHash);
+    try {
+      if (!item.inspected) {
+        await importOne(item);
+      }
+      const res = await apiJSON<{ status: string; source?: string }>("/admin/api/downloads", {
+        method: "POST",
+        body: JSON.stringify({ infoHash: item.infoHash, allFiles: true, pinned: true }),
+      });
+      const via = res.source === "debrid" ? "Debrid" : "P2P";
+      notify(`Queued torrent for local download via ${via} (pinned)`, "success");
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Failed to start local download", "error");
+    } finally {
+      setDownloadingHash(null);
     }
   };
 
@@ -346,7 +367,7 @@ export function IndexerPage() {
               title="Sequentially import and inspect all uninspected manga torrents on this page (skips already-inspected and unsupported items)"
               className="inline-flex items-center gap-1.5 rounded-lg border border-brand-500/40 bg-brand-600/20 px-3 py-1.5 text-xs font-medium text-brand-200 hover:bg-brand-600/35 disabled:opacity-40"
             >
-              <Download className="h-3.5 w-3.5" />
+              <FileSearch className="h-3.5 w-3.5" />
               Import &amp; Inspect Page ({importableItems.length})
             </button>
           )}
@@ -471,12 +492,26 @@ export function IndexerPage() {
             const isBusy = importingHash === item.infoHash;
             const imported = importedByHash[item.infoHash];
             const firstRelease = imported?.releases?.[0];
+            const canOpenSeries = Boolean(item.inCatalog && item.seriesId);
+            const handleRowClick = (e: React.MouseEvent<HTMLDivElement>) => {
+              if (!canOpenSeries) return;
+              if ((e.target as HTMLElement).closest("a, button, input, select, textarea")) return;
+              const sel = window.getSelection();
+              if (sel && sel.toString().length > 0) return;
+              const dest = `/admin/series/${encodeURIComponent(item.seriesId)}`;
+              if (e.metaKey || e.ctrlKey) {
+                window.open(dest, "_blank", "noopener,noreferrer");
+                return;
+              }
+              navigate(dest, { state: { from: currentRoute } });
+            };
             return (
               <div
                 key={item.infoHash}
+                onClick={handleRowClick}
                 className={`flex flex-col gap-3 p-3.5 transition-colors hover:bg-neutral-800/40 lg:flex-row lg:items-center lg:justify-between ${
-                  item.disregarded ? "opacity-65" : ""
-                }`}
+                  canOpenSeries ? "cursor-pointer" : ""
+                } ${item.disregarded ? "opacity-65" : ""}`}
               >
                 <div className="min-w-0 flex-1 space-y-1.5">
                   <div className="flex flex-wrap items-start gap-2">
@@ -551,15 +586,16 @@ export function IndexerPage() {
                         In Catalog
                       </span>
                     ) : null}
-                    <span
-                      className={`rounded px-1.5 py-0.5 ${
-                        item.matched
-                          ? "bg-violet-500/15 text-violet-300"
-                          : "bg-neutral-800/80 text-neutral-400"
-                      }`}
-                    >
-                      {item.matched ? item.seriesId : "Indexer Fallback"}
-                    </span>
+                    {item.matched ? (
+                      <span className="inline-flex items-center gap-1 rounded border border-[#02A9FF]/30 bg-[#152232] px-1.5 py-0.5 text-sky-300">
+                        <img src={ANILIST_LOGO_URL} alt="AniList" className="h-3 w-3" />
+                        {item.seriesId.replace(/^al:/, "")}
+                      </span>
+                    ) : (
+                      <span className="rounded bg-neutral-800/80 px-1.5 py-0.5 text-neutral-400">
+                        Indexer Fallback
+                      </span>
+                    )}
                   </div>
 
                   <div className="flex flex-wrap items-center gap-3 text-xs text-neutral-400">
@@ -577,14 +613,35 @@ export function IndexerPage() {
                 <div className="flex shrink-0 flex-wrap items-center gap-2">
                   <button
                     type="button"
-                    disabled={isBusy || isBulkRunning}
-                    onClick={() => void handleImport(item, false)}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-brand-500/40 bg-brand-600/20 px-2.5 py-1.5 text-xs font-medium text-brand-200 hover:bg-brand-600/35 disabled:opacity-50"
+                    disabled={isBusy || downloadingHash === item.infoHash || isBulkRunning}
+                    onClick={() => void handleDownloadTorrent(item)}
+                    title="Import and download entire torrent to local storage (pinned)"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-600/20 px-2.5 py-1.5 text-xs font-medium text-emerald-200 hover:bg-emerald-600/35 disabled:opacity-50"
                   >
-                    {isBusy ? (
+                    {downloadingHash === item.infoHash ? (
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
                     ) : (
                       <Download className="h-3.5 w-3.5" />
+                    )}
+                    Download
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={isBusy || downloadingHash === item.infoHash || isBulkRunning}
+                    onClick={() => void handleImport(item, false)}
+                    className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium disabled:opacity-50 ${
+                      item.inspected
+                        ? "border-neutral-700 bg-neutral-800 text-neutral-300 hover:border-neutral-500 hover:text-neutral-100"
+                        : "border-brand-500/40 bg-brand-600/20 text-brand-200 hover:bg-brand-600/35"
+                    }`}
+                  >
+                    {isBusy ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : item.inspected ? (
+                      <RefreshCw className="h-3.5 w-3.5" />
+                    ) : (
+                      <FileSearch className="h-3.5 w-3.5" />
                     )}
                     {item.inspected ? "Re-inspect" : "Import & Inspect"}
                   </button>
@@ -599,16 +656,7 @@ export function IndexerPage() {
                     </Link>
                   )}
 
-                  {item.inCatalog ? (
-                    <Link
-                      to={`/admin/series/${encodeURIComponent(item.seriesId)}`}
-                      state={{ from: currentRoute }}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-700 bg-neutral-800 px-2.5 py-1.5 text-xs text-neutral-200 hover:border-neutral-500"
-                    >
-                      <FolderOpen className="h-3.5 w-3.5" />
-                      Open Series
-                    </Link>
-                  ) : (
+                  {!item.inCatalog && (
                     <button
                       type="button"
                       disabled={isBusy || isBulkRunning}

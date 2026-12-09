@@ -363,6 +363,27 @@ func (c *PremiumizeClient) fetchTransfers(ctx context.Context) ([]pmTransfer, er
 	return resp.Transfers, nil
 }
 
+// DeleteTorrent removes a transfer from the user's Premiumize account.
+func (c *PremiumizeClient) DeleteTorrent(ctx context.Context, torrentID string) error {
+	if !c.Enabled() {
+		return errors.New("premiumize api key not configured")
+	}
+	id := strings.TrimSpace(torrentID)
+	if id == "" {
+		return errors.New("premiumize transfer id is required")
+	}
+	form := url.Values{}
+	form.Set("id", id)
+	var resp pmStatusResponse
+	if err := c.doForm(ctx, http.MethodPost, "/api/transfer/delete", form, &resp); err != nil {
+		return err
+	}
+	if !strings.EqualFold(resp.Status, "success") {
+		return fmt.Errorf("premiumize transfer delete error: %s", resp.Message)
+	}
+	return nil
+}
+
 func (c *PremiumizeClient) collectFolderFiles(ctx context.Context, folderID, prefix string, depth int) ([]archiveFileCandidate, error) {
 	if depth >= 4 {
 		return nil, nil

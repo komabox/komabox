@@ -5,11 +5,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { KeyRound, RefreshCw, Shield } from "lucide-react";
 import { SeriesDetailCard } from "../components/SeriesDetailCard";
-import {
-  SeriesTorrentsCard,
-  useSeriesViewMode,
-  type DiscoverSort,
-} from "../components/SeriesTorrentsCard";
+import { SeriesTorrentsCard, useSeriesViewMode } from "../components/SeriesTorrentsCard";
 import { groupReleasesByTorrent, type TorrentSortBy } from "../components/TorrentGroupsList";
 import { ApiError, fetchHealthz, getStoredToken } from "../lib/api";
 import type { ReleaseItem, ReleasesResponse, SeriesDetail } from "../types/api";
@@ -47,7 +43,6 @@ export function MangaPage() {
   const [releases, setReleases] = useState<ReleaseItem[]>([]);
   const [loadingDetail, setLoadingDetail] = useState(true);
   const [loadingReleases, setLoadingReleases] = useState(true);
-  const [discovering, setDiscovering] = useState(false);
   const [authNeeded, setAuthNeeded] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [reloadNonce, setReloadNonce] = useState(0);
@@ -114,19 +109,10 @@ export function MangaPage() {
   }, [decodedId, activeToken, reloadNonce]);
 
   const fetchReleases = useCallback(
-    async (silent: boolean, discoverSort?: DiscoverSort) => {
+    async (silent: boolean) => {
       if (!silent) setLoadingReleases(true);
-      if (discoverSort) {
-        setDiscovering(true);
-        setError(null);
-      }
       try {
-        let url = releasesEndpoint;
-        if (discoverSort) {
-          const sep = url.includes("?") ? "&" : "?";
-          url = `${url}${sep}discover=${encodeURIComponent(discoverSort)}`;
-        }
-        const res = await fetchPublicAPI<ReleasesResponse>(url, activeToken);
+        const res = await fetchPublicAPI<ReleasesResponse>(releasesEndpoint, activeToken);
         setReleases(res.releases || []);
         setAuthNeeded(false);
       } catch (err) {
@@ -137,7 +123,6 @@ export function MangaPage() {
         }
       } finally {
         if (!silent) setLoadingReleases(false);
-        if (discoverSort) setDiscovering(false);
       }
     },
     [releasesEndpoint, activeToken],
@@ -252,20 +237,13 @@ export function MangaPage() {
           </div>
         ) : !authNeeded ? (
           <>
-            <SeriesDetailCard
-              detail={detail}
-              loading={loadingDetail}
-              discovering={discovering}
-              discoverDisabled={loadingReleases}
-              onDiscover={(sort) => void fetchReleases(false, sort)}
-            />
+            <SeriesDetailCard detail={detail} loading={loadingDetail} />
 
             <SeriesTorrentsCard
               groups={torrentGroups}
               releases={releases}
               releaseCount={releases.length}
               loading={loadingReleases}
-              discovering={discovering}
               hasDownloading={hasDownloading}
               viewMode={viewMode}
               onViewModeChange={setViewMode}

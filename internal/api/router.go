@@ -106,11 +106,13 @@ func NewRouterWithDeps(deps Dependencies) http.Handler {
 	// Admin dashboard API.
 	mux.HandleFunc("GET /admin/api/overview", s.withAdminAuth(s.handleAdminOverview))
 	mux.HandleFunc("GET /admin/api/downloads", s.withAdminAuth(s.handleAdminDownloads))
+	mux.HandleFunc("POST /admin/api/downloads", s.withAdminAuth(s.handleAdminStartDownload))
 	mux.HandleFunc("POST /admin/api/downloads/{infoHash}/pause", s.withAdminAuth(s.handleAdminPause))
 	mux.HandleFunc("POST /admin/api/downloads/{infoHash}/resume", s.withAdminAuth(s.handleAdminResume))
 	mux.HandleFunc("POST /admin/api/downloads/{infoHash}/pin", s.withAdminAuth(s.handleAdminPin))
 	mux.HandleFunc("PUT /admin/api/downloads/{infoHash}/files", s.withAdminAuth(s.handleAdminSetFiles))
 	mux.HandleFunc("DELETE /admin/api/downloads/{infoHash}", s.withAdminAuth(s.handleAdminRemove))
+	mux.HandleFunc("DELETE /admin/api/downloads/debrid/{provider}/{id}", s.withAdminAuth(s.handleAdminRemoveDebrid))
 	mux.HandleFunc("POST /admin/api/storage/scan", s.withAdminAuth(s.handleAdminStorageScan))
 	mux.HandleFunc("POST /admin/api/cache/purge", s.withAdminAuth(s.handleAdminCachePurge))
 	mux.HandleFunc("GET /admin/api/mappings", s.withAdminAuth(s.handleAdminListMappings))

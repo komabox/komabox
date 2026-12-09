@@ -63,6 +63,8 @@ export interface P2PDownload {
   infoHash: string;
   name: string;
   state: string;
+  source?: string;
+  provider?: string;
   storagePath: string;
   external: boolean;
   pinned: boolean;
@@ -79,6 +81,7 @@ export interface P2PDownload {
   peers: number;
   seeders: number;
   lastAccessedAt: number;
+  seriesId?: string;
   selectedFiles?: number[];
   files?: TorrentFileRecord[];
 }
@@ -99,6 +102,7 @@ export interface DebridTorrent {
   progress: number;
   state: string;
   ready: boolean;
+  seriesId?: string;
   files?: DebridFile[];
 }
 

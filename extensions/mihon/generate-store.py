@@ -5,8 +5,6 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
-import struct
-import zlib
 
 
 def compute_source_id(name: str = "komabox", lang: str = "all", version_id: int = 1) -> int:
@@ -14,29 +12,9 @@ def compute_source_id(name: str = "komabox", lang: str = "all", version_id: int 
     return int.from_bytes(digest[:8], "big") & 0x7FFFFFFFFFFFFFFF
 
 
-def _png_chunk(tag: bytes, payload: bytes) -> bytes:
-    crc = zlib.crc32(tag + payload) & 0xFFFFFFFF
-    return struct.pack(">I", len(payload)) + tag + payload + struct.pack(">I", crc)
-
-
-def render_icon_png() -> bytes:
-    w = h = 108
-    bg = (0x63, 0x66, 0xF1, 0xFF)
-    fg = (0xFF, 0xFF, 0xFF, 0xFF)
-    rows = bytearray()
-    for y in range(h):
-        rows.append(0)
-        for x in range(w):
-            in_stem = 34 <= x < 46 and 26 <= y < 82
-            diag_up = 46 <= x < 84 and abs((y - 51) + (x - 46)) <= 6 and y >= 26 and y <= 54
-            diag_dn = 46 <= x < 85 and abs((y - 54) - (x - 46)) <= 6 and y >= 54 and y <= 82
-            rows.extend(fg if (in_stem or diag_up or diag_dn) else bg)
-    return (
-        b"\x89PNG\r\n\x1a\n"
-        + _png_chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0))
-        + _png_chunk(b"IDAT", zlib.compress(bytes(rows), 9))
-        + _png_chunk(b"IEND", b"")
-    )
+def load_icon_png() -> bytes:
+    icon_path = Path(__file__).resolve().parent / "icon.png"
+    return icon_path.read_bytes()
 
 
 def _varint(n: int) -> bytes:
@@ -131,7 +109,7 @@ def main() -> None:
     icon_dir = out_dir / "icon"
     icon_dir.mkdir(parents=True, exist_ok=True)
     source_id = compute_source_id("komabox", "all", 1)
-    (icon_dir / f"{args.pkg}.png").write_bytes(render_icon_png())
+    (icon_dir / f"{args.pkg}.png").write_bytes(load_icon_png())
 
     index_min = [{
         "name": "Komabox",

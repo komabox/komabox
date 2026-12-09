@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"mime/multipart"
 	"net/http"
 	"net/url"
@@ -367,21 +366,21 @@ func (c *TorBoxClient) doJSON(
 	endpointPath, _, _ := strings.Cut(pathAndQuery, "?")
 	resp, err := c.http.Do(req)
 	if err != nil {
-		slog.Warn("torbox request failed", "method", method, "path", endpointPath, "err", err)
+		logger.WarnContext(ctx, "torbox request failed", "provider", "torbox", "method", method, "path", endpointPath, "err", err)
 		return fmt.Errorf("torbox request failed: %w", err)
 	}
 	defer resp.Body.Close()
 
 	if err := json.NewDecoder(resp.Body).Decode(dst); err != nil {
 		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-			slog.Warn("torbox error response", "method", method, "path", endpointPath, "status", resp.StatusCode)
+			logger.WarnContext(ctx, "torbox error response", "provider", "torbox", "method", method, "path", endpointPath, "status", resp.StatusCode)
 			return fmt.Errorf("torbox status %d", resp.StatusCode)
 		}
-		slog.Warn("torbox response decode failed", "method", method, "path", endpointPath, "err", err)
+		logger.WarnContext(ctx, "torbox response decode failed", "provider", "torbox", "method", method, "path", endpointPath, "err", err)
 		return fmt.Errorf("decode torbox response: %w", err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 || !dst.Success {
-		slog.Warn("torbox api error", "method", method, "path", endpointPath, "status", resp.StatusCode, "detail", dst.Detail, "error", dst.Error)
+		logger.WarnContext(ctx, "torbox api error", "provider", "torbox", "method", method, "path", endpointPath, "status", resp.StatusCode, "detail", dst.Detail, "error", dst.Error)
 		return fmt.Errorf("torbox error (status %d): %s (%v)", resp.StatusCode, dst.Detail, dst.Error)
 	}
 	return nil

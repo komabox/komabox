@@ -238,6 +238,10 @@ export interface AdminSettings {
   torboxApiKeyMasked: string;
   hasAdminKey: boolean;
   hasApiToken: boolean;
+  logLevel: string;
+  logFormat: string;
+  logSensitiveInfo: boolean;
+  logViewerMaxMb: number;
 }
 
 export interface CredentialField {
@@ -309,4 +313,38 @@ export interface IndexerImportResult {
   normalizedTitle: string;
   fileCount: number;
   releases: ReleaseItem[];
+}
+
+export interface LogEntry {
+  id: number;
+  time: string;
+  level: "trace" | "debug" | "info" | "warn" | "error" | "fatal" | string;
+  module: string;
+  msg: string;
+  requestId?: string;
+  attrs?: Record<string, unknown>;
+}
+
+export interface LogStatusConfig {
+  enabled: boolean;
+  level: string;
+  format: string;
+  sensitiveInfo: boolean;
+  viewerMaxMb: number;
+  diskBytes: number;
+  bufferEntries: number;
+  bufferMaxEntries: number;
+  bufferBytes: number;
+}
+
+export interface LogsQueryResult {
+  enabled: boolean;
+  entries: LogEntry[];
+  totalMatched: number;
+  totalBuffered: number;
+  hasMore: boolean;
+  nextBeforeId?: number;
+  modules: string[];
+  counts: Record<string, number>;
+  config: LogStatusConfig;
 }

@@ -9,6 +9,7 @@ import { DownloadsPage } from "./pages/DownloadsPage";
 import { ExplorerPage } from "./pages/ExplorerPage";
 import { HomePage } from "./pages/HomePage";
 import { IndexerPage } from "./pages/IndexerPage";
+import { LogsPage } from "./pages/LogsPage";
 import { MappingsPage } from "./pages/MappingsPage";
 import { MangaPage, MangaReleaseRedirectPage } from "./pages/MangaPage";
 import { ReaderPage } from "./pages/ReaderPage";
@@ -29,6 +30,7 @@ function AdminRoutes() {
           <Route path="series/:seriesId" element={<SeriesPage />} />
           <Route path="reader/:releaseToken" element={<ReaderPage />} />
           <Route path="explorer" element={<ExplorerPage />} />
+          <Route path="logs" element={<LogsPage />} />
           <Route path="mappings" element={<MappingsPage />} />
           <Route path="storage" element={<StoragePage />} />
           <Route path="services" element={<ServicesPage />} />

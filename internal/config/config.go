@@ -9,8 +9,11 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
+
+	"github.com/komabox/komabox/internal/logging"
 )
 
 const (
@@ -27,6 +30,8 @@ const (
 	CategoryRaw           = "3_3"
 
 	defaultDebridCacheLimitBytes = 5 * 1024 * 1024 * 1024 // 5 GiB
+	defaultLogViewerMaxMB        = 20
+	defaultLogBufferMaxEntries   = 5000
 )
 
 // DebridServiceConfig holds persisted runtime configuration for a single debrid provider.
@@ -67,6 +72,12 @@ type Config struct {
 	HideUncachedTorrents  bool
 	DedupVolumes          bool
 	HideChapters          bool
+	LogLevel              string
+	LogFormat             string
+	LogColor              string
+	LogSensitiveInfo      bool
+	LogViewerMaxMB        int
+	LogBufferMaxEntries   int
 }
 
 // RuntimeOverrides defines mutable configuration values stored in SQLite settings.
@@ -87,6 +98,8 @@ type RuntimeOverrides struct {
 	HideUncachedTorrents  *bool    `json:"hideUncachedTorrents,omitempty"`
 	DedupVolumes          *bool    `json:"dedupVolumes,omitempty"`
 	HideChapters          *bool    `json:"hideChapters,omitempty"`
+	LogLevel              *string  `json:"logLevel,omitempty"`
+	LogFormat             *string  `json:"logFormat,omitempty"`
 }
 
 type cacheBypassCtxKey struct{}
@@ -141,6 +154,12 @@ func Load() Config {
 		HideUncachedTorrents:  true,
 		DedupVolumes:          true,
 		HideChapters:          true,
+		LogLevel:              logging.NormalizeLevel(os.Getenv("KOMABOX_LOG_LEVEL")),
+		LogFormat:             logging.NormalizeFormat(os.Getenv("KOMABOX_LOG_FORMAT")),
+		LogColor:              envOrDefault("KOMABOX_LOG_COLOR", "auto"),
+		LogSensitiveInfo:      envBool("KOMABOX_LOG_SENSITIVE_INFO", false),
+		LogViewerMaxMB:        envNonNegativeInt("KOMABOX_LOG_VIEWER_MAX_MB", defaultLogViewerMaxMB),
+		LogBufferMaxEntries:   envPositiveInt("KOMABOX_LOG_BUFFER_MAX_ENTRIES", defaultLogBufferMaxEntries),
 	}
 }
 
@@ -176,6 +195,37 @@ func (c Config) DebridCacheDir() string {
 		base = "./data"
 	}
 	return filepath.Join(base, "debrid")
+}
+
+// LogsDir returns the internal directory under DataDir used for rolling structured viewer logs.
+func (c Config) LogsDir() string {
+	base := strings.TrimSpace(c.DataDir)
+	if base == "" {
+		base = "./data"
+	}
+	return filepath.Join(base, "logs")
+}
+
+// SensitiveSecrets returns configured tokens and provider credentials that should be redacted from logs.
+func (c Config) SensitiveSecrets() []string {
+	var out []string
+	if s := strings.TrimSpace(c.AdminKey); s != "" {
+		out = append(out, s)
+	}
+	if s := strings.TrimSpace(c.APIToken); s != "" {
+		out = append(out, s)
+	}
+	if s := strings.TrimSpace(c.TorBoxAPIKey); s != "" {
+		out = append(out, s)
+	}
+	for _, svc := range c.DebridServices {
+		for _, v := range svc.Credentials {
+			if s := strings.TrimSpace(v); s != "" {
+				out = append(out, s)
+			}
+		}
+	}
+	return out
 }
 
 // ApplySettings overlays JSON values loaded from the SQLite settings table onto Config.
@@ -271,6 +321,12 @@ func (c Config) ApplySettings(settings map[string]json.RawMessage) Config {
 	if v, ok := decodeSetting[bool](settings, "hide_chapters"); ok {
 		c.HideChapters = v
 	}
+	if v, ok := decodeSetting[string](settings, "log_level"); ok && strings.TrimSpace(v) != "" {
+		c.LogLevel = logging.NormalizeLevel(v)
+	}
+	if v, ok := decodeSetting[string](settings, "log_format"); ok && strings.TrimSpace(v) != "" {
+		c.LogFormat = logging.NormalizeFormat(v)
+	}
 	return c
 }
 
@@ -324,4 +380,40 @@ func envOrDefault(key, fallback string) string {
 		return v
 	}
 	return fallback
+}
+
+func envBool(key string, fallback bool) bool {
+	raw := strings.ToLower(strings.TrimSpace(os.Getenv(key)))
+	switch raw {
+	case "1", "true", "yes", "on":
+		return true
+	case "0", "false", "no", "off":
+		return false
+	default:
+		return fallback
+	}
+}
+
+func envNonNegativeInt(key string, fallback int) int {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return fallback
+	}
+	v, err := strconv.Atoi(raw)
+	if err != nil || v < 0 {
+		return fallback
+	}
+	return v
+}
+
+func envPositiveInt(key string, fallback int) int {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return fallback
+	}
+	v, err := strconv.Atoi(raw)
+	if err != nil || v < 1 {
+		return fallback
+	}
+	return v
 }

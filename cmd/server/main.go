@@ -7,11 +7,9 @@ package main
 import (
 	"context"
 	"errors"
-	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
-	"strings"
 	"syscall"
 	"time"
 
@@ -19,6 +17,7 @@ import (
 	"github.com/komabox/komabox/internal/catalog"
 	"github.com/komabox/komabox/internal/config"
 	"github.com/komabox/komabox/internal/debrid"
+	"github.com/komabox/komabox/internal/logging"
 	"github.com/komabox/komabox/internal/metadata"
 	"github.com/komabox/komabox/internal/nyaa"
 	"github.com/komabox/komabox/internal/p2p"
@@ -28,23 +27,55 @@ import (
 )
 
 func main() {
-	logLevel := parseLogLevel(os.Getenv("KOMABOX_LOG_LEVEL"))
-	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: logLevel}))
-	slog.SetDefault(logger)
 	cfg := config.Load()
 
+	logMgr, err := logging.Setup(logging.Options{
+		Writer:           os.Stdout,
+		Level:            cfg.LogLevel,
+		Format:           cfg.LogFormat,
+		Color:            cfg.LogColor,
+		SensitiveInfo:    cfg.LogSensitiveInfo,
+		LogsDir:          cfg.LogsDir(),
+		ViewerMaxMB:      cfg.LogViewerMaxMB,
+		BufferMaxEntries: cfg.LogBufferMaxEntries,
+		Secrets:          cfg.SensitiveSecrets(),
+	})
+	if err != nil {
+		// Fall back to in-memory-only logging if disk log directory cannot be created.
+		logMgr, _ = logging.Setup(logging.Options{
+			Writer:           os.Stdout,
+			Level:            cfg.LogLevel,
+			Format:           cfg.LogFormat,
+			Color:            cfg.LogColor,
+			SensitiveInfo:    cfg.LogSensitiveInfo,
+			ViewerMaxMB:      cfg.LogViewerMaxMB,
+			BufferMaxEntries: cfg.LogBufferMaxEntries,
+			Secrets:          cfg.SensitiveSecrets(),
+		})
+	}
+	defer func() {
+		if logMgr != nil {
+			_ = logMgr.Close()
+		}
+	}()
+
+	logger := logging.Module("server")
+	if err != nil {
+		logger.Warn("failed to initialize persistent log store, using memory-only log buffer", "logsDir", cfg.LogsDir(), "err", err)
+	}
+
 	if err := os.MkdirAll(cfg.TorrentDir, 0o755); err != nil {
-		logger.Error("failed to create torrent cache directory", "dir", cfg.TorrentDir, "err", err)
+		logging.Fatal(context.Background(), logger, "failed to create torrent cache directory", "dir", cfg.TorrentDir, "err", err)
 		os.Exit(1)
 	}
 	if err := os.MkdirAll(cfg.RepoDir, 0o755); err != nil {
-		logger.Error("failed to create repo directory", "dir", cfg.RepoDir, "err", err)
+		logging.Fatal(context.Background(), logger, "failed to create repo directory", "dir", cfg.RepoDir, "err", err)
 		os.Exit(1)
 	}
 
 	st, err := store.Open(cfg.DBPath)
 	if err != nil {
-		logger.Error("failed to open sqlite store", "db", cfg.DBPath, "err", err)
+		logging.Fatal(context.Background(), logger, "failed to open sqlite store", "db", cfg.DBPath, "err", err)
 		os.Exit(1)
 	}
 	defer func() {
@@ -60,13 +91,21 @@ func main() {
 		logger.Warn("failed to load runtime settings from sqlite", "err", err)
 	} else {
 		cfg = cfg.ApplySettings(settings)
+		if logMgr != nil {
+			logMgr.SetLevel(cfg.LogLevel)
+			logMgr.SetFormat(cfg.LogFormat)
+			logMgr.RegisterSecrets(cfg.SensitiveSecrets()...)
+		}
 	}
 
 	if err := os.MkdirAll(cfg.DebridCacheDir(), 0o755); err != nil {
 		logger.Warn("failed to create debrid cache directory", "dir", cfg.DebridCacheDir(), "err", err)
 	}
 
-	httpClient := &http.Client{Timeout: cfg.RequestTimeout}
+	httpClient := &http.Client{
+		Timeout:   cfg.RequestTimeout,
+		Transport: logging.NewHTTPTransport(http.DefaultTransport),
+	}
 	nyaaClient := nyaa.NewClient(cfg.NyaaURL, cfg.UserAgent, httpClient)
 	anilistClient := metadata.NewAniListClient(cfg.AniListURL, cfg.UserAgent, httpClient)
 
@@ -74,7 +113,7 @@ func main() {
 
 	p2pMgr, err := p2p.NewManager(cfg, st, p2p.Options{})
 	if err != nil {
-		logger.Error("failed to initialize p2p manager", "err", err)
+		logging.Fatal(ctx, logger, "failed to initialize p2p manager", "err", err)
 		os.Exit(1)
 	}
 	defer func() {
@@ -116,6 +155,7 @@ func main() {
 		Metadata:   anilistClient,
 		Debrid:     debridMgr,
 		P2P:        p2pMgr,
+		Logs:       logMgr,
 		HTTPClient: httpClient,
 		WebHandler: web.Handler(),
 	})
@@ -130,7 +170,9 @@ func main() {
 	go func() {
 		logger.Info("komabox server listening",
 			"addr", cfg.Addr,
-			"logLevel", logLevel.String(),
+			"logLevel", cfg.LogLevel,
+			"logFormat", cfg.LogFormat,
+			"logViewerMaxMb", cfg.LogViewerMaxMB,
 			"db", cfg.DBPath,
 			"nyaaUrl", cfg.NyaaURL,
 			"anilistUrl", cfg.AniListURL,
@@ -150,7 +192,7 @@ func main() {
 		logger.Info("shutting down komabox server")
 	case err := <-errCh:
 		if err != nil {
-			logger.Error("server exited with error", "err", err)
+			logging.Fatal(context.Background(), logger, "server exited with error", "err", err)
 			os.Exit(1)
 		}
 	}
@@ -159,18 +201,5 @@ func main() {
 	defer cancel()
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		logger.Error("graceful shutdown failed", "err", err)
-	}
-}
-
-func parseLogLevel(raw string) slog.Level {
-	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "debug":
-		return slog.LevelDebug
-	case "warn", "warning":
-		return slog.LevelWarn
-	case "error":
-		return slog.LevelError
-	default:
-		return slog.LevelInfo
 	}
 }

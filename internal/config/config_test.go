@@ -17,6 +17,11 @@ func TestLoadDefaults(t *testing.T) {
 	t.Setenv("KOMABOX_TORRENT_DIR", "")
 	t.Setenv("KOMABOX_ADMIN_KEY", "")
 	t.Setenv("KOMABOX_ACCESS_TOKEN", "")
+	t.Setenv("KOMABOX_LOG_LEVEL", "")
+	t.Setenv("KOMABOX_LOG_FORMAT", "")
+	t.Setenv("KOMABOX_LOG_SENSITIVE_INFO", "")
+	t.Setenv("KOMABOX_LOG_VIEWER_MAX_MB", "")
+	t.Setenv("KOMABOX_LOG_BUFFER_MAX_ENTRIES", "")
 
 	cfg := Load()
 	if cfg.Addr != ":8080" {
@@ -55,6 +60,13 @@ func TestLoadDefaults(t *testing.T) {
 	if !cfg.HideUncachedTorrents || !cfg.DedupVolumes || !cfg.HideChapters {
 		t.Fatalf("expected release filtering defaults enabled: hideUncached=%v dedupVolumes=%v hideChapters=%v",
 			cfg.HideUncachedTorrents, cfg.DedupVolumes, cfg.HideChapters)
+	}
+	if cfg.LogLevel != "info" || cfg.LogFormat != "text" || cfg.LogSensitiveInfo || cfg.LogViewerMaxMB != 20 || cfg.LogBufferMaxEntries != 5000 {
+		t.Fatalf("unexpected logging defaults: level=%q format=%q sensitive=%v viewerMaxMB=%d buf=%d",
+			cfg.LogLevel, cfg.LogFormat, cfg.LogSensitiveInfo, cfg.LogViewerMaxMB, cfg.LogBufferMaxEntries)
+	}
+	if cfg.LogsDir() != filepath.Join("./data", "logs") {
+		t.Fatalf("unexpected default LogsDir: %q", cfg.LogsDir())
 	}
 }
 
@@ -98,6 +110,8 @@ func TestLoadFromEnvAndApplySettings(t *testing.T) {
 		"hide_chapters":             json.RawMessage(`false`),
 		"torbox_api_key":            json.RawMessage(`"tb-secret-key"`),
 		"torbox_enabled":            json.RawMessage(`false`),
+		"log_level":                 json.RawMessage(`"debug"`),
+		"log_format":                json.RawMessage(`"json"`),
 	}
 	merged := cfg.ApplySettings(settings)
 	if merged.APIToken != "secret-token" {
@@ -137,6 +151,12 @@ func TestLoadFromEnvAndApplySettings(t *testing.T) {
 	if merged.TorBoxEnabled || merged.TorBoxAPIKey != "tb-secret-key" || merged.ActiveTorBoxAPIKey() != "" {
 		t.Fatalf("expected disabled TorBox to preserve key while returning empty active key: enabled=%v key=%q active=%q",
 			merged.TorBoxEnabled, merged.TorBoxAPIKey, merged.ActiveTorBoxAPIKey())
+	}
+	if merged.LogLevel != "debug" || merged.LogFormat != "json" {
+		t.Fatalf("expected runtime log overrides debug/json, got level=%q format=%q", merged.LogLevel, merged.LogFormat)
+	}
+	if secrets := merged.SensitiveSecrets(); len(secrets) < 3 {
+		t.Fatalf("expected at least 3 sensitive secrets, got %v", secrets)
 	}
 	zeroQuota := merged.ApplySettings(map[string]json.RawMessage{
 		"storage_limit_bytes": json.RawMessage(`0`),

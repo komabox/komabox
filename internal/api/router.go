@@ -8,7 +8,7 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"io"
-	"log/slog"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -18,11 +18,17 @@ import (
 	"github.com/komabox/komabox/internal/catalog"
 	"github.com/komabox/komabox/internal/config"
 	"github.com/komabox/komabox/internal/debrid"
+	"github.com/komabox/komabox/internal/logging"
 	"github.com/komabox/komabox/internal/metadata"
 	"github.com/komabox/komabox/internal/nyaa"
 	"github.com/komabox/komabox/internal/p2p"
 	"github.com/komabox/komabox/internal/store"
 	"github.com/komabox/komabox/internal/stream"
+)
+
+var (
+	httpLogger  = logging.Module("http")
+	adminLogger = logging.Module("admin")
 )
 
 // Dependencies bundles all backend services exposed by the HTTP router.
@@ -35,6 +41,7 @@ type Dependencies struct {
 	Metadata   metadata.MetadataEnricher
 	Debrid     *debrid.Manager
 	P2P        *p2p.Manager
+	Logs       *logging.Manager
 	HTTPClient *http.Client
 	WebHandler http.Handler
 }
@@ -50,6 +57,7 @@ type Server struct {
 	metadata  metadata.MetadataEnricher
 	debrid    *debrid.Manager
 	p2p       *p2p.Manager
+	logs      *logging.Manager
 	http      *http.Client
 	startedAt time.Time
 }
@@ -75,6 +83,7 @@ func NewRouterWithDeps(deps Dependencies) http.Handler {
 		metadata:  deps.Metadata,
 		debrid:    deps.Debrid,
 		p2p:       deps.P2P,
+		logs:      deps.Logs,
 		http:      deps.HTTPClient,
 		startedAt: time.Now().UTC(),
 	}
@@ -115,6 +124,10 @@ func NewRouterWithDeps(deps Dependencies) http.Handler {
 	mux.HandleFunc("PUT /admin/api/services/{id}", s.withAdminAuth(s.handleAdminUpdateService))
 	mux.HandleFunc("GET /admin/api/indexer/search", s.withAdminAuth(s.handleAdminIndexerSearch))
 	mux.HandleFunc("POST /admin/api/indexer/import", s.withAdminAuth(s.handleAdminIndexerImport))
+	mux.HandleFunc("GET /admin/api/logs", s.withAdminAuth(s.handleAdminLogs))
+	mux.HandleFunc("GET /admin/api/logs/stream", s.withAdminAuth(s.handleAdminLogsStream))
+	mux.HandleFunc("GET /admin/api/logs/export", s.withAdminAuth(s.handleAdminLogsExport))
+	mux.HandleFunc("DELETE /admin/api/logs", s.withAdminAuth(s.handleAdminLogsClear))
 
 	if deps.WebHandler != nil {
 		mux.Handle("GET /", deps.WebHandler)
@@ -391,6 +404,7 @@ func writeError(w http.ResponseWriter, status int, msg string) {
 type loggingResponseWriter struct {
 	http.ResponseWriter
 	status int
+	bytes  int64
 	errMsg string
 }
 
@@ -403,7 +417,15 @@ func (lw *loggingResponseWriter) Write(b []byte) (int, error) {
 	if lw.status == 0 {
 		lw.status = http.StatusOK
 	}
-	return lw.ResponseWriter.Write(b)
+	n, err := lw.ResponseWriter.Write(b)
+	lw.bytes += int64(n)
+	return n, err
+}
+
+func (lw *loggingResponseWriter) Flush() {
+	if f, ok := lw.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
 }
 
 func (lw *loggingResponseWriter) Unwrap() http.ResponseWriter {
@@ -413,26 +435,58 @@ func (lw *loggingResponseWriter) Unwrap() http.ResponseWriter {
 func withRequestLogging(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
+		reqID := logging.SanitizeRequestID(r.Header.Get("X-Request-ID"))
+		ctx := logging.WithRequestID(r.Context(), reqID)
+		r = r.WithContext(ctx)
+		w.Header().Set("X-Request-ID", reqID)
+
 		lw := &loggingResponseWriter{ResponseWriter: w, status: http.StatusOK}
 		next.ServeHTTP(lw, r)
 
 		durMs := time.Since(start).Milliseconds()
 		p := r.URL.Path
+		clientIP := extractClientIP(r)
 		switch {
 		case lw.status >= 500:
-			slog.Error("http request", "method", r.Method, "path", p, "status", lw.status, "durationMs", durMs, "err", lw.errMsg)
+			httpLogger.ErrorContext(ctx, "http request", "method", r.Method, "path", p, "status", lw.status, "durationMs", durMs, "bytes", lw.bytes, "clientIp", clientIP, "err", lw.errMsg)
 		case lw.status >= 400:
-			slog.Warn("http request", "method", r.Method, "path", p, "status", lw.status, "durationMs", durMs, "err", lw.errMsg)
+			httpLogger.WarnContext(ctx, "http request", "method", r.Method, "path", p, "status", lw.status, "durationMs", durMs, "bytes", lw.bytes, "clientIp", clientIP, "err", lw.errMsg)
 		case isVerboseHTTPPath(p):
-			slog.Debug("http request", "method", r.Method, "path", p, "status", lw.status, "durationMs", durMs)
+			httpLogger.DebugContext(ctx, "http request", "method", r.Method, "path", p, "status", lw.status, "durationMs", durMs, "bytes", lw.bytes, "clientIp", clientIP)
 		default:
-			slog.Info("http request", "method", r.Method, "path", p, "status", lw.status, "durationMs", durMs)
+			httpLogger.InfoContext(ctx, "http request", "method", r.Method, "path", p, "status", lw.status, "durationMs", durMs, "bytes", lw.bytes, "clientIp", clientIP)
 		}
 	})
 }
 
+func extractClientIP(r *http.Request) string {
+	if cf := strings.TrimSpace(r.Header.Get("CF-Connecting-IP")); cf != "" {
+		return cf
+	}
+	if tci := strings.TrimSpace(r.Header.Get("True-Client-IP")); tci != "" {
+		return tci
+	}
+	if xff := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); xff != "" {
+		first, _, _ := strings.Cut(xff, ",")
+		if ip := strings.TrimSpace(first); ip != "" {
+			return ip
+		}
+	}
+	if xri := strings.TrimSpace(r.Header.Get("X-Real-IP")); xri != "" {
+		return xri
+	}
+	host, _, err := net.SplitHostPort(strings.TrimSpace(r.RemoteAddr))
+	if err == nil && host != "" {
+		return host
+	}
+	return strings.TrimSpace(r.RemoteAddr)
+}
+
 func isVerboseHTTPPath(p string) bool {
 	if p == "/healthz" {
+		return true
+	}
+	if p == "/admin/api/logs" || strings.HasPrefix(p, "/admin/api/logs/") {
 		return true
 	}
 	if strings.HasPrefix(p, "/api/v1/stream/") && strings.Contains(p, "/pages/") {

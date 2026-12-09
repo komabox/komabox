@@ -6,7 +6,6 @@ package catalog
 import (
 	"context"
 	"fmt"
-	"log/slog"
 	"path"
 	"sort"
 	"strconv"
@@ -14,10 +13,13 @@ import (
 	"time"
 
 	"github.com/komabox/komabox/internal/config"
+	"github.com/komabox/komabox/internal/logging"
 	"github.com/komabox/komabox/internal/metadata"
 	"github.com/komabox/komabox/internal/nyaa"
 	"github.com/komabox/komabox/internal/store"
 )
+
+var logger = logging.Module("catalog")
 
 const (
 	nyaaQueryCacheTTL        = 10 * time.Minute
@@ -124,7 +126,7 @@ func (s *Service) Browse(ctx context.Context, req BrowseRequest) (BrowseResult, 
 		}
 	}
 
-	slog.Debug("catalog browse", "query", q, "category", cat, "sort", sortKey, "page", page, "items", len(items), "hasNext", hasNext, "source", source)
+	logger.DebugContext(ctx, "browse completed", "query", q, "category", cat, "sort", sortKey, "page", page, "items", len(items), "hasNext", hasNext, "source", source)
 	return BrowseResult{
 		Items:       items,
 		Page:        page,
@@ -218,7 +220,7 @@ func (s *Service) browseRecent(ctx context.Context, q string, targetPage int) (B
 	}
 
 	items, _ := s.groupParsedTorrents(ctx, window)
-	slog.Debug("catalog browse recent", "query", q, "page", targetPage, "items", len(items), "hasNext", hasNext)
+	logger.DebugContext(ctx, "browse recent completed", "query", q, "page", targetPage, "items", len(items), "hasNext", hasNext)
 	return BrowseResult{
 		Items:       items,
 		Page:        targetPage,
@@ -397,7 +399,7 @@ func (s *Service) GetReleases(ctx context.Context, seriesID string, opts Release
 	if s.debrid != nil && len(hashes) > 0 {
 		res, err := s.debrid.CheckCached(ctx, hashes)
 		if err != nil {
-			slog.Warn("debrid cache check failed during release listing", "seriesId", seriesID, "hashes", len(hashes), "err", err)
+			logger.WarnContext(ctx, "debrid cache check failed during release listing", "seriesId", seriesID, "hashes", len(hashes), "err", err)
 		} else {
 			debridCached = res
 		}
@@ -514,7 +516,7 @@ func (s *Service) SearchIndexer(ctx context.Context, req IndexerSearchRequest) (
 	if req.CheckDebrid && s.debrid != nil && len(hashes) > 0 {
 		checked, checkErr := s.debrid.CheckCached(ctx, hashes)
 		if checkErr != nil {
-			slog.Warn("debrid cache check failed during indexer search", "query", q, "page", page, "err", checkErr)
+			logger.WarnContext(ctx, "debrid cache check failed during indexer search", "query", q, "page", page, "err", checkErr)
 		} else {
 			debridCached = checked
 		}
@@ -853,11 +855,11 @@ func (s *Service) resolveSeriesForTitle(ctx context.Context, rawSeriesTitle, raw
 
 	matched, score, err := s.enricher.MatchTitle(ctx, rawSeriesTitle)
 	if err != nil {
-		slog.Warn("anilist title match failed, using nyaa fallback", "title", rawSeriesTitle, "norm", norm, "err", err)
+		logger.WarnContext(ctx, "anilist title match failed, using nyaa fallback", "title", rawSeriesTitle, "norm", norm, "err", err)
 		return fallback
 	}
 	if matched.AniListID <= 0 || score < metadata.DefaultMatchThreshold {
-		slog.Debug("anilist title match missed threshold, caching negative mapping", "title", rawSeriesTitle, "norm", norm, "score", score)
+		logger.DebugContext(ctx, "anilist title match missed threshold, caching negative mapping", "title", rawSeriesTitle, "norm", norm, "score", score)
 		_ = s.store.UpsertTitleMapping(ctx, store.TitleMappingRecord{
 			NormalizedTitle: norm,
 			AniListID:       0,
@@ -927,7 +929,7 @@ func (s *Service) loadOrFetchAniList(ctx context.Context, anilistID int) (metada
 
 	fresh, fetchErr := s.enricher.GetMangaByID(ctx, anilistID)
 	if fetchErr != nil {
-		slog.Warn("anilist metadata fetch failed", "anilistId", anilistID, "usingStaleCache", cached != nil, "err", fetchErr)
+		logger.WarnContext(ctx, "anilist metadata fetch failed", "anilistId", anilistID, "usingStaleCache", cached != nil, "err", fetchErr)
 		if cached != nil {
 			return metadataFromCache(cached), nil
 		}
@@ -1102,7 +1104,7 @@ func (s *Service) findTorrentsForSeries(ctx context.Context, anilistID int, nyaa
 		}
 		recs, _, _, err := s.fetchOrLoadQuery(ctx, searchQuery, searchCat, sortKey, 1)
 		if err != nil {
-			slog.Warn("auto-discover indexer search failed, falling back to cached torrents",
+			logger.WarnContext(ctx, "auto-discover indexer search failed, falling back to cached torrents",
 				"seriesId", canonicalSeriesID(anilistID, nyaaKey),
 				"query", searchQuery,
 				"sort", sortKey,
@@ -1174,7 +1176,7 @@ func (s *Service) ensureTorrentFiles(ctx context.Context, t store.TorrentRecord)
 	}
 	if err != nil || mi == nil {
 		if err != nil {
-			slog.Warn("failed to inspect torrent file list", "infoHash", t.InfoHash, "nyaaId", t.NyaaID, "err", err)
+			logger.WarnContext(ctx, "failed to inspect torrent file list", "infoHash", t.InfoHash, "nyaaId", t.NyaaID, "err", err)
 		}
 		return nil, err
 	}

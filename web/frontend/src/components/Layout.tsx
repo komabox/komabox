@@ -12,6 +12,7 @@ import {
   KeyRound,
   Link2,
   Menu,
+  ScrollText,
   Search,
   Settings,
   Terminal,
@@ -28,6 +29,7 @@ const navItems = [
   { to: "/admin/services", label: "Services", icon: Cloud, end: false },
   { to: "/admin/storage", label: "Storage & Cache", icon: HardDrive, end: false },
   { to: "/admin/mappings", label: "Catalog & Mappings", icon: Link2, end: false },
+  { to: "/admin/logs", label: "Logs", icon: ScrollText, end: false },
   { to: "/admin/explorer", label: "API Explorer", icon: Terminal, end: false },
 ];
 

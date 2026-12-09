@@ -11,14 +11,16 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"net/http"
 	"regexp"
 	"strings"
 	"time"
 
+	"github.com/komabox/komabox/internal/logging"
 	"github.com/komabox/komabox/internal/nyaa"
 )
+
+var logger = logging.Module("metadata")
 
 const DefaultMatchThreshold = 0.72
 
@@ -208,7 +210,7 @@ func (c *AniListClient) MatchTitle(ctx context.Context, title string) (SeriesMet
 			bestScore = candScore
 		}
 		if bestScore >= DefaultMatchThreshold {
-			slog.Debug("anilist title matched", "query", title, "searchQuery", q, "title", best.Title, "anilistId", best.AniListID, "score", bestScore)
+			logger.DebugContext(ctx, "anilist title matched", "query", title, "searchQuery", q, "title", best.Title, "anilistId", best.AniListID, "score", bestScore)
 			return best, bestScore, nil
 		}
 	}
@@ -216,7 +218,7 @@ func (c *AniListClient) MatchTitle(ctx context.Context, title string) (SeriesMet
 	if len(pool) == 0 && lastErr != nil {
 		return SeriesMetadata{}, 0, lastErr
 	}
-	slog.Debug("anilist title match below threshold", "query", title, "bestTitle", best.Title, "bestId", best.AniListID, "score", bestScore, "threshold", DefaultMatchThreshold)
+	logger.DebugContext(ctx, "anilist title match below threshold", "query", title, "bestTitle", best.Title, "bestId", best.AniListID, "score", bestScore, "threshold", DefaultMatchThreshold)
 	return SeriesMetadata{}, bestScore, nil
 }
 
@@ -408,31 +410,31 @@ func (c *AniListClient) do(ctx context.Context, query string, vars map[string]an
 
 	resp, err := c.http.Do(req)
 	if err != nil {
-		slog.Warn("anilist request failed", "endpoint", c.endpoint, "err", err)
+		logger.WarnContext(ctx, "anilist request failed", "endpoint", c.endpoint, "err", err)
 		return fmt.Errorf("anilist request failed: %w", err)
 	}
 	defer resp.Body.Close()
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 4*1024*1024))
 	if err != nil {
-		slog.Warn("anilist read response failed", "status", resp.StatusCode, "err", err)
+		logger.WarnContext(ctx, "anilist read response failed", "status", resp.StatusCode, "err", err)
 		return fmt.Errorf("read anilist response: %w", err)
 	}
 	if resp.StatusCode == http.StatusTooManyRequests {
-		slog.Warn("anilist rate limited",
+		logger.WarnContext(ctx, "anilist rate limited",
 			"status", resp.StatusCode,
 			"retryAfter", resp.Header.Get("Retry-After"),
 			"rateLimitRemaining", resp.Header.Get("X-RateLimit-Remaining"),
 			"rateLimitReset", resp.Header.Get("X-RateLimit-Reset"),
 		)
 	} else if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		slog.Warn("anilist unexpected status", "status", resp.StatusCode, "body", strings.TrimSpace(string(body)))
+		logger.WarnContext(ctx, "anilist unexpected status", "status", resp.StatusCode, "body", strings.TrimSpace(string(body)))
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return fmt.Errorf("anilist status %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
 	}
 	if err := json.Unmarshal(body, out); err != nil {
-		slog.Warn("anilist decode failed", "err", err)
+		logger.WarnContext(ctx, "anilist decode failed", "err", err)
 		return fmt.Errorf("decode anilist response: %w", err)
 	}
 	return nil

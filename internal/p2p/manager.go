@@ -9,7 +9,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"sort"
@@ -26,9 +25,12 @@ import (
 	"github.com/komabox/komabox/internal/archive"
 	"github.com/komabox/komabox/internal/catalog"
 	"github.com/komabox/komabox/internal/config"
+	"github.com/komabox/komabox/internal/logging"
 	"github.com/komabox/komabox/internal/nyaa"
 	"github.com/komabox/komabox/internal/store"
 )
+
+var logger = logging.Module("p2p")
 
 // ErrTransferInProgress indicates the torrent is actively downloading and not yet readable within the grace window.
 var ErrTransferInProgress = errors.New("p2p transfer still in progress")
@@ -172,7 +174,7 @@ func (m *Manager) PurgeCacheTorrents(ctx context.Context) (int, error) {
 		}
 	}
 	if removed > 0 {
-		slog.Info("p2p torrents purged", "removed", removed)
+		logger.InfoContext(ctx, "p2p torrents purged", "removed", removed)
 	}
 	return removed, nil
 }
@@ -204,6 +206,7 @@ func NewManager(cfg config.Config, st *store.Store, opts Options) (*Manager, err
 	tcfg.DataDir = cfg.TorrentDir
 	tcfg.DefaultStorage = torrentStore
 	tcfg.Seed = true
+	tcfg.Slogger = logging.ModuleWithMinLevel("p2p.torrent", logging.LevelWarn)
 	if opts.ListenPort > 0 {
 		tcfg.ListenPort = opts.ListenPort
 	}
@@ -270,7 +273,7 @@ func (m *Manager) RestoreTorrents(ctx context.Context) error {
 		}
 		t, addErr := m.addOrGetTorrent(ctx, rec.InfoHash, nyaa.BuildMagnet(rec.InfoHash, rec.InfoHash), rawMetainfo)
 		if addErr != nil {
-			slog.Warn("failed to restore p2p torrent", "infoHash", rec.InfoHash, "err", addErr)
+			logger.WarnContext(ctx, "failed to restore p2p torrent", "infoHash", rec.InfoHash, "err", addErr)
 			continue
 		}
 		if rec.State == "paused" {
@@ -396,7 +399,7 @@ func (m *Manager) openRelease(
 
 	t, err := m.addOrGetTorrent(dbCtx, hash, magnet, rawMetainfo)
 	if err != nil {
-		slog.Warn("p2p failed to add torrent", "infoHash", hash, "err", err)
+		logger.WarnContext(ctx, "p2p failed to add torrent", "infoHash", hash, "err", err)
 		return nil, TransferStatus{InfoHash: hash, State: "error"}, err
 	}
 
@@ -1101,7 +1104,7 @@ func (m *Manager) syncActiveTorrents(ctx context.Context) (time.Duration, bool) 
 			if ratioExceeded || durExceeded {
 				t.DisallowDataUpload()
 				if rec == nil || rec.State != "completed" {
-					slog.Info("p2p seeding limit reached, upload paused", "infoHash", hash, "ratioExceeded", ratioExceeded, "durExceeded", durExceeded)
+					logger.InfoContext(ctx, "p2p seeding limit reached, upload paused", "infoHash", hash, "ratioExceeded", ratioExceeded, "durExceeded", durExceeded)
 				}
 				state = "completed"
 			}
@@ -1266,7 +1269,7 @@ func (m *Manager) EnforceStorageLimit(ctx context.Context) error {
 			freed := usage[r.InfoHash]
 			used -= freed
 			evicted = true
-			slog.Info("p2p storage limit eviction", "infoHash", r.InfoHash, "freedBytes", freed, "limitBytes", limit)
+			logger.InfoContext(ctx, "p2p storage limit eviction", "infoHash", r.InfoHash, "freedBytes", freed, "limitBytes", limit)
 		}
 	}
 	if evicted {
@@ -1313,7 +1316,7 @@ func (m *Manager) EnforceDebridCacheLimit(_ context.Context) error {
 		}
 		if err := os.Remove(f.path); err == nil {
 			total -= f.size
-			slog.Info("debrid cache limit eviction", "path", f.path, "freedBytes", f.size, "limitBytes", limit)
+			logger.Info("debrid cache limit eviction", "path", f.path, "freedBytes", f.size, "limitBytes", limit)
 		}
 	}
 	return nil
@@ -1589,7 +1592,7 @@ func (m *Manager) pruneMissingTorrent(ctx context.Context, hash string, rec *sto
 			_ = m.store.DeleteTorrent(ctx, hash)
 		}
 	}
-	slog.Info("pruned missing p2p torrent from tracking", "infoHash", hash)
+	logger.InfoContext(ctx, "pruned missing p2p torrent from tracking", "infoHash", hash)
 }
 
 func isSyntheticExternalHash(ctx context.Context, st *store.Store, hash string) bool {

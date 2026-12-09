@@ -6,7 +6,6 @@ package api
 import (
 	"context"
 	"encoding/json"
-	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -18,6 +17,7 @@ import (
 	"github.com/komabox/komabox/internal/catalog"
 	"github.com/komabox/komabox/internal/config"
 	"github.com/komabox/komabox/internal/debrid"
+	"github.com/komabox/komabox/internal/logging"
 	"github.com/komabox/komabox/internal/nyaa"
 	"github.com/komabox/komabox/internal/p2p"
 	"github.com/komabox/komabox/internal/store"
@@ -208,7 +208,7 @@ func (s *Server) handleAdminPin(w http.ResponseWriter, r *http.Request) {
 		bg := context.WithoutCancel(r.Context())
 		go func() {
 			if err := s.p2p.EnforceStorageLimit(bg); err != nil {
-				slog.Warn("failed to enforce storage limit after unpin", "err", err)
+				adminLogger.WarnContext(bg, "failed to enforce storage limit after unpin", "err", err)
 			}
 		}()
 	}
@@ -257,7 +257,7 @@ func (s *Server) handleAdminStorageScan(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	slog.Info("admin storage scan completed", "torrents", res.ScannedTorrents, "adopted", res.AdoptedEntries, "pruned", res.PrunedEntries)
+	adminLogger.InfoContext(r.Context(), "admin storage scan completed", "torrents", res.ScannedTorrents, "adopted", res.AdoptedEntries, "pruned", res.PrunedEntries)
 	writeJSON(w, http.StatusOK, res)
 }
 
@@ -276,7 +276,7 @@ func (s *Server) handleAdminCachePurge(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
-		slog.Info("admin pruned unused catalog torrents", "pruned", pruned)
+		adminLogger.InfoContext(r.Context(), "admin pruned unused catalog torrents", "pruned", pruned)
 		writeJSON(w, http.StatusOK, map[string]any{
 			"purged": scope,
 			"pruned": pruned,
@@ -305,7 +305,7 @@ func (s *Server) handleAdminCachePurge(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	slog.Info("admin cache purged", "scope", scope)
+	adminLogger.InfoContext(r.Context(), "admin cache purged", "scope", scope)
 	writeJSON(w, http.StatusOK, map[string]string{"purged": scope})
 }
 
@@ -365,7 +365,7 @@ func (s *Server) handleAdminUpsertMapping(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	slog.Info("admin saved title mapping override", "normalizedTitle", body.NormalizedTitle, "anilistId", body.AniListID)
+	adminLogger.InfoContext(r.Context(), "admin saved title mapping override", "normalizedTitle", body.NormalizedTitle, "anilistId", body.AniListID)
 	writeJSON(w, http.StatusOK, map[string]string{"status": "saved"})
 }
 
@@ -375,7 +375,7 @@ func (s *Server) handleAdminDeleteMapping(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	slog.Info("admin deleted title mapping", "normalizedTitle", norm)
+	adminLogger.InfoContext(r.Context(), "admin deleted title mapping", "normalizedTitle", norm)
 	writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
 }
 
@@ -415,6 +415,10 @@ func (s *Server) handleAdminGetSettings(w http.ResponseWriter, _ *http.Request) 
 		"torboxApiKeyMasked":    maskSecret(cfg.TorBoxAPIKey),
 		"hasAdminKey":           cfg.AdminKey != "",
 		"hasApiToken":           cfg.APIToken != "",
+		"logLevel":              cfg.LogLevel,
+		"logFormat":             cfg.LogFormat,
+		"logSensitiveInfo":      cfg.LogSensitiveInfo,
+		"logViewerMaxMb":        cfg.LogViewerMaxMB,
 	})
 }
 
@@ -526,6 +530,18 @@ func (s *Server) handleAdminUpdateSettings(w http.ResponseWriter, r *http.Reques
 			return
 		}
 	}
+	if body.LogLevel != nil {
+		if err := save("log_level", logging.NormalizeLevel(*body.LogLevel)); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
+	if body.LogFormat != nil {
+		if err := save("log_format", logging.NormalizeFormat(*body.LogFormat)); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
 
 	allSettings, err := s.store.GetAllSettings(ctx)
 	if err != nil {
@@ -543,7 +559,17 @@ func (s *Server) handleAdminUpdateSettings(w http.ResponseWriter, r *http.Reques
 	updatedCfg.ExtensionDefaultURL = current.ExtensionDefaultURL
 	updatedCfg.AdminKey = current.AdminKey
 	updatedCfg.APIToken = current.APIToken
+	updatedCfg.LogColor = current.LogColor
+	updatedCfg.LogSensitiveInfo = current.LogSensitiveInfo
+	updatedCfg.LogViewerMaxMB = current.LogViewerMaxMB
+	updatedCfg.LogBufferMaxEntries = current.LogBufferMaxEntries
 	s.setConfig(updatedCfg)
+
+	if logMgr := s.logManager(); logMgr != nil {
+		logMgr.SetLevel(updatedCfg.LogLevel)
+		logMgr.SetFormat(updatedCfg.LogFormat)
+		logMgr.RegisterSecrets(updatedCfg.SensitiveSecrets()...)
+	}
 
 	if s.nyaa != nil {
 		s.nyaa.SetBaseURL(updatedCfg.NyaaURL)
@@ -556,10 +582,10 @@ func (s *Server) handleAdminUpdateSettings(w http.ResponseWriter, r *http.Reques
 		bg := context.WithoutCancel(ctx)
 		go func() {
 			if err := s.p2p.EnforceStorageLimit(bg); err != nil {
-				slog.Warn("failed to enforce storage limit after settings update", "err", err)
+				adminLogger.WarnContext(bg, "failed to enforce storage limit after settings update", "err", err)
 			}
 			if err := s.p2p.EnforceDebridCacheLimit(bg); err != nil {
-				slog.Warn("failed to enforce debrid cache limit after settings update", "err", err)
+				adminLogger.WarnContext(bg, "failed to enforce debrid cache limit after settings update", "err", err)
 			}
 		}()
 	}
@@ -567,7 +593,7 @@ func (s *Server) handleAdminUpdateSettings(w http.ResponseWriter, r *http.Reques
 		s.stream.UpdateConfig(updatedCfg)
 	}
 
-	slog.Info("admin updated runtime settings",
+	adminLogger.InfoContext(ctx, "admin updated runtime settings",
 		"nyaaUrl", updatedCfg.NyaaURL,
 		"defaultUncachedPolicy", updatedCfg.DefaultUncachedPolicy,
 		"defaultBrowseOrder", updatedCfg.DefaultBrowseOrder,
@@ -579,6 +605,8 @@ func (s *Server) handleAdminUpdateSettings(w http.ResponseWriter, r *http.Reques
 		"hideUncachedTorrents", updatedCfg.HideUncachedTorrents,
 		"dedupVolumes", updatedCfg.DedupVolumes,
 		"hideChapters", updatedCfg.HideChapters,
+		"logLevel", updatedCfg.LogLevel,
+		"logFormat", updatedCfg.LogFormat,
 		"adminAuthEnabled", updatedCfg.AdminKey != "",
 		"apiAuthEnabled", updatedCfg.APIToken != "",
 	)
@@ -724,7 +752,15 @@ func (s *Server) persistAndReloadServices(ctx context.Context, services []config
 	updatedCfg.ExtensionDefaultURL = current.ExtensionDefaultURL
 	updatedCfg.AdminKey = current.AdminKey
 	updatedCfg.APIToken = current.APIToken
+	updatedCfg.LogColor = current.LogColor
+	updatedCfg.LogSensitiveInfo = current.LogSensitiveInfo
+	updatedCfg.LogViewerMaxMB = current.LogViewerMaxMB
+	updatedCfg.LogBufferMaxEntries = current.LogBufferMaxEntries
 	s.setConfig(updatedCfg)
+
+	if logMgr := s.logManager(); logMgr != nil {
+		logMgr.RegisterSecrets(updatedCfg.SensitiveSecrets()...)
+	}
 
 	if s.debrid != nil {
 		s.debrid.SetClients(debrid.BuildClients(updatedCfg, s.http))
@@ -794,7 +830,7 @@ func (s *Server) handleAdminUpdateService(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	slog.Info("admin updated debrid service", "provider", id, "activeProviders", s.debridProviderNames())
+	adminLogger.InfoContext(r.Context(), "admin updated debrid service", "provider", id, "activeProviders", s.debridProviderNames())
 	writeJSON(w, http.StatusOK, map[string]any{
 		"services": s.buildServiceViews(updatedCfg),
 	})
@@ -837,7 +873,7 @@ func (s *Server) handleAdminReorderServices(w http.ResponseWriter, r *http.Reque
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	slog.Info("admin reordered debrid services", "activeProviders", s.debridProviderNames())
+	adminLogger.InfoContext(r.Context(), "admin reordered debrid services", "activeProviders", s.debridProviderNames())
 	writeJSON(w, http.StatusOK, map[string]any{
 		"services": s.buildServiceViews(updatedCfg),
 	})
@@ -921,7 +957,7 @@ func (s *Server) handleAdminIndexerImport(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	slog.Info("admin imported indexer torrent",
+	adminLogger.InfoContext(r.Context(), "admin imported indexer torrent",
 		"infoHash", res.InfoHash,
 		"seriesId", res.SeriesID,
 		"matched", res.Matched,

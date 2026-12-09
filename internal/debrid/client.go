@@ -8,14 +8,16 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"log/slog"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/komabox/komabox/internal/config"
+	"github.com/komabox/komabox/internal/logging"
 	"github.com/komabox/komabox/internal/store"
 )
+
+var logger = logging.Module("debrid")
 
 const (
 	debridCacheTTL             = 15 * time.Minute
@@ -259,7 +261,7 @@ func (m *Manager) checkCachedForClient(ctx context.Context, cl DebridClient, nor
 
 	upstream, err := cl.CheckCached(ctx, missing)
 	if err != nil {
-		slog.Warn("debrid cache check failed", "provider", cl.Name(), "hashes", len(missing), "err", err)
+		logger.WarnContext(ctx, "cache check failed", "provider", cl.Name(), "hashes", len(missing), "err", err)
 		return out, err
 	}
 
@@ -321,7 +323,7 @@ func (m *Manager) ResolveOrQueueFile(ctx context.Context, magnet, infoHash, file
 	for _, cl := range cachedClients {
 		res, err := cl.ResolveOrQueueFile(ctx, magnet, infoHash, filePath, false)
 		if err != nil {
-			slog.Warn("debrid cached resolve failed, trying next provider", "provider", cl.Name(), "infoHash", normHash, "err", err)
+			logger.WarnContext(ctx, "cached resolve failed, trying next provider", "provider", cl.Name(), "infoHash", normHash, "err", err)
 			lastErr = err
 			continue
 		}
@@ -338,7 +340,7 @@ func (m *Manager) ResolveOrQueueFile(ctx context.Context, magnet, infoHash, file
 		for _, cl := range candidates {
 			res, err := cl.ResolveOrQueueFile(ctx, magnet, infoHash, filePath, true)
 			if err != nil {
-				slog.Warn("debrid uncached queue failed, trying next provider", "provider", cl.Name(), "infoHash", normHash, "err", err)
+				logger.WarnContext(ctx, "uncached queue failed, trying next provider", "provider", cl.Name(), "infoHash", normHash, "err", err)
 				lastErr = err
 				continue
 			}
@@ -483,7 +485,7 @@ func (m *Manager) fetchUserTorrentsFromClients(ctx context.Context, clients []De
 	if len(clients) == 1 {
 		items, err := listClientUserTorrents(ctx, clients[0], bypassRemote)
 		if err != nil {
-			slog.Warn("debrid list user torrents failed", "provider", clients[0].Name(), "err", err)
+			logger.WarnContext(ctx, "list user torrents failed", "provider", clients[0].Name(), "err", err)
 			return nil, err
 		}
 		for i := range items {
@@ -506,7 +508,7 @@ func (m *Manager) fetchUserTorrentsFromClients(ctx context.Context, clients []De
 			defer wg.Done()
 			items, err := listClientUserTorrents(ctx, c, bypassRemote)
 			if err != nil {
-				slog.Warn("debrid list user torrents failed", "provider", c.Name(), "err", err)
+				logger.WarnContext(ctx, "list user torrents failed", "provider", c.Name(), "err", err)
 				results[i].err = err
 				return
 			}

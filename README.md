@@ -158,6 +158,10 @@ Komabox is a self-hosted tool. It does not host, bundle, or distribute any manga
 - Do not operate a public instance that indexes or serves content you do not have rights to.
 - You choose which indexer mirror to configure; no content source is bundled with this project.
 
+## Support
+
+If you find Komabox useful, consider supporting development on [Ko-fi](https://ko-fi.com/erid3).
+
 ## License
 
 Licensed under the **GNU Affero General Public License v3.0 (AGPL-3.0-or-later)**. See [LICENSE](LICENSE) for the full text.

@@ -83,7 +83,7 @@ export interface P2PDownload {
 }
 
 export interface DebridFile {
-  id?: number;
+  id?: string;
   name: string;
   path: string;
   size: number;
@@ -91,7 +91,7 @@ export interface DebridFile {
 
 export interface DebridTorrent {
   provider?: string;
-  id: number;
+  id: string;
   hash: string;
   name: string;
   size: number;
@@ -259,6 +259,7 @@ export interface DebridServiceView {
   logoUrl?: string;
   keyUrl?: string;
   supportsCacheCheck: boolean;
+  untested?: boolean;
   fields: CredentialField[];
   enabled: boolean;
   configured: boolean;

@@ -600,7 +600,7 @@ func (s *Server) handleAdminUpdateSettings(w http.ResponseWriter, r *http.Reques
 		"defaultCategory", updatedCfg.DefaultCategory,
 		"storageLimitBytes", updatedCfg.StorageLimitBytes,
 		"debridCacheLimitBytes", updatedCfg.DebridCacheLimitBytes,
-		"debridEnabled", updatedCfg.ActiveTorBoxAPIKey() != "",
+		"debridEnabled", s.debrid != nil && s.debrid.Enabled(),
 		"cacheBypass", updatedCfg.CacheBypass,
 		"hideUncachedTorrents", updatedCfg.HideUncachedTorrents,
 		"dedupVolumes", updatedCfg.DedupVolumes,

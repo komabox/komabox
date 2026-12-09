@@ -80,16 +80,23 @@ func TestTorBoxManagerCheckCachedAndResolve(t *testing.T) {
 }
 
 type stubDebridClient struct {
-	name      string
-	enabled   bool
-	cached    map[string]CachedTorrent
-	resolve   func(hash string, allowUncached bool) (ResolveResult, error)
-	torrents  []UserTorrent
-	listCalls atomic.Int32
+	name               string
+	enabled            bool
+	supportsCacheCheck *bool
+	cached             map[string]CachedTorrent
+	resolve            func(hash string, allowUncached bool) (ResolveResult, error)
+	torrents           []UserTorrent
+	listCalls          atomic.Int32
 }
 
 func (s *stubDebridClient) Name() string  { return s.name }
 func (s *stubDebridClient) Enabled() bool { return s.enabled }
+func (s *stubDebridClient) SupportsCacheCheck() bool {
+	if s.supportsCacheCheck != nil {
+		return *s.supportsCacheCheck
+	}
+	return true
+}
 func (s *stubDebridClient) CheckCached(_ context.Context, hashes []string) (map[string]CachedTorrent, error) {
 	out := make(map[string]CachedTorrent)
 	for _, h := range hashes {
@@ -126,7 +133,7 @@ func TestMultiProviderPriorityAndScopedCache(t *testing.T) {
 		resolve: func(hash string, _ bool) (ResolveResult, error) {
 			return ResolveResult{Ready: true, URL: "https://a.example.test/" + hash}, nil
 		},
-		torrents: []UserTorrent{{ID: 1, Hash: hBoth, Name: "FromA", Ready: true}},
+		torrents: []UserTorrent{{ID: "1", Hash: hBoth, Name: "FromA", Ready: true}},
 	}
 	pB := &stubDebridClient{
 		name:    "ProviderB",
@@ -138,7 +145,7 @@ func TestMultiProviderPriorityAndScopedCache(t *testing.T) {
 		resolve: func(hash string, _ bool) (ResolveResult, error) {
 			return ResolveResult{Ready: true, URL: "https://b.example.test/" + hash}, nil
 		},
-		torrents: []UserTorrent{{ID: 2, Hash: hOnlyB, Name: "FromB", Ready: true}},
+		torrents: []UserTorrent{{ID: "2", Hash: hOnlyB, Name: "FromB", Ready: true}},
 	}
 
 	mgr := NewMultiManager([]DebridClient{pA, pB}, st)
@@ -179,7 +186,7 @@ func TestListUserTorrentsCacheAndStaleWhileRevalidate(t *testing.T) {
 	client := &stubDebridClient{
 		name:     "ProviderA",
 		enabled:  true,
-		torrents: []UserTorrent{{ID: 1, Hash: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", Name: "Sample Vol. 1", Ready: true, Progress: 1}},
+		torrents: []UserTorrent{{ID: "1", Hash: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", Name: "Sample Vol. 1", Ready: true, Progress: 1}},
 	}
 	mgr := NewManager(client, nil)
 	mgr.nowFn = func() time.Time { return now }
@@ -198,7 +205,7 @@ func TestListUserTorrentsCacheAndStaleWhileRevalidate(t *testing.T) {
 	}
 
 	// 3. Past idle fresh TTL (within stale window), returns cached result immediately and refreshes in background.
-	client.torrents = []UserTorrent{{ID: 2, Hash: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", Name: "Sample Vol. 2", Ready: false, Progress: 0.4}}
+	client.torrents = []UserTorrent{{ID: "2", Hash: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", Name: "Sample Vol. 2", Ready: false, Progress: 0.4}}
 	now = now.Add(2 * time.Second)
 	items, err = mgr.ListUserTorrents(context.Background())
 	if err != nil || len(items) != 1 {
@@ -215,7 +222,7 @@ func TestListUserTorrentsCacheAndStaleWhileRevalidate(t *testing.T) {
 	// 4. Now that an active (!Ready) torrent is cached, fresh TTL drops to userTorrentsActiveFreshTTL (5s).
 	now = now.Add(userTorrentsActiveFreshTTL - time.Second)
 	items, err = mgr.ListUserTorrents(context.Background())
-	if err != nil || len(items) != 1 || items[0].ID != 2 || client.listCalls.Load() != 2 {
+	if err != nil || len(items) != 1 || items[0].ID != "2" || client.listCalls.Load() != 2 {
 		t.Fatalf("expected active cache hit, got calls=%d items=%+v err=%v", client.listCalls.Load(), items, err)
 	}
 	now = now.Add(2 * time.Second)

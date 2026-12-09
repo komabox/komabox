@@ -1,7 +1,7 @@
 // Copyright 2026 The Komabox Authors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-// Package debrid provides a provider-agnostic DebridClient interface, multi-provider SQLite cache manager, and TorBox v1 implementation.
+// Package debrid provides a provider-agnostic DebridClient interface, multi-provider SQLite cache manager, and Debrid provider implementations.
 package debrid
 
 import (
@@ -21,14 +21,18 @@ var logger = logging.Module("debrid")
 
 const (
 	debridCacheTTL             = 15 * time.Minute
+	probeNegativeCacheTTL      = 5 * time.Minute
 	userTorrentsActiveFreshTTL = 5 * time.Second
 	userTorrentsIdleFreshTTL   = 30 * time.Second
 	userTorrentsStaleTTL       = 5 * time.Minute
 )
 
+// ErrNotCached is returned when a torrent is not cached on a provider and uncached queuing is disabled.
+var ErrNotCached = errors.New("torrent not cached on debrid provider")
+
 // CachedFile describes a file inside a Debrid-cached torrent.
 type CachedFile struct {
-	ID   int    `json:"id"`
+	ID   string `json:"id"`
 	Name string `json:"name"`
 	Size int64  `json:"size"`
 }
@@ -44,7 +48,7 @@ type CachedTorrent struct {
 // UserTorrent represents a torrent present in a user's Debrid account queue/library.
 type UserTorrent struct {
 	Provider string       `json:"provider,omitempty"`
-	ID       int          `json:"id"`
+	ID       string       `json:"id"`
 	Hash     string       `json:"hash"`
 	Name     string       `json:"name"`
 	Size     int64        `json:"size"`
@@ -67,6 +71,7 @@ type ResolveResult struct {
 type DebridClient interface {
 	Name() string
 	Enabled() bool
+	SupportsCacheCheck() bool
 	CheckCached(ctx context.Context, hashes []string) (map[string]CachedTorrent, error)
 	ListUserTorrents(ctx context.Context) ([]UserTorrent, error)
 	ResolveOrQueueFile(ctx context.Context, magnet, infoHash, filePath string, allowUncached bool) (ResolveResult, error)
@@ -194,6 +199,26 @@ func (m *Manager) ProviderNames() []string {
 	return names
 }
 
+// HasCacheCheckProvider reports whether at least one active provider supports bulk cache checks.
+func (m *Manager) HasCacheCheckProvider() bool {
+	for _, cl := range m.enabledClients() {
+		if cl.SupportsCacheCheck() {
+			return true
+		}
+	}
+	return false
+}
+
+// HasProbeProvider reports whether at least one active provider uses on-demand probe-on-play.
+func (m *Manager) HasProbeProvider() bool {
+	for _, cl := range m.enabledClients() {
+		if !cl.SupportsCacheCheck() {
+			return true
+		}
+	}
+	return false
+}
+
 // CheckCached implements catalog.DebridChecker across all active providers using provider-scoped SQLite cache.
 func (m *Manager) CheckCached(ctx context.Context, hashes []string) (map[string]bool, error) {
 	out := make(map[string]bool)
@@ -258,6 +283,9 @@ func (m *Manager) checkCachedForClient(ctx context.Context, cl DebridClient, nor
 	if len(missing) == 0 {
 		return out, nil
 	}
+	if !cl.SupportsCacheCheck() {
+		return out, nil
+	}
 
 	upstream, err := cl.CheckCached(ctx, missing)
 	if err != nil {
@@ -288,6 +316,33 @@ func (m *Manager) checkCachedForClient(ctx context.Context, cl DebridClient, nor
 	return out, nil
 }
 
+func (m *Manager) getProbeCache(ctx context.Context, providerKey, normHash string) (cached bool, found bool) {
+	if m.store == nil || normHash == "" || config.CacheBypassFromContext(ctx) {
+		return false, false
+	}
+	cachedMap, err := m.store.GetDebridCacheBatch(ctx, providerKey, []string{normHash}, m.nowFn())
+	if err != nil {
+		return false, false
+	}
+	rec, ok := cachedMap[normHash]
+	if !ok {
+		return false, false
+	}
+	return rec.Cached, true
+}
+
+func (m *Manager) saveProbeCache(ctx context.Context, providerKey, normHash string, cached bool, ttl time.Duration) {
+	if m.store == nil || normHash == "" {
+		return
+	}
+	_ = m.store.UpsertDebridCache(ctx, []store.DebridCacheRecord{{
+		Provider:  providerKey,
+		InfoHash:  normHash,
+		Cached:    cached,
+		ExpiresAt: m.nowFn().Add(ttl).Unix(),
+	}})
+}
+
 // ResolveOrQueueFile resolves a direct CDN URL from the highest-priority provider that has the torrent cached,
 // or queues an uncached torrent on the highest-priority provider if allowUncached is true.
 func (m *Manager) ResolveOrQueueFile(ctx context.Context, magnet, infoHash, filePath string, allowUncached bool) (ResolveResult, error) {
@@ -295,53 +350,24 @@ func (m *Manager) ResolveOrQueueFile(ctx context.Context, magnet, infoHash, file
 	if len(clients) == 0 {
 		return ResolveResult{}, nil
 	}
-	if len(clients) == 1 {
-		res, err := clients[0].ResolveOrQueueFile(ctx, magnet, infoHash, filePath, allowUncached)
-		if err == nil {
-			if res.Provider == "" {
-				res.Provider = clients[0].Name()
-			}
-			m.invalidateUserTorrentsCache()
-		}
-		return res, err
-	}
 
 	normHash := strings.ToLower(strings.TrimSpace(infoHash))
-	var cachedClients []DebridClient
-	var otherClients []DebridClient
-	for _, cl := range clients {
-		cachedMap, err := m.checkCachedForClient(ctx, cl, []string{normHash})
-		if err == nil && cachedMap[normHash] {
-			cachedClients = append(cachedClients, cl)
-		} else {
-			otherClients = append(otherClients, cl)
-		}
-	}
-
 	var lastErr error
-	// First pass: try providers that report the torrent as cached in priority order.
-	for _, cl := range cachedClients {
-		res, err := cl.ResolveOrQueueFile(ctx, magnet, infoHash, filePath, false)
-		if err != nil {
-			logger.WarnContext(ctx, "cached resolve failed, trying next provider", "provider", cl.Name(), "infoHash", normHash, "err", err)
-			lastErr = err
-			continue
-		}
-		if res.Provider == "" {
-			res.Provider = cl.Name()
-		}
-		m.invalidateUserTorrentsCache()
-		return res, nil
-	}
 
-	// Second pass: if uncached queuing is allowed, try remaining providers in priority order.
-	if allowUncached {
-		candidates := append(otherClients, cachedClients...)
-		for _, cl := range candidates {
-			res, err := cl.ResolveOrQueueFile(ctx, magnet, infoHash, filePath, true)
+	// Pass 1: try cached / probe-on-play providers in priority order without queuing uncached.
+	for _, cl := range clients {
+		providerKey := strings.ToLower(strings.TrimSpace(cl.Name()))
+		if cl.SupportsCacheCheck() {
+			cachedMap, err := m.checkCachedForClient(ctx, cl, []string{normHash})
+			if err != nil || !cachedMap[normHash] {
+				continue
+			}
+			res, err := cl.ResolveOrQueueFile(ctx, magnet, infoHash, filePath, false)
 			if err != nil {
-				logger.WarnContext(ctx, "uncached queue failed, trying next provider", "provider", cl.Name(), "infoHash", normHash, "err", err)
-				lastErr = err
+				if !errors.Is(err, ErrNotCached) {
+					logger.WarnContext(ctx, "cached resolve failed, trying next provider", "provider", cl.Name(), "infoHash", normHash, "err", err)
+					lastErr = err
+				}
 				continue
 			}
 			if res.Provider == "" {
@@ -350,12 +376,53 @@ func (m *Manager) ResolveOrQueueFile(ctx context.Context, magnet, infoHash, file
 			m.invalidateUserTorrentsCache()
 			return res, nil
 		}
+
+		// Probe-on-play provider (e.g. Real-Debrid, AllDebrid, Debrid-Link).
+		if cached, found := m.getProbeCache(ctx, providerKey, normHash); found && !cached {
+			continue
+		}
+		res, err := cl.ResolveOrQueueFile(ctx, magnet, infoHash, filePath, false)
+		if err == nil {
+			if res.Provider == "" {
+				res.Provider = cl.Name()
+			}
+			if res.Ready {
+				m.saveProbeCache(ctx, providerKey, normHash, true, debridCacheTTL)
+			}
+			m.invalidateUserTorrentsCache()
+			return res, nil
+		}
+		if errors.Is(err, ErrNotCached) {
+			m.saveProbeCache(ctx, providerKey, normHash, false, probeNegativeCacheTTL)
+			continue
+		}
+		logger.WarnContext(ctx, "probe resolve failed, trying next provider", "provider", cl.Name(), "infoHash", normHash, "err", err)
+		lastErr = err
+	}
+
+	// Pass 2: if uncached queuing is allowed, try providers in priority order.
+	if allowUncached {
+		for _, cl := range clients {
+			res, err := cl.ResolveOrQueueFile(ctx, magnet, infoHash, filePath, true)
+			if err == nil {
+				if res.Provider == "" {
+					res.Provider = cl.Name()
+				}
+				if res.Ready && !cl.SupportsCacheCheck() {
+					m.saveProbeCache(ctx, strings.ToLower(strings.TrimSpace(cl.Name())), normHash, true, debridCacheTTL)
+				}
+				m.invalidateUserTorrentsCache()
+				return res, nil
+			}
+			logger.WarnContext(ctx, "uncached queue failed, trying next provider", "provider", cl.Name(), "infoHash", normHash, "err", err)
+			lastErr = err
+		}
 	}
 
 	if lastErr != nil {
 		return ResolveResult{}, lastErr
 	}
-	return ResolveResult{}, errors.New("no debrid provider had torrent cached")
+	return ResolveResult{}, ErrNotCached
 }
 
 // ListUserTorrents aggregates user torrents from all active Debrid providers in priority order,

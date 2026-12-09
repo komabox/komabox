@@ -863,8 +863,18 @@ func TestAdminServicesEndpoints(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &listResp); err != nil {
 		t.Fatalf("unmarshal services: %v", err)
 	}
-	if len(listResp.Services) == 0 || listResp.Services[0].ID != "torbox" || listResp.Services[0].Configured || listResp.Services[0].Active {
+	if len(listResp.Services) != 5 || listResp.Services[0].ID != "torbox" || listResp.Services[0].Configured || listResp.Services[0].Active {
 		t.Fatalf("unexpected initial services: %+v", listResp.Services)
+	}
+	expectedIDs := map[string]bool{"torbox": true, "realdebrid": true, "alldebrid": true, "premiumize": true, "debridlink": true}
+	for _, svc := range listResp.Services {
+		if !expectedIDs[svc.ID] {
+			t.Fatalf("unexpected provider id %q in services list", svc.ID)
+		}
+		delete(expectedIDs, svc.ID)
+	}
+	if len(expectedIDs) != 0 {
+		t.Fatalf("missing providers in services list: %+v", expectedIDs)
 	}
 
 	// 2. PUT /admin/api/services/torbox configures and activates TorBox.
@@ -901,7 +911,35 @@ func TestAdminServicesEndpoints(t *testing.T) {
 		t.Fatalf("expected live debrid manager disabled after toggle")
 	}
 
-	// 4. Unknown provider returns 404.
+	// 4. Configuring Real-Debrid and Premiumize activates them and supports reordering.
+	for _, tc := range []struct {
+		id  string
+		key string
+	}{
+		{id: "realdebrid", key: "rd-secret-token"},
+		{id: "premiumize", key: "pm-secret-key"},
+	} {
+		putReq = httptest.NewRequest(http.MethodPut, "/admin/api/services/"+tc.id, bytes.NewBufferString(`{"enabled":true,"credentials":{"apiKey":"`+tc.key+`"}}`))
+		rec = httptest.NewRecorder()
+		router.ServeHTTP(rec, putReq)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("expected 200 configuring %s, got %d body=%s", tc.id, rec.Code, rec.Body.String())
+		}
+	}
+	if names := debMgr.ProviderNames(); len(names) != 2 || names[0] != "premiumize" || names[1] != "realdebrid" {
+		t.Fatalf("expected [premiumize realdebrid], got %+v", names)
+	}
+	orderReq := httptest.NewRequest(http.MethodPut, "/admin/api/services/order", bytes.NewBufferString(`{"order":["realdebrid","premiumize","torbox","alldebrid","debridlink"]}`))
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, orderReq)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on PUT /admin/api/services/order, got %d body=%s", rec.Code, rec.Body.String())
+	}
+	if names := debMgr.ProviderNames(); len(names) != 2 || names[0] != "realdebrid" || names[1] != "premiumize" {
+		t.Fatalf("expected reordered [realdebrid premiumize], got %+v", names)
+	}
+
+	// 5. Unknown provider returns 404.
 	putReq = httptest.NewRequest(http.MethodPut, "/admin/api/services/unknown", bytes.NewBufferString(`{"enabled":true}`))
 	rec = httptest.NewRecorder()
 	router.ServeHTTP(rec, putReq)
@@ -915,8 +953,9 @@ type stubAdminDebridClient struct {
 	listCalls int
 }
 
-func (s *stubAdminDebridClient) Name() string  { return "torbox" }
-func (s *stubAdminDebridClient) Enabled() bool { return true }
+func (s *stubAdminDebridClient) Name() string             { return "torbox" }
+func (s *stubAdminDebridClient) Enabled() bool            { return true }
+func (s *stubAdminDebridClient) SupportsCacheCheck() bool { return true }
 func (s *stubAdminDebridClient) CheckCached(_ context.Context, _ []string) (map[string]debrid.CachedTorrent, error) {
 	return nil, nil
 }
@@ -941,9 +980,9 @@ func TestAdminDownloadsFiltersDebridToInitiatedItems(t *testing.T) {
 
 	stubClient := &stubAdminDebridClient{
 		torrents: []debrid.UserTorrent{
-			{ID: 1, Hash: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", Name: "Sample Series Vol. 1", Ready: true, Progress: 1, State: "cached"},
-			{ID: 2, Hash: hExternal1, Name: "External Archive A", Ready: true, Progress: 1, State: "cached"},
-			{ID: 3, Hash: hExternal2, Name: "External Archive B", Ready: false, Progress: 0.5, State: "downloading"},
+			{ID: "1", Hash: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", Name: "Sample Series Vol. 1", Ready: true, Progress: 1, State: "cached"},
+			{ID: "2", Hash: hExternal1, Name: "External Archive A", Ready: true, Progress: 1, State: "cached"},
+			{ID: "3", Hash: hExternal2, Name: "External Archive B", Ready: false, Progress: 0.5, State: "downloading"},
 		},
 	}
 
@@ -989,7 +1028,7 @@ func TestAdminDownloadsFiltersDebridToInitiatedItems(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
 		t.Fatalf("unmarshal downloads: %v", err)
 	}
-	if len(resp.Debrid) != 1 || resp.Debrid[0].ID != 1 {
+	if len(resp.Debrid) != 1 || resp.Debrid[0].ID != "1" {
 		t.Fatalf("expected only initiated torrent ID=1, got %+v", resp.Debrid)
 	}
 	if stubClient.listCalls != 1 {

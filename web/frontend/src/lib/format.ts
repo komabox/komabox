@@ -194,6 +194,18 @@ export function fmtTransferState(state?: string): string {
       return "Uploading";
     case "completed":
       return "Completed";
+    case "finished":
+      return "Completed";
+    case "downloaded":
+      return "Downloaded";
+    case "queued":
+      return "Queued";
+    case "running":
+      return "Downloading";
+    case "waiting_files_selection":
+      return "Selecting Files";
+    case "magnet_conversion":
+      return "Fetching Metadata";
     case "paused":
       return "Paused";
     case "missing":

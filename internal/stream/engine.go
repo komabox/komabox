@@ -334,10 +334,15 @@ func (e *Engine) resolveArchive(ctx context.Context, releaseToken, uncachedOverr
 	if !skipDebrid && e.debrid != nil && e.debrid.Enabled() {
 		cachedMap, checkErr := e.debrid.CheckCached(graceCtx, []string{payload.InfoHash})
 		isCached := checkErr == nil && cachedMap[payload.InfoHash]
-		if isCached || policy == config.UncachedPolicyDebrid {
+		shouldTryDebrid := isCached || e.debrid.HasProbeProvider() || policy == config.UncachedPolicyDebrid
+		if shouldTryDebrid {
 			res, resErr := e.debrid.ResolveOrQueueFile(graceCtx, magnet, payload.InfoHash, filePath, policy == config.UncachedPolicyDebrid)
 			if resErr != nil {
-				logger.WarnContext(ctx, "debrid stream resolution failed", "title", displayTitle, "provider", e.debrid.ProviderName(), "infoHash", payload.InfoHash, "policy", policy, "err", resErr)
+				if errors.Is(resErr, debrid.ErrNotCached) {
+					logger.DebugContext(ctx, "release not cached on debrid providers", "title", displayTitle, "infoHash", payload.InfoHash, "policy", policy)
+				} else {
+					logger.WarnContext(ctx, "debrid stream resolution failed", "title", displayTitle, "provider", e.debrid.ProviderName(), "infoHash", payload.InfoHash, "policy", policy, "err", resErr)
+				}
 				if policy == config.UncachedPolicyDebrid {
 					return resolvedArchive{}, resErr
 				}

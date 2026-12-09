@@ -249,13 +249,21 @@ func TestStreamEngineDebridRangeAndP2PPlaceholder(t *testing.T) {
 }
 
 type stubStreamDebridClient struct {
-	cached       map[string]debrid.CachedTorrent
-	cdnURL       string
-	resolveCalls int
+	supportsCacheCheck *bool
+	cached             map[string]debrid.CachedTorrent
+	cdnURL             string
+	resolveErr         error
+	resolveCalls       int
 }
 
 func (s *stubStreamDebridClient) Name() string  { return "stub" }
 func (s *stubStreamDebridClient) Enabled() bool { return true }
+func (s *stubStreamDebridClient) SupportsCacheCheck() bool {
+	if s.supportsCacheCheck != nil {
+		return *s.supportsCacheCheck
+	}
+	return true
+}
 func (s *stubStreamDebridClient) CheckCached(_ context.Context, hashes []string) (map[string]debrid.CachedTorrent, error) {
 	out := make(map[string]debrid.CachedTorrent)
 	for _, h := range hashes {
@@ -270,6 +278,9 @@ func (s *stubStreamDebridClient) ListUserTorrents(_ context.Context) ([]debrid.U
 }
 func (s *stubStreamDebridClient) ResolveOrQueueFile(_ context.Context, _, _, _ string, _ bool) (debrid.ResolveResult, error) {
 	s.resolveCalls++
+	if s.resolveErr != nil {
+		return debrid.ResolveResult{}, s.resolveErr
+	}
 	return debrid.ResolveResult{
 		Provider: "stub",
 		Ready:    true,
@@ -417,5 +428,90 @@ func TestBatchTorrentLocalV1DoesNotTriggerP2PForDebridV2(t *testing.T) {
 	}
 	if len(rec.SelectedFiles) != 1 || rec.SelectedFiles[0] != 0 {
 		t.Fatalf("expected P2P selected_files to remain [0] (no P2P download triggered for v2), got %+v", rec.SelectedFiles)
+	}
+}
+
+func TestStreamEngineProbeProviderOnPlay(t *testing.T) {
+	tmp := t.TempDir()
+	st, err := store.Open(filepath.Join(tmp, "probe-stream.db"))
+	if err != nil {
+		t.Fatalf("Open store failed: %v", err)
+	}
+	defer st.Close()
+
+	cfg := config.Load()
+	cfg.DataDir = tmp
+	cfg.TorrentDir = filepath.Join(tmp, "torrents")
+
+	v1Bytes := buildZIPBytes(t, map[string][]byte{
+		"001.jpg": []byte("page-1"),
+		"002.png": []byte("page-2"),
+	})
+	httpClient := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			if r.URL.String() == "https://cdn.example.test/probe-v01.cbz" {
+				if r.Method == http.MethodHead {
+					return &http.Response{
+						StatusCode:    http.StatusOK,
+						ContentLength: int64(len(v1Bytes)),
+						Header:        http.Header{"Accept-Ranges": []string{"bytes"}},
+						Body:          io.NopCloser(bytes.NewReader(nil)),
+					}, nil
+				}
+				rng := strings.TrimPrefix(r.Header.Get("Range"), "bytes=")
+				parts := strings.SplitN(rng, "-", 2)
+				start, _ := strconv.Atoi(parts[0])
+				end, _ := strconv.Atoi(parts[1])
+				if end >= len(v1Bytes) {
+					end = len(v1Bytes) - 1
+				}
+				slice := v1Bytes[start : end+1]
+				return &http.Response{
+					StatusCode: http.StatusPartialContent,
+					Header: http.Header{
+						"Content-Range":  []string{fmt.Sprintf("bytes %d-%d/%d", start, end, len(v1Bytes))},
+						"Content-Length": []string{strconv.Itoa(len(slice))},
+					},
+					Body: io.NopCloser(bytes.NewReader(slice)),
+				}, nil
+			}
+			return &http.Response{StatusCode: http.StatusNotFound, Body: io.NopCloser(bytes.NewBufferString("not found"))}, nil
+		}),
+	}
+
+	probeDisabled := false
+	probeHash := "5555555555555555555555555555555555555555"
+	debClient := &stubStreamDebridClient{
+		supportsCacheCheck: &probeDisabled,
+		cdnURL:             "https://cdn.example.test/probe-v01.cbz",
+	}
+	eng := NewEngine(cfg, st, debrid.NewManager(debClient, st), nil, httpClient)
+	defer eng.Close()
+
+	tok, _ := catalog.EncodeReleaseToken(catalog.ReleaseTokenPayload{
+		InfoHash:  probeHash,
+		FileIndex: 0,
+		Torrent:   "Sample Series Vol. 01",
+	})
+
+	// Under default "p2p" policy, a probe provider (SupportsCacheCheck=false) is still probed on play.
+	res, err := eng.GetPages(context.Background(), tok, "p2p")
+	if err != nil || !res.Ready || res.PageCount != 2 {
+		t.Fatalf("expected probe provider to resolve release, got %+v err=%v", res, err)
+	}
+	if debClient.resolveCalls != 1 {
+		t.Fatalf("expected 1 ResolveOrQueueFile call, got %d", debClient.resolveCalls)
+	}
+
+	// When probe returns ErrNotCached, Engine falls through cleanly (here to p2p=nil error, not a debrid crash).
+	uncachedHash := "6666666666666666666666666666666666666666"
+	debClient.resolveErr = debrid.ErrNotCached
+	tokUncached, _ := catalog.EncodeReleaseToken(catalog.ReleaseTokenPayload{
+		InfoHash:  uncachedHash,
+		FileIndex: 0,
+		Torrent:   "Sample Series Vol. 02",
+	})
+	if _, err := eng.GetPages(context.Background(), tokUncached, "hide"); err == nil {
+		t.Fatalf("expected error when probe returns ErrNotCached under hide policy")
 	}
 }

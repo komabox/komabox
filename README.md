@@ -4,15 +4,28 @@
 
 # Komabox
 
-Self-hosted manga torrent aggregation and streaming server written in Go, supporting **TorBox Debrid** (HTTP `Range` streaming) and **embedded P2P BitTorrent** (selective per-file & piece-prioritized streaming), exposed to **Mihon**, **Aidoku**, and **Paperback 0.9** with an embedded Web Admin Dashboard. The torrent indexer is configurable, so Komabox works with any compatible mirror.
+Self-hosted manga torrent aggregation and streaming server written in Go, supporting **multi-provider Debrid** (TorBox, Premiumize, Real-Debrid, AllDebrid, Debrid-Link; HTTP `Range` streaming) and **embedded P2P BitTorrent** (selective per-file & piece-prioritized streaming), exposed to **Mihon**, **Aidoku**, and **Paperback 0.9** with an embedded Web Admin Dashboard. The torrent indexer is configurable, so Komabox works with any compatible mirror.
 
 ## Features
 
 - **Configurable Indexer Discovery**: Nyaa-compatible HTML scraper (`3_0`–`3_3`, `id` / `seeders` / `leechers` / `downloads`) with RSS fallback, lazy `.torrent` bencode inspection (splits multi-volume batches immediately without downloading payloads), and AniList GraphQL enrichment + manual mapping overrides. Searches query the configured mirror's torrent titles directly (use romaji, Japanese, or foreign keywords for Raw/Non-English releases, or browse without a query), while AniList matching and cached release grouping cover English, Romaji, Native, and Synonym titles.
-- **Debrid & Selective P2P Streaming**: Provider-agnostic `DebridClient` (`TorBox` v1) + `anacrolix/torrent` with tail-piece prioritization for `.cbz`/`.zip`, pure-Go `.cbr`/`.rar` (`rardecode/v2`), loose image directories, and a 6s grace window with live PNG status placeholders.
+- **Debrid & Selective P2P Streaming**: Priority-ordered multi-provider `DebridClient` (`TorBox`, `Premiumize`, `Real-Debrid`, `AllDebrid`, `Debrid-Link`) + `anacrolix/torrent` with tail-piece prioritization for `.cbz`/`.zip`, pure-Go `.cbr`/`.rar` (`rardecode/v2`), loose image directories, and a 6s grace window with live PNG status placeholders.
 - **Unified Torrent Storage**: One managed `torrents/` library with real-disk quota accounting. Storage limit `0` means unlimited (nothing auto-deleted); otherwise least-recently-used unpinned torrents are evicted. Pin any torrent to exempt it, adopted folders/`.torrent` files are added via explicit Rescan & Adopt, and a separate bounded Debrid RAR cache lives under `data/debrid`.
-- **Embedded Web Admin UI**: React SPA at `/` with Downloads & Queue, Catalog Browse & Reader, API Explorer, Mappings, Storage & Cache, Live Logs Viewer (filtering, request tracing, SSE streaming, export), and Settings & Extensions (runtime-configurable indexer mirror, TorBox API key, P2P limits, uncached policy, log level/format, and Home browse order).
+- **Embedded Web Admin UI**: React SPA at `/` with Downloads & Queue, Catalog Browse & Reader, API Explorer, Mappings, Storage & Cache, Live Logs Viewer (filtering, request tracing, SSE streaming, export), **Services** (Debrid providers & priority order), and **Settings & Extensions** (runtime-configurable indexer mirror, P2P limits, uncached policy, log level/format, and Home browse order).
 - **Modular Extension Builders**: Isolated Docker Compose profiles for Mihon (`--profile mihon`), Aidoku (`--profile aidoku`), Paperback 0.9 (`--profile paperback`), or `--profile all`. Self-hosted `/repo/{client}` routes auto-detect the request scheme/host (including `X-Forwarded-Proto`), and all clients allow editing the server URL directly in extension settings.
+
+## Supported Debrid Providers
+
+| Provider | Cache Check | Status |
+| --- | --- | --- |
+| **TorBox** | Bulk cache check | Tested |
+| **Premiumize** | Bulk cache check | Untested |
+| **Real-Debrid** | On-demand probe | Untested |
+| **AllDebrid** | On-demand probe | Untested |
+| **Debrid-Link** | On-demand probe | Untested |
+
+- **On-demand probe providers** do not offer a bulk cache-check API. Komabox checks availability when you open a release and follows your **Uncached Policy** if uncached (deletes the probe and falls back to P2P by default, or keeps it queued on the provider in **Debrid-Only** mode).
+- **Untested providers** were implemented from their official API documentation without a live account. If you already have an account, please report whether a provider works (or any issues you encounter) on [GitHub Issues](https://github.com/komabox/komabox/issues), or support live testing via [Ko-fi](https://ko-fi.com/erid3) with a note mentioning the provider.
 
 ## Quick Start
 
@@ -25,7 +38,7 @@ docker compose up --build -d
 
 Then open `http://localhost:8080` in your browser. The default access key and admin key is unset, so you can set one in `.env` or leave it blank for no authentication.
 
-Runtime settings (TorBox API key, Nyaa mirror, storage limits, P2P limits, Home browse order, etc.) are configured in the Web Admin Dashboard under **Settings & Extensions**.
+Runtime settings are configured in the Web Admin Dashboard: Debrid providers under **Services**, and the Nyaa mirror, storage limits, P2P limits, and Home browse order under **Settings & Extensions**.
 
 > [!NOTE]
 > In Linux, you may run into permission issue for the torrent directory if you want to access it. If so, set `PUID`/`PGID` in `.env` (default `65532`) to your host `id -u` / `id -g` and ensure `./torrents` and `komabox_data` are owned by the same UID.
@@ -115,7 +128,7 @@ Komabox creates `data/` and `torrents/` automatically. Then:
 
 1. Open `http://localhost:8080`.
 2. Enter the admin key if you set one.
-3. Configure TorBox, the Nyaa mirror, storage limit, and seeding/P2P settings under **Settings & Extensions**.
+3. Configure Debrid providers under **Services**, and the Nyaa mirror, storage limit, and seeding/P2P settings under **Settings & Extensions**.
 4. Add existing files to `torrents/` and use **Storage → Rescan & Adopt** to register them, or start reading from Browse to download on demand.
 
 ### 4. Reset local state

@@ -27,6 +27,7 @@ type ProviderMetadata struct {
 	LogoURL            string            `json:"logoUrl,omitempty"`
 	KeyURL             string            `json:"keyUrl,omitempty"`
 	SupportsCacheCheck bool              `json:"supportsCacheCheck"`
+	Untested           bool              `json:"untested,omitempty"`
 	Fields             []CredentialField `json:"fields"`
 }
 
@@ -44,7 +45,7 @@ var registeredProviders = []ProviderSpec{
 		Metadata: ProviderMetadata{
 			ID:                 "torbox",
 			Name:               "TorBox",
-			Description:        "Cloud torrent caching and direct CDN streaming via the TorBox v1 API. Cached torrents stream instantly without local P2P downloads.",
+			Description:        "Cloud torrent caching and direct CDN streaming via the TorBox v1 API.",
 			LogoURL:            "https://torbox.app/assets/logo-bb7a9579.svg",
 			KeyURL:             "https://torbox.app/settings",
 			SupportsCacheCheck: true,
@@ -67,6 +68,126 @@ var registeredProviders = []ProviderSpec{
 				return nil
 			}
 			return NewTorBoxClient(cfg.TorBoxURL, apiKey, cfg.UserAgent, httpClient)
+		},
+	},
+	{
+		Metadata: ProviderMetadata{
+			ID:                 "premiumize",
+			Name:               "Premiumize",
+			Description:        "Cloud torrent caching and instant direct download links via the Premiumize.me API.",
+			LogoURL:            "https://www.premiumize.me/favicon.ico",
+			KeyURL:             "https://www.premiumize.me/account",
+			SupportsCacheCheck: true,
+			Untested:           true,
+			Fields: []CredentialField{
+				{
+					Key:         "apiKey",
+					Label:       "API Key",
+					Placeholder: "Paste your Premiumize API Key",
+					Secret:      true,
+					Required:    true,
+				},
+			},
+		},
+		Build: func(cfg config.Config, svc config.DebridServiceConfig, httpClient *http.Client) DebridClient {
+			if !svc.Enabled {
+				return nil
+			}
+			apiKey := strings.TrimSpace(svc.Credentials["apiKey"])
+			if apiKey == "" {
+				return nil
+			}
+			return NewPremiumizeClient("", apiKey, cfg.UserAgent, httpClient)
+		},
+	},
+	{
+		Metadata: ProviderMetadata{
+			ID:                 "realdebrid",
+			Name:               "Real-Debrid",
+			Description:        "High-speed cloud torrent caching via the Real-Debrid REST API.",
+			LogoURL:            "https://fcdn.real-debrid.com/0830/favicons/favicon.ico",
+			KeyURL:             "https://real-debrid.com/apitoken",
+			SupportsCacheCheck: false,
+			Untested:           true,
+			Fields: []CredentialField{
+				{
+					Key:         "apiKey",
+					Label:       "API Token",
+					Placeholder: "Paste your Real-Debrid API Token",
+					Secret:      true,
+					Required:    true,
+				},
+			},
+		},
+		Build: func(cfg config.Config, svc config.DebridServiceConfig, httpClient *http.Client) DebridClient {
+			if !svc.Enabled {
+				return nil
+			}
+			apiKey := strings.TrimSpace(svc.Credentials["apiKey"])
+			if apiKey == "" {
+				return nil
+			}
+			return NewRealDebridClient("", apiKey, cfg.UserAgent, httpClient)
+		},
+	},
+	{
+		Metadata: ProviderMetadata{
+			ID:                 "alldebrid",
+			Name:               "AllDebrid",
+			Description:        "Cloud torrent caching and link unlocking via the AllDebrid v4/v4.1 API.",
+			LogoURL:            "https://cdn.alldebrid.com/lib/images/default/logo_alldebrid.png",
+			KeyURL:             "https://alldebrid.com/apikeys",
+			SupportsCacheCheck: false,
+			Untested:           true,
+			Fields: []CredentialField{
+				{
+					Key:         "apiKey",
+					Label:       "API Key",
+					Placeholder: "Paste your AllDebrid API Key",
+					Secret:      true,
+					Required:    true,
+				},
+			},
+		},
+		Build: func(cfg config.Config, svc config.DebridServiceConfig, httpClient *http.Client) DebridClient {
+			if !svc.Enabled {
+				return nil
+			}
+			apiKey := strings.TrimSpace(svc.Credentials["apiKey"])
+			if apiKey == "" {
+				return nil
+			}
+			return NewAllDebridClient("", apiKey, cfg.UserAgent, httpClient)
+		},
+	},
+	{
+		Metadata: ProviderMetadata{
+			ID:                 "debridlink",
+			Name:               "Debrid-Link",
+			Description:        "Cloud seedbox torrent caching and streaming via the Debrid-Link v2 API.",
+			LogoURL:            "https://debrid-link.com/favicon.ico",
+			KeyURL:             "https://debrid-link.com/webapp/apikey",
+			SupportsCacheCheck: false,
+			Untested:           true,
+			Fields: []CredentialField{
+				{
+					Key:         "apiKey",
+					Label:       "API Key",
+					Placeholder: "Paste your Debrid-Link API Key",
+					Secret:      true,
+					Required:    true,
+				},
+			},
+		},
+		Build: func(cfg config.Config, svc config.DebridServiceConfig, httpClient *http.Client) DebridClient {
+			if !svc.Enabled {
+				return nil
+			}
+			apiKey := strings.TrimSpace(svc.Credentials["apiKey"])
+			if apiKey == "" {
+				return nil
+			}
+			return NewDebridLinkClient("", apiKey, cfg.UserAgent, httpClient)
 		},
 	},
 }

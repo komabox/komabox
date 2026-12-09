@@ -12,7 +12,6 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/url"
-	"path"
 	"strconv"
 	"strings"
 	"sync"
@@ -55,6 +54,11 @@ func (c *TorBoxClient) Name() string {
 // Enabled reports whether an API key is configured.
 func (c *TorBoxClient) Enabled() bool {
 	return c != nil && c.apiKey != ""
+}
+
+// SupportsCacheCheck reports that TorBox supports bulk hash cache checks.
+func (c *TorBoxClient) SupportsCacheCheck() bool {
+	return true
 }
 
 type torboxEnvelope struct {
@@ -154,7 +158,7 @@ func (c *TorBoxClient) listUserTorrents(ctx context.Context, bypassCache bool) (
 	out := make([]UserTorrent, 0, len(items))
 	for _, item := range items {
 		out = append(out, UserTorrent{
-			ID:       item.ID,
+			ID:       strconv.Itoa(item.ID),
 			Hash:     strings.ToLower(strings.TrimSpace(item.Hash)),
 			Name:     item.Name,
 			Size:     item.Size,
@@ -389,46 +393,27 @@ func (c *TorBoxClient) doJSON(
 func convertTorBoxFiles(files []torboxFile) []CachedFile {
 	out := make([]CachedFile, 0, len(files))
 	for _, f := range files {
-		out = append(out, CachedFile{ID: f.ID, Name: f.Name, Size: f.Size})
+		out = append(out, CachedFile{ID: strconv.Itoa(f.ID), Name: f.Name, Size: f.Size})
 	}
 	return out
 }
 
-func magnetDisplayName(magnet string) string {
-	u, err := url.Parse(magnet)
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(u.Query().Get("dn"))
-}
-
 func selectTorBoxFileID(files []torboxFile, targetPath string) (int, error) {
-	if len(files) == 0 {
-		return 0, errors.New("torrent contains no files")
+	candidates := make([]archiveFileCandidate, 0, len(files))
+	for i, f := range files {
+		candidates = append(candidates, archiveFileCandidate{
+			ID:        strconv.Itoa(f.ID),
+			Path:      f.Name,
+			ShortName: f.ShortName,
+			Size:      f.Size,
+			Index:     i,
+		})
 	}
-	if targetPath != "" {
-		targetBase := path.Base(targetPath)
-		for _, f := range files {
-			if f.Name == targetPath || f.ShortName == targetPath ||
-				strings.HasSuffix(f.Name, "/"+targetPath) || path.Base(f.Name) == targetBase {
-				return f.ID, nil
-			}
-		}
+	chosen, err := selectArchiveFile(candidates, targetPath)
+	if err != nil {
+		return 0, err
 	}
-	var best *torboxFile
-	for i := range files {
-		f := &files[i]
-		ext := strings.ToLower(path.Ext(f.Name))
-		if ext == ".cbz" || ext == ".zip" || ext == ".cbr" || ext == ".rar" {
-			if best == nil || f.Size > best.Size {
-				best = f
-			}
-		}
-	}
-	if best != nil {
-		return best.ID, nil
-	}
-	return files[0].ID, nil
+	return files[chosen.Index].ID, nil
 }
 
 func isTorBoxReady(t torboxTorrent) bool {
@@ -443,17 +428,4 @@ func isTorBoxReady(t torboxTorrent) bool {
 	default:
 		return t.Progress >= 1 && len(t.Files) > 0
 	}
-}
-
-func normalizeProgress(p float64) float64 {
-	if p < 0 {
-		return 0
-	}
-	if p > 1 && p <= 100 {
-		return p / 100
-	}
-	if p > 1 {
-		return 1
-	}
-	return p
 }

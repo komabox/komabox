@@ -252,4 +252,10 @@ func TestTorBoxListUserTorrentsOmitsBypassCache(t *testing.T) {
 	if seenQuery != "files=true" {
 		t.Fatalf("expected query files=true without bypass_cache, got %q", seenQuery)
 	}
+	if _, err := tb.ListUserTorrentsFresh(context.Background()); err != nil {
+		t.Fatalf("ListUserTorrentsFresh failed: %v", err)
+	}
+	if seenQuery != "bypass_cache=true&files=true" {
+		t.Fatalf("expected query bypass_cache=true&files=true, got %q", seenQuery)
+	}
 }

@@ -136,10 +136,19 @@ func (c *TorBoxClient) CheckCached(ctx context.Context, hashes []string) (map[st
 
 // ListUserTorrents returns torrents currently in the user's TorBox account.
 func (c *TorBoxClient) ListUserTorrents(ctx context.Context) ([]UserTorrent, error) {
+	return c.listUserTorrents(ctx, false)
+}
+
+// ListUserTorrentsFresh returns torrents currently in the user's TorBox account, bypassing TorBox's API cache.
+func (c *TorBoxClient) ListUserTorrentsFresh(ctx context.Context) ([]UserTorrent, error) {
+	return c.listUserTorrents(ctx, true)
+}
+
+func (c *TorBoxClient) listUserTorrents(ctx context.Context, bypassCache bool) ([]UserTorrent, error) {
 	if !c.Enabled() {
 		return nil, errors.New("torbox api key not configured")
 	}
-	items, err := c.fetchUserTorrents(ctx, true, false)
+	items, err := c.fetchUserTorrents(ctx, true, bypassCache)
 	if err != nil {
 		return nil, err
 	}

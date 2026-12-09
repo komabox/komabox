@@ -79,6 +79,11 @@ type userTorrentsCache struct {
 	inflightDone chan struct{}
 	inflightRes  []UserTorrent
 	inflightErr  error
+	bypassNext   bool
+}
+
+type freshUserTorrentsLister interface {
+	ListUserTorrentsFresh(ctx context.Context) ([]UserTorrent, error)
 }
 
 // Manager coordinates one or more priority-ordered DebridClients with provider-scoped SQLite caching
@@ -141,6 +146,7 @@ func (m *Manager) invalidateUserTorrentsCache() {
 	m.utCache.items = nil
 	m.utCache.fetchedAt = time.Time{}
 	m.utCache.hasValue = false
+	m.utCache.bypassNext = true
 	m.utCache.mu.Unlock()
 }
 
@@ -399,9 +405,11 @@ func (m *Manager) ListUserTorrents(ctx context.Context) ([]UserTorrent, error) {
 
 	done := make(chan struct{})
 	m.utCache.inflightDone = done
+	bypassRemote := m.utCache.bypassNext
+	m.utCache.bypassNext = false
 	m.utCache.mu.Unlock()
 
-	items, err := m.fetchUserTorrentsFromClients(ctx, clients)
+	items, err := m.fetchUserTorrentsFromClients(ctx, clients, bypassRemote)
 
 	m.utCache.mu.Lock()
 	if err == nil {
@@ -428,7 +436,7 @@ func (m *Manager) ListUserTorrentsFresh(ctx context.Context) ([]UserTorrent, err
 	if len(clients) == 0 {
 		return nil, nil
 	}
-	items, err := m.fetchUserTorrentsFromClients(ctx, clients)
+	items, err := m.fetchUserTorrentsFromClients(ctx, clients, true)
 	if err != nil {
 		return nil, err
 	}
@@ -436,6 +444,7 @@ func (m *Manager) ListUserTorrentsFresh(ctx context.Context) ([]UserTorrent, err
 	m.utCache.items = items
 	m.utCache.fetchedAt = m.nowFn()
 	m.utCache.hasValue = true
+	m.utCache.bypassNext = false
 	m.utCache.mu.Unlock()
 	return cloneUserTorrents(items), nil
 }
@@ -449,7 +458,7 @@ func (m *Manager) refreshUserTorrentsBackground() {
 		err   error
 	)
 	if len(clients) > 0 {
-		items, err = m.fetchUserTorrentsFromClients(bgCtx, clients)
+		items, err = m.fetchUserTorrentsFromClients(bgCtx, clients, false)
 	}
 	m.utCache.mu.Lock()
 	m.utCache.refreshing = false
@@ -461,9 +470,18 @@ func (m *Manager) refreshUserTorrentsBackground() {
 	m.utCache.mu.Unlock()
 }
 
-func (m *Manager) fetchUserTorrentsFromClients(ctx context.Context, clients []DebridClient) ([]UserTorrent, error) {
+func listClientUserTorrents(ctx context.Context, c DebridClient, bypassRemote bool) ([]UserTorrent, error) {
+	if bypassRemote {
+		if fl, ok := c.(freshUserTorrentsLister); ok {
+			return fl.ListUserTorrentsFresh(ctx)
+		}
+	}
+	return c.ListUserTorrents(ctx)
+}
+
+func (m *Manager) fetchUserTorrentsFromClients(ctx context.Context, clients []DebridClient, bypassRemote bool) ([]UserTorrent, error) {
 	if len(clients) == 1 {
-		items, err := clients[0].ListUserTorrents(ctx)
+		items, err := listClientUserTorrents(ctx, clients[0], bypassRemote)
 		if err != nil {
 			slog.Warn("debrid list user torrents failed", "provider", clients[0].Name(), "err", err)
 			return nil, err
@@ -486,7 +504,7 @@ func (m *Manager) fetchUserTorrentsFromClients(ctx context.Context, clients []De
 		wg.Add(1)
 		go func(i int, c DebridClient) {
 			defer wg.Done()
-			items, err := c.ListUserTorrents(ctx)
+			items, err := listClientUserTorrents(ctx, c, bypassRemote)
 			if err != nil {
 				slog.Warn("debrid list user torrents failed", "provider", c.Name(), "err", err)
 				results[i].err = err

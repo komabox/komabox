@@ -348,7 +348,7 @@ export function DownloadsPage() {
                   key={t.infoHash}
                   className="rounded-lg border border-neutral-800 bg-neutral-950/70 p-3.5"
                 >
-                  <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                     <div className="min-w-0 flex-1">
                       <div className="break-words text-sm font-semibold text-neutral-100">
                         {t.name || t.infoHash}
@@ -376,7 +376,7 @@ export function DownloadsPage() {
                       </div>
                     </div>
 
-                    <div className="flex flex-wrap gap-1.5">
+                    <div className="flex flex-wrap gap-1.5 sm:shrink-0 sm:justify-end">
                       {t.missing && (
                         <button
                           type="button"

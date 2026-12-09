@@ -112,7 +112,7 @@ export function Layout() {
         })}
       </nav>
 
-      <div className="mt-auto space-y-2.5 border-t border-neutral-800 pt-3">
+      <div className="mt-auto space-y-2.5">
         <NavLink
           to={settingsItem.to}
           onClick={() => setMobileOpen(false)}
@@ -121,51 +121,53 @@ export function Layout() {
           <settingsItem.icon className="h-4 w-4 shrink-0" />
           <span>{settingsItem.label}</span>
         </NavLink>
-        {overview && (
-          <div className="space-y-1 px-1 text-[11px] text-neutral-400">
-            <div className="flex items-center justify-between">
-              <span>Uptime</span>
-              <span className="text-neutral-300">{fmtDuration(liveUptimeSec)}</span>
+        <div className="space-y-2.5 border-t border-neutral-800 pt-3">
+          {overview && (
+            <div className="space-y-1 px-1 text-[11px] text-neutral-400">
+              <div className="flex items-center justify-between">
+                <span>Uptime</span>
+                <span className="text-neutral-300">{fmtDuration(liveUptimeSec)}</span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span>Debrid</span>
+                <span className="truncate pl-2 text-neutral-300">
+                  {overview.debridProviders && overview.debridProviders.length > 0
+                    ? overview.debridProviders.map((p) => fmtProviderName(p)).join(", ")
+                    : fmtProviderName(overview.debridProvider) || "Disabled"}
+                </span>
+              </div>
             </div>
-            <div className="flex items-center justify-between">
-              <span>Debrid</span>
-              <span className="truncate pl-2 text-neutral-300">
-                {overview.debridProviders && overview.debridProviders.length > 0
-                  ? overview.debridProviders.map((p) => fmtProviderName(p)).join(", ")
-                  : fmtProviderName(overview.debridProvider) || "Disabled"}
-              </span>
-            </div>
+          )}
+          <div className="flex items-center justify-between gap-2 px-1">
+            <span className="flex items-center gap-1.5 text-xs text-neutral-400">
+              <span
+                className={`h-2 w-2 rounded-full ${
+                  authRequired
+                    ? "bg-amber-400"
+                    : overviewError
+                      ? "bg-red-500"
+                      : overview
+                        ? "bg-emerald-500"
+                        : "bg-amber-400"
+                }`}
+              />
+              {authRequired
+                ? "Auth required"
+                : overviewError
+                  ? "Disconnected"
+                  : overview
+                    ? "Connected"
+                    : "Connecting..."}
+            </span>
+            <button
+              type="button"
+              onClick={openTokenModal}
+              className="inline-flex items-center gap-1 rounded-md border border-neutral-700 bg-neutral-800 px-2.5 py-1 text-xs text-neutral-200 hover:border-neutral-500"
+            >
+              <KeyRound className="h-3 w-3" />
+              Token
+            </button>
           </div>
-        )}
-        <div className="flex items-center justify-between gap-2 px-1">
-          <span className="flex items-center gap-1.5 text-xs text-neutral-400">
-            <span
-              className={`h-2 w-2 rounded-full ${
-                authRequired
-                  ? "bg-amber-400"
-                  : overviewError
-                    ? "bg-red-500"
-                    : overview
-                      ? "bg-emerald-500"
-                      : "bg-amber-400"
-              }`}
-            />
-            {authRequired
-              ? "Auth required"
-              : overviewError
-                ? "Disconnected"
-                : overview
-                  ? "Connected"
-                  : "Connecting..."}
-          </span>
-          <button
-            type="button"
-            onClick={openTokenModal}
-            className="inline-flex items-center gap-1 rounded-md border border-neutral-700 bg-neutral-800 px-2.5 py-1 text-xs text-neutral-200 hover:border-neutral-500"
-          >
-            <KeyRound className="h-3 w-3" />
-            Token
-          </button>
         </div>
       </div>
     </div>

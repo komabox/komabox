@@ -79,6 +79,7 @@ type Config struct {
 	DedupVolumes          bool
 	HideChapters          bool
 	SeriesAdminMode       string
+	SetupCompleted        bool
 	LogLevel              string
 	LogFormat             string
 	LogColor              string
@@ -106,6 +107,7 @@ type RuntimeOverrides struct {
 	DedupVolumes          *bool    `json:"dedupVolumes,omitempty"`
 	HideChapters          *bool    `json:"hideChapters,omitempty"`
 	SeriesAdminMode       *string  `json:"seriesAdminMode,omitempty"`
+	SetupCompleted        *bool    `json:"setupCompleted,omitempty"`
 	LogLevel              *string  `json:"logLevel,omitempty"`
 	LogFormat             *string  `json:"logFormat,omitempty"`
 }
@@ -332,6 +334,12 @@ func (c Config) ApplySettings(settings map[string]json.RawMessage) Config {
 	}
 	if v, ok := decodeSetting[string](settings, "series_admin_mode"); ok && v != "" {
 		c.SeriesAdminMode = NormalizeSeriesAdminMode(v)
+	}
+	if v, ok := decodeSetting[bool](settings, "setup_completed"); ok {
+		c.SetupCompleted = v
+	} else if c.NyaaURL != "" {
+		// Existing installations with a configured indexer URL are treated as already set up.
+		c.SetupCompleted = true
 	}
 	if v, ok := decodeSetting[string](settings, "log_level"); ok && strings.TrimSpace(v) != "" {
 		c.LogLevel = logging.NormalizeLevel(v)

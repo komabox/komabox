@@ -202,3 +202,38 @@ func TestLoadAddrAndPortFallback(t *testing.T) {
 		}
 	})
 }
+
+func TestSetupCompletedDefaultsAndMigration(t *testing.T) {
+	base := Load()
+	if base.SetupCompleted {
+		t.Fatalf("expected SetupCompleted false on fresh Load")
+	}
+	if got := base.ApplySettings(map[string]json.RawMessage{}); got.SetupCompleted {
+		t.Fatalf("expected SetupCompleted false with empty settings")
+	}
+
+	// Existing install with nyaa_url configured should auto-mark setup completed.
+	existing := base.ApplySettings(map[string]json.RawMessage{
+		"nyaa_url": json.RawMessage(`"https://mirror.example.test"`),
+	})
+	if !existing.SetupCompleted {
+		t.Fatalf("expected SetupCompleted true when nyaa_url is already configured")
+	}
+
+	// Explicit setup_completed=true without nyaa_url (e.g. skipped setup).
+	skipped := base.ApplySettings(map[string]json.RawMessage{
+		"setup_completed": json.RawMessage(`true`),
+	})
+	if !skipped.SetupCompleted {
+		t.Fatalf("expected SetupCompleted true when explicitly saved")
+	}
+
+	// Explicit setup_completed=false overrides auto-detection.
+	reset := base.ApplySettings(map[string]json.RawMessage{
+		"nyaa_url":        json.RawMessage(`"https://mirror.example.test"`),
+		"setup_completed": json.RawMessage(`false`),
+	})
+	if reset.SetupCompleted {
+		t.Fatalf("expected explicit setup_completed=false to override nyaa_url detection")
+	}
+}

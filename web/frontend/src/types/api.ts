@@ -43,6 +43,7 @@ export interface AdminOverview {
   storage: StorageUsage;
   debridProvider: string;
   debridProviders?: string[];
+  setupCompleted?: boolean;
   stats: CacheStats;
   repos: Record<string, string>;
 }
@@ -239,6 +240,7 @@ export interface AdminSettings {
   dedupVolumes: boolean;
   hideChapters: boolean;
   seriesAdminMode: string;
+  setupCompleted?: boolean;
   torboxEnabled: boolean;
   hasTorboxApiKey: boolean;
   torboxApiKeyMasked: string;
@@ -320,6 +322,15 @@ export interface IndexerImportResult {
   normalizedTitle: string;
   fileCount: number;
   releases: ReleaseItem[];
+}
+
+export interface IndexerTestResult {
+  ok: boolean;
+  url: string;
+  source?: string;
+  resultCount?: number;
+  latencyMs?: number;
+  error?: string;
 }
 
 export interface LogEntry {

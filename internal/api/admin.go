@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -60,6 +61,7 @@ func (s *Server) handleAdminOverview(w http.ResponseWriter, r *http.Request) {
 		"storage":               usage,
 		"debridProvider":        s.debridProviderName(),
 		"debridProviders":       s.debridProviderNames(),
+		"setupCompleted":        cfg.SetupCompleted,
 		"stats":                 stats,
 		"repos":                 repoURLs(cfg.RepoDir, baseURL),
 	})
@@ -741,6 +743,7 @@ func (s *Server) handleAdminGetSettings(w http.ResponseWriter, _ *http.Request) 
 		"dedupVolumes":          cfg.DedupVolumes,
 		"hideChapters":          cfg.HideChapters,
 		"seriesAdminMode":       cfg.SeriesAdminMode,
+		"setupCompleted":        cfg.SetupCompleted,
 		"torboxEnabled":         cfg.TorBoxEnabled,
 		"hasTorboxApiKey":       cfg.TorBoxAPIKey != "",
 		"torboxApiKeyMasked":    maskSecret(cfg.TorBoxAPIKey),
@@ -863,6 +866,12 @@ func (s *Server) handleAdminUpdateSettings(w http.ResponseWriter, r *http.Reques
 	}
 	if body.SeriesAdminMode != nil {
 		if err := save("series_admin_mode", config.NormalizeSeriesAdminMode(*body.SeriesAdminMode)); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
+	if body.SetupCompleted != nil {
+		if err := save("setup_completed", *body.SetupCompleted); err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
@@ -1302,6 +1311,76 @@ func (s *Server) handleAdminIndexerImport(w http.ResponseWriter, r *http.Request
 		"releases", len(res.Releases),
 	)
 	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handleAdminTestIndexer(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		URL string `json:"url"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json body")
+		return
+	}
+
+	rawURL := strings.TrimRight(strings.TrimSpace(body.URL), "/")
+	if rawURL == "" {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":    false,
+			"url":   "",
+			"error": "indexer URL is required",
+		})
+		return
+	}
+
+	parsed, err := url.Parse(rawURL)
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || strings.TrimSpace(parsed.Host) == "" {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":    false,
+			"url":   rawURL,
+			"error": "enter a valid http:// or https:// URL",
+		})
+		return
+	}
+
+	cfg := s.getConfig()
+	testCtx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+
+	start := time.Now()
+	client := nyaa.NewClient(rawURL, cfg.UserAgent, s.http)
+	res, searchErr := client.Search(testCtx, nyaa.SearchQuery{
+		Category: nyaa.CategoryAllLiterature,
+		Sort:     nyaa.SortSeeders,
+		Page:     1,
+	})
+	latencyMs := time.Since(start).Milliseconds()
+
+	if searchErr != nil {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":        false,
+			"url":       rawURL,
+			"latencyMs": latencyMs,
+			"error":     searchErr.Error(),
+		})
+		return
+	}
+	if len(res.Torrents) == 0 {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":        false,
+			"url":       rawURL,
+			"latencyMs": latencyMs,
+			"error":     "no compatible releases found at this URL",
+		})
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":          true,
+		"url":         rawURL,
+		"source":      res.Source,
+		"resultCount": len(res.Torrents),
+		"latencyMs":   latencyMs,
+	})
 }
 
 func maskSecret(s string) string {

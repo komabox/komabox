@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { useEffect, useState } from "react";
-import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
+import { Link, Navigate, NavLink, Outlet, useLocation } from "react-router-dom";
 import {
   Cloud,
   Compass,
@@ -48,6 +48,7 @@ export function Layout() {
   const [nowMs, setNowMs] = useState(() => Date.now());
   const location = useLocation();
   const isReaderRoute = location.pathname.startsWith("/admin/reader/");
+  const isSeriesRoute = location.pathname.startsWith("/admin/series/");
 
   useEffect(() => {
     if (!mobileOpen) return;
@@ -174,6 +175,10 @@ export function Layout() {
       </div>
     </div>
   );
+
+  if (overview && overview.setupCompleted === false && !isReaderRoute && !isSeriesRoute) {
+    return <Navigate to="/admin/setup" replace />;
+  }
 
   return (
     <div className="flex min-h-screen bg-neutral-950 text-neutral-100">

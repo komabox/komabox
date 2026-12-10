@@ -16,12 +16,14 @@ import { ReaderPage } from "./pages/ReaderPage";
 import { SeriesPage } from "./pages/SeriesPage";
 import { ServicesPage } from "./pages/ServicesPage";
 import { SettingsPage } from "./pages/SettingsPage";
+import { SetupPage } from "./pages/SetupPage";
 import { StoragePage } from "./pages/StoragePage";
 
 function AdminRoutes() {
   return (
     <AppProvider>
       <Routes>
+        <Route path="/admin/setup" element={<SetupPage />} />
         <Route path="/admin" element={<Layout />}>
           <Route index element={<HomePage />} />
           <Route path="downloads" element={<DownloadsPage />} />

@@ -1225,3 +1225,91 @@ func TestRepoURLPriority(t *testing.T) {
 		t.Fatalf("expected GitHub Pages fallback for aidoku, got %q", got)
 	}
 }
+
+func TestAdminTestIndexerEndpoint(t *testing.T) {
+	sampleHTML := `<html><body><table class="torrent-list"><tbody><tr>
+		<td><a href="/?c=3_1">English</a></td>
+		<td><a href="/view/1001" title="[Group] Sample Series Vol. 1">Sample Series Vol. 1</a></td>
+		<td><a href="/download/1001.torrent">DL</a><a href="magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567">Mag</a></td>
+		<td>120.5 MiB</td>
+		<td data-timestamp="1700000000">2023-11-14</td>
+		<td>25</td>
+		<td>3</td>
+		<td>100</td>
+	</tr></tbody></table></body></html>`
+
+	httpClient := &http.Client{
+		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			switch req.URL.Host {
+			case "good-mirror.example.test":
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": []string{"text/html"}},
+					Body:       io.NopCloser(strings.NewReader(sampleHTML)),
+				}, nil
+			case "not-nyaa.example.test":
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": []string{"text/html"}},
+					Body:       io.NopCloser(strings.NewReader("<html><body>Hello world</body></html>")),
+				}, nil
+			default:
+				return &http.Response{
+					StatusCode: http.StatusBadGateway,
+					Body:       io.NopCloser(strings.NewReader("upstream error")),
+				}, nil
+			}
+		}),
+	}
+
+	router := NewRouterWithDeps(Dependencies{
+		Config:     config.Load(),
+		HTTPClient: httpClient,
+	})
+
+	callTest := func(rawURL string) struct {
+		OK          bool   `json:"ok"`
+		URL         string `json:"url"`
+		Source      string `json:"source"`
+		ResultCount int    `json:"resultCount"`
+		Error       string `json:"error"`
+	} {
+		t.Helper()
+		payload, _ := json.Marshal(map[string]string{"url": rawURL})
+		req := httptest.NewRequest(http.MethodPost, "/admin/api/indexer/test", bytes.NewReader(payload))
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("expected 200 on POST /admin/api/indexer/test, got %d body=%s", rec.Code, rec.Body.String())
+		}
+		var out struct {
+			OK          bool   `json:"ok"`
+			URL         string `json:"url"`
+			Source      string `json:"source"`
+			ResultCount int    `json:"resultCount"`
+			Error       string `json:"error"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			t.Fatalf("unmarshal response: %v", err)
+		}
+		return out
+	}
+
+	// 1. Valid Nyaa-compatible mirror succeeds.
+	okRes := callTest("https://good-mirror.example.test/")
+	if !okRes.OK || okRes.Source != "html" || okRes.ResultCount != 1 {
+		t.Fatalf("expected ok html result with 1 torrent, got %+v", okRes)
+	}
+
+	// 2. Non-Nyaa site fails validation.
+	badRes := callTest("https://not-nyaa.example.test")
+	if badRes.OK || badRes.Error == "" {
+		t.Fatalf("expected failure for non-nyaa site, got %+v", badRes)
+	}
+
+	// 3. Invalid URL syntax fails fast.
+	invalidRes := callTest("not-a-url")
+	if invalidRes.OK || invalidRes.Error == "" {
+		t.Fatalf("expected failure for invalid URL, got %+v", invalidRes)
+	}
+}

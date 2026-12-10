@@ -2,11 +2,19 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Copy, ExternalLink, Save } from "lucide-react";
+import { Link } from "react-router-dom";
+import { Copy, ExternalLink, Save, Sparkles } from "lucide-react";
+import { IndexerUrlField } from "../components/IndexerUrlField";
 import { useApp } from "../context/AppContext";
 import { apiJSON } from "../lib/api";
 import { copyToClipboard } from "../lib/clipboard";
 import { formatRepoLabel, getRepoDirectAdd } from "../lib/repos";
+import {
+  CATEGORY_OPTIONS,
+  SETTINGS_COPY,
+  UNCACHED_POLICY_DESCRIPTIONS,
+  UNCACHED_POLICY_OPTIONS,
+} from "../lib/settingsCopy";
 import type { AdminSettings } from "../types/api";
 
 interface FormState {
@@ -46,12 +54,6 @@ function buildFormState(s: AdminSettings): FormState {
     seriesAdminMode: s.seriesAdminMode || "show",
   };
 }
-
-const UNCACHED_POLICY_DESCRIPTIONS: Record<string, string> = {
-  p2p: "Streams from local storage or Debrid when cached; otherwise falls back to the embedded P2P BitTorrent engine.",
-  debrid: "Queues uncached releases on the configured Debrid provider and never falls back to P2P.",
-  hide: "Only shows releases already available locally or cached on Debrid, and blocks streaming uncached releases.",
-};
 
 export function SettingsPage() {
   const { overview, refreshOverview, notify } = useApp();
@@ -140,11 +142,20 @@ export function SettingsPage() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h2 className="text-xl font-bold text-neutral-100">Settings &amp; Extensions</h2>
-        <p className="text-xs text-neutral-400">
-          Client repository URLs and hot-reloaded SQLite runtime configuration
-        </p>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 className="text-xl font-bold text-neutral-100">Settings &amp; Extensions</h2>
+          <p className="text-xs text-neutral-400">
+            Client repository URLs and hot-reloaded SQLite runtime configuration
+          </p>
+        </div>
+        <Link
+          to="/admin/setup"
+          className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-700 bg-neutral-800 px-3 py-1.5 text-xs font-medium text-neutral-200 hover:border-neutral-500"
+        >
+          <Sparkles className="h-3.5 w-3.5 text-brand-400" />
+          Setup Wizard
+        </Link>
       </div>
 
       {/* Extension Repositories */}
@@ -231,16 +242,11 @@ export function SettingsPage() {
             </p>
           </div>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            <label className="flex flex-col gap-1 text-xs text-neutral-400">
-              Indexer Mirror URL
-              <input
-                type="text"
-                value={form.nyaaUrl}
-                onChange={(e) => setForm({ ...form, nyaaUrl: e.target.value })}
-                placeholder="https://your-indexer.example"
-                className="rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100 outline-none focus:border-brand-500"
-              />
-            </label>
+            <IndexerUrlField
+              value={form.nyaaUrl}
+              onChange={(nyaaUrl) => setForm({ ...form, nyaaUrl })}
+              compact
+            />
 
             <label className="flex flex-col gap-1 text-xs text-neutral-400">
               Default Sort
@@ -257,17 +263,21 @@ export function SettingsPage() {
             </label>
 
             <label className="flex flex-col gap-1 text-xs text-neutral-400">
-              Default Category
+              {SETTINGS_COPY.defaultCategory.label}
               <select
                 value={form.defaultCategory}
                 onChange={(e) => setForm({ ...form, defaultCategory: e.target.value })}
                 className="rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100 outline-none focus:border-brand-500"
               >
-                <option value="3_1">English</option>
-                <option value="3_0">All Literature</option>
-                <option value="3_2">Non-English</option>
-                <option value="3_3">Raw</option>
+                {CATEGORY_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
               </select>
+              <span className="text-[11px] text-neutral-500">
+                {SETTINGS_COPY.defaultCategory.description}
+              </span>
             </label>
           </div>
         </section>
@@ -276,23 +286,25 @@ export function SettingsPage() {
         <section className="space-y-3 border-t border-neutral-800/80 pt-4">
           <div>
             <h4 className="text-xs font-semibold uppercase tracking-wider text-neutral-300">
-              Streaming &amp; Client Filtering
+              {SETTINGS_COPY.streamingSection.title}
             </h4>
             <p className="text-[11px] text-neutral-500">
-              Uncached fallback behavior and release visibility for client extensions
+              {SETTINGS_COPY.streamingSection.description}
             </p>
           </div>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <label className="flex flex-col gap-1 text-xs text-neutral-400">
-              Default Uncached Policy
+              {SETTINGS_COPY.defaultUncachedPolicy.label}
               <select
                 value={form.defaultUncachedPolicy}
                 onChange={(e) => setForm({ ...form, defaultUncachedPolicy: e.target.value })}
                 className="rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100 outline-none focus:border-brand-500"
               >
-                <option value="p2p">P2P Fallback</option>
-                <option value="debrid">Debrid-Only</option>
-                <option value="hide">Hide Uncached</option>
+                {UNCACHED_POLICY_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
               </select>
               <span className="text-[11px] text-neutral-500">
                 {UNCACHED_POLICY_DESCRIPTIONS[form.defaultUncachedPolicy] ??
@@ -301,7 +313,7 @@ export function SettingsPage() {
             </label>
 
             <label className="flex flex-col gap-1 text-xs text-neutral-400">
-              Hide Uncached Torrents
+              {SETTINGS_COPY.hideUncachedTorrents.label}
               <span className="flex items-center justify-between rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100">
                 <span>
                   {form.hideUncachedTorrents
@@ -316,12 +328,12 @@ export function SettingsPage() {
                 />
               </span>
               <span className="text-[11px] text-neutral-500">
-                Only hides uncached torrents with 0 seeds in client apps; still shown in Admin/Web UI.
+                {SETTINGS_COPY.hideUncachedTorrents.description}
               </span>
             </label>
 
             <label className="flex flex-col gap-1 text-xs text-neutral-400">
-              Deduplicate Volumes
+              {SETTINGS_COPY.dedupVolumes.label}
               <span className="flex items-center justify-between rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100">
                 <span>
                   {form.dedupVolumes
@@ -336,12 +348,12 @@ export function SettingsPage() {
                 />
               </span>
               <span className="text-[11px] text-neutral-500">
-                When multiple torrents contain the same volume, only show the one with the highest seeds. Ignored for Indexer Fallback entries.
+                {SETTINGS_COPY.dedupVolumes.description}
               </span>
             </label>
 
             <label className="flex flex-col gap-1 text-xs text-neutral-400">
-              Hide Chapters
+              {SETTINGS_COPY.hideChapters.label}
               <span className="flex items-center justify-between rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100">
                 <span>
                   {form.hideChapters
@@ -356,7 +368,7 @@ export function SettingsPage() {
                 />
               </span>
               <span className="text-[11px] text-neutral-500">
-                Only hides individual chapter releases in client apps; still shown in Admin/Web UI and Indexer Fallback entries.
+                {SETTINGS_COPY.hideChapters.description}
               </span>
             </label>
 
@@ -390,7 +402,7 @@ export function SettingsPage() {
           </div>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
             <label className="flex flex-col gap-1 text-xs text-neutral-400">
-              Storage Limit (GiB, 0 = unlimited)
+              {SETTINGS_COPY.storageLimit.label}
               <input
                 type="number"
                 step="0.5"
@@ -400,7 +412,7 @@ export function SettingsPage() {
                 className="rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100 outline-none focus:border-brand-500"
               />
               <span className="text-[11px] text-neutral-500">
-                Counts unpinned torrent files only; pinned torrents are never auto-deleted.
+                {SETTINGS_COPY.storageLimit.description}
               </span>
             </label>
 

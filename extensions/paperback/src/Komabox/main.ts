@@ -96,6 +96,7 @@ export class KomaboxExtension
     return [
       { id: "seeders", title: "Popular — Seeders", type: DiscoverSectionType.simpleCarousel },
       { id: "latest", title: "Latest Releases", type: DiscoverSectionType.simpleCarousel },
+      { id: "recent", title: "Recently Added", type: DiscoverSectionType.simpleCarousel },
       { id: "leechers", title: "Active — Leechers", type: DiscoverSectionType.simpleCarousel },
       { id: "downloads", title: "Most Completed", type: DiscoverSectionType.simpleCarousel },
     ];
@@ -137,6 +138,7 @@ export class KomaboxExtension
           { id: "", value: "Settings Default" },
           { id: "seeders", value: "Popular (Seeders)" },
           { id: "latest", value: "Latest" },
+          { id: "recent", value: "Recently Added" },
           { id: "leechers", value: "Active (Leechers)" },
           { id: "downloads", value: "Most Completed" },
         ],

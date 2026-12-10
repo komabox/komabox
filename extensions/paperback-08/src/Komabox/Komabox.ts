@@ -72,6 +72,7 @@ interface ApiPagesResponse {
 const HOME_SECTIONS: Array<{ id: string; title: string }> = [
   { id: "seeders", title: "Popular — Seeders" },
   { id: "latest", title: "Latest Releases" },
+  { id: "recent", title: "Recently Added" },
   { id: "leechers", title: "Active — Leechers" },
   { id: "downloads", title: "Most Completed" },
 ];
@@ -218,6 +219,7 @@ export class Komabox
         tags: [
           App.createTag({ id: "sort:seeders", label: "Popular (Seeders)" }),
           App.createTag({ id: "sort:latest", label: "Latest" }),
+          App.createTag({ id: "sort:recent", label: "Recently Added" }),
           App.createTag({ id: "sort:leechers", label: "Active (Leechers)" }),
           App.createTag({ id: "sort:downloads", label: "Most Completed" }),
         ],

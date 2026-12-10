@@ -232,8 +232,14 @@ export class KomaboxExtension
                 ? `P2P · ${rel.seeders ?? 0} seeds`
                 : "Uncached";
       const parts = [`[${badge}]`];
-      if (rel.format) parts.push(rel.format.toUpperCase());
       if (rel.group) parts.push(rel.group);
+      const format = rel.format?.toUpperCase() ?? "";
+      const baseTitle = rel.title || rel.torrentTitle || `Release ${idx + 1}`;
+      const title =
+        (format === "CBR" || format === "RAR") &&
+        !baseTitle.toUpperCase().includes(format)
+          ? `${baseTitle} (${format})`
+          : baseTitle;
 
       return {
         chapterId: rel.releaseToken,
@@ -241,8 +247,8 @@ export class KomaboxExtension
         langCode: "en",
         chapNum: rel.chapterNumber !== undefined && rel.chapterNumber >= 0 ? rel.chapterNumber : 0,
         volume: rel.volumeNumber !== undefined && rel.volumeNumber >= 0 ? rel.volumeNumber : undefined,
-        title: rel.title || rel.torrentTitle || `Release ${idx + 1}`,
-        version: parts.join(" · "),
+        title,
+        version: parts.join(" "),
         publishDate: rel.publishedAt ? new Date(rel.publishedAt * 1000) : undefined,
         sortingIndex: idx,
       };

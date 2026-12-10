@@ -341,15 +341,14 @@ impl Source for Komabox {
 						_ => String::from("Uncached"),
 					};
 					let mut scan_parts = vec![format!("[{badge}]")];
-					if !rel.format.is_empty() {
-						scan_parts.push(rel.format.to_uppercase());
-					}
 					if !rel.group.is_empty() {
 						scan_parts.push(rel.group);
 					}
+					let format = rel.format.to_uppercase();
+					let is_rar = format == "CBR" || format == "RAR";
 					let chapter_number = (rel.chapter_number >= 0.0).then_some(rel.chapter_number);
 					let volume_number = (rel.volume_number >= 0.0).then_some(rel.volume_number);
-					let title = if chapter_number.is_some() || volume_number.is_some() {
+					let base_title = if chapter_number.is_some() || volume_number.is_some() {
 						// Aidoku already formats Vol./Ch. numbers and displays group in scanlators,
 						// so keep only series context (for multi-series packs) and/or loose-dir page count.
 						let page_hint = rel
@@ -370,6 +369,17 @@ impl Source for Komabox {
 					} else {
 						None
 					};
+					let title = if is_rar {
+						match base_title {
+							Some(t) if !t.to_uppercase().contains(&format) => {
+								Some(format!("{t} ({format})"))
+							}
+							Some(t) => Some(t),
+							None => Some(format),
+						}
+					} else {
+						base_title
+					};
 
 					let chapter_url = manga_web_url(&base, &manga.key, Some(&rel.release_token));
 					Chapter {
@@ -377,7 +387,7 @@ impl Source for Komabox {
 						title,
 						chapter_number,
 						volume_number,
-						scanlators: Some(vec![scan_parts.join(" · ")]),
+						scanlators: Some(vec![scan_parts.join(" ")]),
 						url: Some(chapter_url),
 						date_uploaded: (rel.published_at > 0).then_some(rel.published_at),
 						..Default::default()

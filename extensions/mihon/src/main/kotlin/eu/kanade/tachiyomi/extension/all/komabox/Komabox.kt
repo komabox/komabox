@@ -268,16 +268,21 @@ class Komabox : HttpSource(), ConfigurableSource {
                 "p2p_seeded" -> "P2P · $seeders seeds"
                 else -> "Uncached"
             }
-            val metaParts = ArrayList<String>(3)
+            val metaParts = ArrayList<String>(2)
             metaParts.add("[$badge]")
-            if (format.isNotEmpty()) metaParts.add(format)
             if (group.isNotEmpty()) metaParts.add(group)
+            val baseName = rel.optString("title").ifEmpty { rel.optString("torrentTitle") }
+            val displayName = if ((format == "CBR" || format == "RAR") && !baseName.contains(format, ignoreCase = true)) {
+                "$baseName ($format)"
+            } else {
+                baseName
+            }
 
             chapters.add(
                 SChapter.create().apply {
                     url = "/api/v1/stream/${encodeSegment(tok)}/pages?${policyPrefix}series=$seriesSeg"
-                    name = rel.optString("title").ifEmpty { rel.optString("torrentTitle") }
-                    scanlator = metaParts.joinToString(" · ")
+                    name = displayName
+                    scanlator = metaParts.joinToString(" ")
                     // Volume-only releases keep chapter_number = -1f so Vol. N never collides with Ch. N.
                     val chNum = rel.optDouble("chapterNumber", -1.0)
                     chapter_number = if (chNum >= 0.0) chNum.toFloat() else -1f

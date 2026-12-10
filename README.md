@@ -4,7 +4,7 @@
 </a>
 
 # Komabox
-**Self-hosted manga aggregator**
+**Self-hosted manga streaming & aggregator**
 
 Read manga directly from **[Nyaa](https://en.wikipedia.org/wiki/Nyaa_Torrents)** on [Mihon](https://mihon.app/), [Aidoku](https://aidoku.app/), and [Paperback](https://paperback.moe/) <br/>with a self-hosted indexer, debrid services, and BitTorrent.
 </div>

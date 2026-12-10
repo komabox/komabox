@@ -1,8 +1,10 @@
 <div align="center">
-<img src="assets/logo.svg" alt="Komabox" width="96" height="96" />
+<a href="https://komabox.github.io/komabox">
+  <img src="assets/logo.svg" alt="Komabox" width="96" height="96" />
+</a>
 
 # Komabox
-<p style="font-weight: bold; font-size: 1.2em;">Self-hosted manga aggregator</p>
+**Self-hosted manga aggregator**
 
 Read manga directly from **[Nyaa](https://en.wikipedia.org/wiki/Nyaa_Torrents)** on [Mihon](https://mihon.app/), [Aidoku](https://aidoku.app/), and [Paperback](https://paperback.moe/) <br/>with a self-hosted indexer, debrid services, and BitTorrent.
 </div>

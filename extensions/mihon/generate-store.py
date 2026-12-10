@@ -43,9 +43,10 @@ def _pb_str(field: int, s: str) -> bytes:
     return _pb_bytes(field, s.encode("utf-8"))
 
 
-def build_store_json(pkg: str, apk_name: str, version_code: int, version_name: str, ext_lib: str, fingerprint: str, source_id: int, url_prefix: str) -> dict:
+def build_store_json(pkg: str, apk_name: str, jar_name: str, version_code: int, version_name: str, ext_lib: str, fingerprint: str, source_id: int, url_prefix: str) -> dict:
     icon_url = f"{url_prefix}/repo/mihon/icon/{pkg}.png"
     apk_url = f"{url_prefix}/repo/mihon/apk/{apk_name}"
+    jar_url = f"{url_prefix}/repo/mihon/jar/{jar_name}"
     return {
         "name": "Komabox",
         "badgeLabel": "KMB",
@@ -56,7 +57,7 @@ def build_store_json(pkg: str, apk_name: str, version_code: int, version_name: s
             "extensions": [{
                 "name": "Komabox",
                 "packageName": pkg,
-                "resources": {"apkUrl": apk_url, "iconUrl": icon_url},
+                "resources": {"apkUrl": apk_url, "iconUrl": icon_url, "jarUrl": jar_url},
                 "extensionLib": ext_lib,
                 "versionCode": version_code,
                 "versionName": version_name,
@@ -75,11 +76,12 @@ def build_store_json(pkg: str, apk_name: str, version_code: int, version_name: s
     }
 
 
-def build_store_pb(pkg: str, apk_name: str, version_code: int, version_name: str, ext_lib: str, fingerprint: str, source_id: int, base_url: str) -> bytes:
+def build_store_pb(pkg: str, apk_name: str, jar_name: str, version_code: int, version_name: str, ext_lib: str, fingerprint: str, source_id: int, base_url: str) -> bytes:
     icon_url = f"{base_url}/repo/mihon/icon/{pkg}.png"
     apk_url = f"{base_url}/repo/mihon/apk/{apk_name}"
+    jar_url = f"{base_url}/repo/mihon/jar/{jar_name}"
     pb_source = _pb_varint(1, source_id) + _pb_str(2, "Komabox") + _pb_str(3, "all") + _pb_str(4, base_url)
-    pb_resources = _pb_str(1, apk_url) + _pb_str(2, icon_url)
+    pb_resources = _pb_str(1, apk_url) + _pb_str(2, icon_url) + _pb_str(501, jar_url)
     pb_extension = (
         _pb_str(1, "Komabox")
         + _pb_str(2, pkg)
@@ -104,8 +106,10 @@ def main() -> None:
     parser.add_argument("ext_lib")
     parser.add_argument("fingerprint")
     parser.add_argument("base_url")
+    parser.add_argument("--jar-name", default=None)
     parser.add_argument("--out-dir", type=Path, default=Path("/out"))
     args = parser.parse_args()
+    jar_name = args.jar_name or (args.apk_name[:-4] + ".jar" if args.apk_name.endswith(".apk") else args.apk_name + ".jar")
 
     out_dir: Path = args.out_dir
     icon_dir = out_dir / "icon"
@@ -143,10 +147,10 @@ def main() -> None:
     }
     (out_dir / "repo.json").write_text(json.dumps(repo_json, separators=(",", ":")), encoding="utf-8")
     (out_dir / "index.json").write_text(
-        json.dumps(build_store_json(args.pkg, args.apk_name, args.version_code, args.version_name, args.ext_lib, args.fingerprint, source_id, "__BASE_URL__"), separators=(",", ":")),
+        json.dumps(build_store_json(args.pkg, args.apk_name, jar_name, args.version_code, args.version_name, args.ext_lib, args.fingerprint, source_id, "__BASE_URL__"), separators=(",", ":")),
         encoding="utf-8",
     )
-    (out_dir / "index.pb").write_bytes(build_store_pb(args.pkg, args.apk_name, args.version_code, args.version_name, args.ext_lib, args.fingerprint, source_id, args.base_url))
+    (out_dir / "index.pb").write_bytes(build_store_pb(args.pkg, args.apk_name, jar_name, args.version_code, args.version_name, args.ext_lib, args.fingerprint, source_id, args.base_url))
 
 
 if __name__ == "__main__":

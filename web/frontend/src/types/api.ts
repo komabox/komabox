@@ -6,6 +6,8 @@ export interface HealthzResponse {
   status: string;
   uptimeSec: number;
   nyaaUrl?: string;
+  version?: string;
+  commit?: string;
   storageLimitBytes: number;
   defaultSort?: string;
   defaultCategory?: string;

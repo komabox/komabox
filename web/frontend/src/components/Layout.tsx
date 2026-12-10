@@ -19,6 +19,7 @@ import {
   X,
 } from "lucide-react";
 import { useApp } from "../context/AppContext";
+import { fetchHealthz } from "../lib/api";
 import { fmtDuration, fmtProviderName } from "../lib/format";
 
 const navItems = [
@@ -46,6 +47,7 @@ export function Layout() {
   const { overview, overviewUpdatedAt, overviewError, authRequired, authRevision, openTokenModal } = useApp();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [buildInfo, setBuildInfo] = useState<{ version?: string; commit?: string } | null>(null);
   const location = useLocation();
   const isReaderRoute = location.pathname.startsWith("/admin/reader/");
   const isSeriesRoute = location.pathname.startsWith("/admin/series/");
@@ -60,6 +62,16 @@ export function Layout() {
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [mobileOpen]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetchHealthz().then((h) => {
+      if (!cancelled && h) setBuildInfo({ version: h.version, commit: h.commit });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [authRevision]);
 
   useEffect(() => {
     if (!overview) return;
@@ -139,6 +151,20 @@ export function Layout() {
                     : fmtProviderName(overview.debridProvider) || "Disabled"}
                 </span>
               </div>
+              {buildInfo?.version && (
+                <div className="flex items-center justify-between">
+                  <span>Version</span>
+                  <span
+                    className="truncate pl-2 text-neutral-300"
+                    title={buildInfo.commit ? `Commit ${buildInfo.commit}` : undefined}
+                  >
+                    {buildInfo.version === "dev" ? "dev" : `v${buildInfo.version}`}
+                    {buildInfo.commit &&
+                      buildInfo.commit !== "unknown" &&
+                      ` · ${buildInfo.commit.slice(0, 7)}`}
+                  </span>
+                </div>
+              )}
             </div>
           )}
           <div className="flex items-center justify-between gap-2 px-1">

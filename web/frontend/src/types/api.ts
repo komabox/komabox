@@ -241,6 +241,7 @@ export interface AdminSettings {
   hideChapters: boolean;
   seriesAdminMode: string;
   setupCompleted?: boolean;
+  deleteUncachedProbe?: boolean;
   torboxEnabled: boolean;
   hasTorboxApiKey: boolean;
   torboxApiKeyMasked: string;

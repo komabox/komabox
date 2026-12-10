@@ -30,6 +30,23 @@ const (
 // ErrNotCached is returned when a torrent is not cached on a provider and uncached queuing is disabled.
 var ErrNotCached = errors.New("torrent not cached on debrid provider")
 
+type keepUncachedProbeCtxKey struct{}
+
+// WithKeepUncachedProbe returns a context instructing on-demand probe providers to leave
+// uncached torrents queued on the provider instead of immediately deleting them during a probe.
+func WithKeepUncachedProbe(ctx context.Context) context.Context {
+	return context.WithValue(ctx, keepUncachedProbeCtxKey{}, true)
+}
+
+// KeepUncachedProbeFromContext reports whether on-demand probes should keep uncached torrents queued.
+func KeepUncachedProbeFromContext(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	v, _ := ctx.Value(keepUncachedProbeCtxKey{}).(bool)
+	return v
+}
+
 // CachedFile describes a file inside a Debrid-cached torrent.
 type CachedFile struct {
 	ID   string `json:"id"`
@@ -395,9 +412,12 @@ func (m *Manager) ResolveOrQueueFile(ctx context.Context, magnet, infoHash, file
 	}
 
 	normHash := strings.ToLower(strings.TrimSpace(infoHash))
+	keepProbe := KeepUncachedProbeFromContext(ctx)
 	var lastErr error
+	var queuedProbeRes *ResolveResult
 
-	// Pass 1: try cached / probe-on-play providers in priority order without queuing uncached.
+	// Pass 1: try cached / probe-on-play providers in priority order without queuing uncached
+	// (unless keepProbe is set on ctx for on-demand probe providers).
 	for _, cl := range clients {
 		providerKey := strings.ToLower(strings.TrimSpace(cl.Name()))
 		if cl.SupportsCacheCheck() {
@@ -424,13 +444,24 @@ func (m *Manager) ResolveOrQueueFile(ctx context.Context, magnet, infoHash, file
 		if cached, found := m.getProbeCache(ctx, providerKey, normHash); found && !cached {
 			continue
 		}
-		res, err := cl.ResolveOrQueueFile(ctx, magnet, infoHash, filePath, false)
+		res, err := cl.ResolveOrQueueFile(ctx, magnet, infoHash, filePath, keepProbe)
 		if err == nil {
 			if res.Provider == "" {
 				res.Provider = cl.Name()
 			}
 			if res.Ready {
 				m.saveProbeCache(ctx, providerKey, normHash, true, debridCacheTTL)
+				m.invalidateUserTorrentsCache()
+				return res, nil
+			}
+			if keepProbe && !allowUncached {
+				m.saveProbeCache(ctx, providerKey, normHash, false, probeNegativeCacheTTL)
+				m.invalidateUserTorrentsCache()
+				if queuedProbeRes == nil {
+					r := res
+					queuedProbeRes = &r
+				}
+				continue
 			}
 			m.invalidateUserTorrentsCache()
 			return res, nil
@@ -462,6 +493,9 @@ func (m *Manager) ResolveOrQueueFile(ctx context.Context, magnet, infoHash, file
 		}
 	}
 
+	if queuedProbeRes != nil {
+		return *queuedProbeRes, nil
+	}
 	if lastErr != nil {
 		return ResolveResult{}, lastErr
 	}

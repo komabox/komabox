@@ -14,9 +14,7 @@ export function OnDemandHideWarning() {
         Your Default Uncached Policy is set to <strong className="font-semibold text-amber-100">Hide Uncached</strong>.
         Because on-demand probe providers cannot check cache status while browsing, unprobed
         releases will be <strong className="font-semibold text-amber-100">hidden</strong> unless you
-        also enable a bulk cache-check provider or switch your policy to{" "}
-        <strong className="font-semibold text-amber-100">P2P Fallback</strong> or{" "}
-        <strong className="font-semibold text-amber-100">Debrid-Only</strong>.
+        also enable a bulk cache-check provider or switch to another policy.
       </span>
     </div>
   );

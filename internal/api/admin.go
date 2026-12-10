@@ -276,10 +276,19 @@ func (s *Server) startLocalDownloadByPolicy(ctx context.Context, params localDow
 					}
 				}
 			}
-			_, probeErr := s.debrid.ResolveOrQueueFile(ctx, magnet, infoHash, probePath, false)
+			probeCtx := ctx
+			if policy == config.UncachedPolicyP2P && !s.getConfig().DeleteUncachedProbe {
+				probeCtx = debrid.WithKeepUncachedProbe(ctx)
+			}
+			probeRes, probeErr := s.debrid.ResolveOrQueueFile(probeCtx, magnet, infoHash, probePath, false)
 			if probeErr != nil {
 				if !errors.Is(probeErr, debrid.ErrNotCached) {
 					adminLogger.WarnContext(ctx, "debrid probe failed before local download", "infoHash", infoHash, "err", probeErr)
+				}
+				canUseDebrid = false
+			} else if !probeRes.Ready {
+				if s.store != nil {
+					_ = s.store.RecordDebridDownload(context.WithoutCancel(ctx), infoHash, time.Now().UTC())
 				}
 				canUseDebrid = false
 			}
@@ -744,6 +753,7 @@ func (s *Server) handleAdminGetSettings(w http.ResponseWriter, _ *http.Request) 
 		"hideChapters":          cfg.HideChapters,
 		"seriesAdminMode":       cfg.SeriesAdminMode,
 		"setupCompleted":        cfg.SetupCompleted,
+		"deleteUncachedProbe":   cfg.DeleteUncachedProbe,
 		"torboxEnabled":         cfg.TorBoxEnabled,
 		"hasTorboxApiKey":       cfg.TorBoxAPIKey != "",
 		"torboxApiKeyMasked":    maskSecret(cfg.TorBoxAPIKey),
@@ -872,6 +882,12 @@ func (s *Server) handleAdminUpdateSettings(w http.ResponseWriter, r *http.Reques
 	}
 	if body.SetupCompleted != nil {
 		if err := save("setup_completed", *body.SetupCompleted); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
+	if body.DeleteUncachedProbe != nil {
+		if err := save("delete_uncached_probe", *body.DeleteUncachedProbe); err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}

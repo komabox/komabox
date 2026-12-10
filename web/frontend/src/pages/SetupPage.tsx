@@ -20,6 +20,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import { IndexerUrlField } from "../components/IndexerUrlField";
+import { DeleteUncachedProbeToggle } from "../components/DeleteUncachedProbeToggle";
 import { OnDemandHideWarning } from "../components/OnDemandHideWarning";
 import {
   UntestedProviderBadge,
@@ -46,12 +47,13 @@ interface SetupForm {
   hideUncachedTorrents: boolean;
   dedupVolumes: boolean;
   hideChapters: boolean;
+  deleteUncachedProbe: boolean;
 }
 
 const STEPS = [
-  { id: 0, label: "Indexer & Defaults", icon: Globe },
-  { id: 1, label: "Streaming & Filtering", icon: Filter },
-  { id: 2, label: "Debrid (Optional)", icon: Cloud },
+  { id: 0, label: "Indexer", icon: Globe },
+  { id: 1, label: "Streaming", icon: Filter },
+  { id: 2, label: "Debrid", icon: Cloud },
   { id: 3, label: "All Set", icon: Sparkles },
 ] as const;
 
@@ -72,6 +74,7 @@ export function SetupPage() {
     hideUncachedTorrents: true,
     dedupVolumes: true,
     hideChapters: true,
+    deleteUncachedProbe: true,
   });
 
   // Debrid services state for Step 3
@@ -98,6 +101,7 @@ export function SetupPage() {
         hideUncachedTorrents: settings.hideUncachedTorrents ?? true,
         dedupVolumes: settings.dedupVolumes ?? true,
         hideChapters: settings.hideChapters ?? true,
+        deleteUncachedProbe: settings.deleteUncachedProbe ?? true,
       });
       setServices(svcRes.services || []);
     } catch {
@@ -327,6 +331,7 @@ export function SetupPage() {
           hideUncachedTorrents: form.hideUncachedTorrents,
           dedupVolumes: form.dedupVolumes,
           hideChapters: form.hideChapters,
+          deleteUncachedProbe: form.deleteUncachedProbe,
           setupCompleted: true,
         }),
       });
@@ -444,7 +449,7 @@ export function SetupPage() {
                 >
                   {isCompleted ? <Check className="h-3.5 w-3.5" /> : <Icon className="h-3.5 w-3.5" />}
                 </span>
-                <span className="hidden truncate text-xs font-medium sm:inline">{s.label}</span>
+                <span className="hidden text-xs font-medium leading-tight sm:inline">{s.label}</span>
               </button>
             );
           })}
@@ -684,6 +689,14 @@ export function SetupPage() {
                         </p>
                       </div>
                       {form.defaultUncachedPolicy === "hide" && <OnDemandHideWarning />}
+                      {form.defaultUncachedPolicy === "p2p" && (
+                        <DeleteUncachedProbeToggle
+                          checked={form.deleteUncachedProbe}
+                          onToggle={() =>
+                            setForm({ ...form, deleteUncachedProbe: !form.deleteUncachedProbe })
+                          }
+                        />
+                      )}
                       <div className="space-y-2.5">
                         {probeServices.map(renderDebridServiceCard)}
                       </div>

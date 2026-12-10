@@ -336,7 +336,11 @@ func (e *Engine) resolveArchive(ctx context.Context, releaseToken, uncachedOverr
 		isCached := checkErr == nil && cachedMap[payload.InfoHash]
 		shouldTryDebrid := isCached || e.debrid.HasProbeProvider() || policy == config.UncachedPolicyDebrid
 		if shouldTryDebrid {
-			res, resErr := e.debrid.ResolveOrQueueFile(graceCtx, magnet, payload.InfoHash, filePath, policy == config.UncachedPolicyDebrid)
+			probeCtx := graceCtx
+			if policy == config.UncachedPolicyP2P && !cfg.DeleteUncachedProbe {
+				probeCtx = debrid.WithKeepUncachedProbe(graceCtx)
+			}
+			res, resErr := e.debrid.ResolveOrQueueFile(probeCtx, magnet, payload.InfoHash, filePath, policy == config.UncachedPolicyDebrid)
 			if resErr != nil {
 				if errors.Is(resErr, debrid.ErrNotCached) {
 					logger.DebugContext(ctx, "release not cached on debrid providers", "title", displayTitle, "infoHash", payload.InfoHash, "policy", policy)
@@ -356,14 +360,34 @@ func (e *Engine) resolveArchive(ctx context.Context, releaseToken, uncachedOverr
 					_ = e.store.RecordDebridDownload(ctx, payload.InfoHash, time.Now().UTC())
 				}
 				if !res.Ready {
-					logger.InfoContext(ctx, "stream queued on debrid, serving placeholder", "title", displayTitle, "provider", providerName, "infoHash", payload.InfoHash, "state", res.State, "progress", res.Progress)
+					if policy == config.UncachedPolicyP2P {
+						logger.InfoContext(ctx, "probe kept uncached torrent queued on debrid, falling back to p2p", "title", displayTitle, "provider", providerName, "infoHash", payload.InfoHash, "state", res.State, "progress", res.Progress)
+					} else {
+						logger.InfoContext(ctx, "stream queued on debrid, serving placeholder", "title", displayTitle, "provider", providerName, "infoHash", payload.InfoHash, "state", res.State, "progress", res.Progress)
+						return resolvedArchive{
+							status: placeholder.Status{
+								Provider: providerName,
+								Title:    displayTitle,
+								State:    res.State,
+								Progress: res.Progress,
+							},
+							canonicalToken: canonicalToken,
+							payload:        payload,
+							hasNonce:       hasNonce,
+							provider:       providerName,
+							displayTitle:   displayTitle,
+						}, nil
+					}
+				} else {
+					arc, openErr := e.openDebridURL(ctx, payload.InfoHash, filePath, res.URL)
+					if openErr != nil {
+						logger.WarnContext(ctx, "failed to open debrid archive", "title", displayTitle, "provider", providerName, "infoHash", payload.InfoHash, "err", openErr)
+						return resolvedArchive{}, openErr
+					}
+					logger.InfoContext(ctx, "stream resolved via debrid", "title", displayTitle, "provider", providerName, "infoHash", payload.InfoHash, "fileIndex", payload.FileIndex)
+					e.archives.Put(canonicalToken, arc)
 					return resolvedArchive{
-						status: placeholder.Status{
-							Provider: providerName,
-							Title:    displayTitle,
-							State:    res.State,
-							Progress: res.Progress,
-						},
+						arc:            arc,
 						canonicalToken: canonicalToken,
 						payload:        payload,
 						hasNonce:       hasNonce,
@@ -371,21 +395,6 @@ func (e *Engine) resolveArchive(ctx context.Context, releaseToken, uncachedOverr
 						displayTitle:   displayTitle,
 					}, nil
 				}
-				arc, openErr := e.openDebridURL(ctx, payload.InfoHash, filePath, res.URL)
-				if openErr != nil {
-					logger.WarnContext(ctx, "failed to open debrid archive", "title", displayTitle, "provider", providerName, "infoHash", payload.InfoHash, "err", openErr)
-					return resolvedArchive{}, openErr
-				}
-				logger.InfoContext(ctx, "stream resolved via debrid", "title", displayTitle, "provider", providerName, "infoHash", payload.InfoHash, "fileIndex", payload.FileIndex)
-				e.archives.Put(canonicalToken, arc)
-				return resolvedArchive{
-					arc:            arc,
-					canonicalToken: canonicalToken,
-					payload:        payload,
-					hasNonce:       hasNonce,
-					provider:       providerName,
-					displayTitle:   displayTitle,
-				}, nil
 			}
 		}
 	} else if policy == config.UncachedPolicyDebrid {

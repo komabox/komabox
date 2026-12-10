@@ -254,6 +254,8 @@ type stubStreamDebridClient struct {
 	cdnURL             string
 	resolveErr         error
 	resolveCalls       int
+	lastAllowUncached  bool
+	uncachedMode       bool
 }
 
 func (s *stubStreamDebridClient) Name() string  { return "stub" }
@@ -276,10 +278,22 @@ func (s *stubStreamDebridClient) CheckCached(_ context.Context, hashes []string)
 func (s *stubStreamDebridClient) ListUserTorrents(_ context.Context) ([]debrid.UserTorrent, error) {
 	return nil, nil
 }
-func (s *stubStreamDebridClient) ResolveOrQueueFile(_ context.Context, _, _, _ string, _ bool) (debrid.ResolveResult, error) {
+func (s *stubStreamDebridClient) ResolveOrQueueFile(_ context.Context, _, _, _ string, allowUncached bool) (debrid.ResolveResult, error) {
 	s.resolveCalls++
+	s.lastAllowUncached = allowUncached
 	if s.resolveErr != nil {
 		return debrid.ResolveResult{}, s.resolveErr
+	}
+	if s.uncachedMode {
+		if !allowUncached {
+			return debrid.ResolveResult{}, debrid.ErrNotCached
+		}
+		return debrid.ResolveResult{
+			Provider: "stub",
+			Ready:    false,
+			State:    "downloading",
+			Progress: 0.1,
+		}, nil
 	}
 	return debrid.ResolveResult{
 		Provider: "stub",
@@ -513,5 +527,75 @@ func TestStreamEngineProbeProviderOnPlay(t *testing.T) {
 	})
 	if _, err := eng.GetPages(context.Background(), tokUncached, "hide"); err == nil {
 		t.Fatalf("expected error when probe returns ErrNotCached under hide policy")
+	}
+}
+
+func TestStreamEngineProbeRetentionToggle(t *testing.T) {
+	tmp := t.TempDir()
+	st, err := store.Open(filepath.Join(tmp, "probe-retention.db"))
+	if err != nil {
+		t.Fatalf("Open store failed: %v", err)
+	}
+	defer st.Close()
+
+	probeDisabled := false
+	debClient := &stubStreamDebridClient{
+		supportsCacheCheck: &probeDisabled,
+		uncachedMode:       true,
+	}
+
+	// 1. Default (DeleteUncachedProbe=true) under p2p policy: probes with allowUncached=false (deletes probe)
+	// and falls through to P2P without recording a debrid download.
+	cfg := config.Load()
+	cfg.DataDir = tmp
+	cfg.DefaultUncachedPolicy = config.UncachedPolicyP2P
+	if !cfg.DeleteUncachedProbe {
+		t.Fatalf("expected DeleteUncachedProbe default true")
+	}
+	eng := NewEngine(cfg, st, debrid.NewManager(debClient, st), nil, &http.Client{})
+	defer eng.Close()
+
+	hDelete := "8888888888888888888888888888888888888888"
+	tokDelete, _ := catalog.EncodeReleaseToken(catalog.ReleaseTokenPayload{
+		InfoHash:  hDelete,
+		FileIndex: 0,
+		Torrent:   "Sample Series Vol. 01",
+	})
+	if _, err := eng.GetPages(context.Background(), tokDelete, "p2p"); err == nil || !strings.Contains(err.Error(), "p2p engine is not available") {
+		t.Fatalf("expected fallthrough to p2p after deleting probe, got err=%v", err)
+	}
+	if debClient.lastAllowUncached {
+		t.Fatalf("expected allowUncached=false when DeleteUncachedProbe=true")
+	}
+	hashes, err := st.ListDebridDownloadHashes(context.Background())
+	if err != nil {
+		t.Fatalf("ListDebridDownloadHashes: %v", err)
+	}
+	if _, ok := hashes[hDelete]; ok {
+		t.Fatalf("expected deleted probe hash %s not to be recorded in debrid downloads", hDelete)
+	}
+
+	// 2. With DeleteUncachedProbe=false under p2p policy: keeps probe queued on debrid,
+	// records it in debrid_downloads, and falls through to P2P (here p2p=nil error, not debrid placeholder).
+	cfg.DeleteUncachedProbe = false
+	eng.UpdateConfig(cfg)
+	hKeep := "7777777777777777777777777777777777777777"
+	tokKeep, _ := catalog.EncodeReleaseToken(catalog.ReleaseTokenPayload{
+		InfoHash:  hKeep,
+		FileIndex: 0,
+		Torrent:   "Sample Series Vol. 02",
+	})
+	if _, err := eng.GetPages(context.Background(), tokKeep, "p2p"); err == nil || !strings.Contains(err.Error(), "p2p engine is not available") {
+		t.Fatalf("expected fallthrough to p2p after keeping probe queued, got err=%v", err)
+	}
+	if !debClient.lastAllowUncached {
+		t.Fatalf("expected allowUncached=true when DeleteUncachedProbe=false")
+	}
+	hashes, err = st.ListDebridDownloadHashes(context.Background())
+	if err != nil {
+		t.Fatalf("ListDebridDownloadHashes: %v", err)
+	}
+	if _, ok := hashes[hKeep]; !ok {
+		t.Fatalf("expected kept probe hash %s to be recorded in debrid downloads", hKeep)
 	}
 }

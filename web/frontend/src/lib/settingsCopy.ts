@@ -89,6 +89,11 @@ export const SETTINGS_COPY = {
   debridProbeGroup: {
     title: "On-Demand Probe Providers",
     description:
-      "These providers do not offer a bulk cache-check API. Releases appear as P2P while browsing; when you open one, Komabox probes the provider and streams immediately if cached, or follows your Uncached Policy if not (P2P fallback: deletes the probe and uses P2P, Debrid-Only mode: keeps it queued on the provider).",
+      "No bulk cache-check API available. Komabox directly streams the file when you open a release, streaming immediately if cached or follow your Uncached Policy.",
+    deleteUncachedProbe: {
+      label: "Delete uncached torrent",
+      description:
+        "If the file is uncached in the debrid, delete the file from your Debrid account immediately as the file will be downloaded locally via P2P.",
+    },
   },
 } as const;

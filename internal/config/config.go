@@ -80,6 +80,7 @@ type Config struct {
 	HideChapters          bool
 	SeriesAdminMode       string
 	SetupCompleted        bool
+	DeleteUncachedProbe   bool
 	LogLevel              string
 	LogFormat             string
 	LogColor              string
@@ -108,6 +109,7 @@ type RuntimeOverrides struct {
 	HideChapters          *bool    `json:"hideChapters,omitempty"`
 	SeriesAdminMode       *string  `json:"seriesAdminMode,omitempty"`
 	SetupCompleted        *bool    `json:"setupCompleted,omitempty"`
+	DeleteUncachedProbe   *bool    `json:"deleteUncachedProbe,omitempty"`
 	LogLevel              *string  `json:"logLevel,omitempty"`
 	LogFormat             *string  `json:"logFormat,omitempty"`
 }
@@ -165,6 +167,7 @@ func Load() Config {
 		DedupVolumes:          true,
 		HideChapters:          true,
 		SeriesAdminMode:       SeriesAdminModeShow,
+		DeleteUncachedProbe:   true,
 		LogLevel:              logging.NormalizeLevel(os.Getenv("KOMABOX_LOG_LEVEL")),
 		LogFormat:             logging.NormalizeFormat(os.Getenv("KOMABOX_LOG_FORMAT")),
 		LogColor:              envOrDefault("KOMABOX_LOG_COLOR", "auto"),
@@ -340,6 +343,9 @@ func (c Config) ApplySettings(settings map[string]json.RawMessage) Config {
 	} else if c.NyaaURL != "" {
 		// Existing installations with a configured indexer URL are treated as already set up.
 		c.SetupCompleted = true
+	}
+	if v, ok := decodeSetting[bool](settings, "delete_uncached_probe"); ok {
+		c.DeleteUncachedProbe = v
 	}
 	if v, ok := decodeSetting[string](settings, "log_level"); ok && strings.TrimSpace(v) != "" {
 		c.LogLevel = logging.NormalizeLevel(v)

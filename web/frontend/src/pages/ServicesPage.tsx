@@ -14,6 +14,7 @@ import {
   Settings2,
   Trash2,
 } from "lucide-react";
+import { DeleteUncachedProbeToggle } from "../components/DeleteUncachedProbeToggle";
 import { OnDemandHideWarning } from "../components/OnDemandHideWarning";
 import {
   UntestedProviderBadge,
@@ -28,6 +29,8 @@ export function ServicesPage() {
   const { refreshOverview, notify, confirm } = useApp();
   const [services, setServices] = useState<DebridServiceView[]>([]);
   const [defaultUncachedPolicy, setDefaultUncachedPolicy] = useState<string>("p2p");
+  const [deleteUncachedProbe, setDeleteUncachedProbe] = useState<boolean>(true);
+  const [savingProbePolicy, setSavingProbePolicy] = useState<boolean>(false);
   const [loading, setLoading] = useState(true);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<Record<string, Record<string, string>>>({});
@@ -45,6 +48,9 @@ export function ServicesPage() {
       setServices(res.services || []);
       if (settings?.defaultUncachedPolicy) {
         setDefaultUncachedPolicy(settings.defaultUncachedPolicy);
+      }
+      if (typeof settings?.deleteUncachedProbe === "boolean") {
+        setDeleteUncachedProbe(settings.deleteUncachedProbe);
       }
     } catch (err) {
       notify(err instanceof Error ? err.message : "Failed to load services", "error");
@@ -75,6 +81,28 @@ export function ServicesPage() {
       delete next[serviceId];
       return next;
     });
+  };
+
+  const handleToggleDeleteUncachedProbe = async () => {
+    const next = !deleteUncachedProbe;
+    setSavingProbePolicy(true);
+    try {
+      await apiJSON("/admin/api/settings", {
+        method: "PUT",
+        body: JSON.stringify({ deleteUncachedProbe: next }),
+      });
+      setDeleteUncachedProbe(next);
+      notify(
+        next
+          ? "Uncached probes will be deleted on P2P fallback"
+          : "Uncached probes will stay queued on Debrid",
+        "success",
+      );
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Failed to update setting", "error");
+    } finally {
+      setSavingProbePolicy(false);
+    }
   };
 
   const handleToggleEnabled = async (service: DebridServiceView) => {
@@ -539,6 +567,14 @@ export function ServicesPage() {
               </div>
 
               {defaultUncachedPolicy === "hide" && <OnDemandHideWarning />}
+
+              {defaultUncachedPolicy === "p2p" && (
+                <DeleteUncachedProbeToggle
+                  checked={deleteUncachedProbe}
+                  disabled={savingProbePolicy}
+                  onToggle={() => void handleToggleDeleteUncachedProbe()}
+                />
+              )}
 
               <div className="space-y-3">
                 {probeServices.map((service, idx) =>

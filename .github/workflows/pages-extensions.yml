@@ -96,9 +96,29 @@ jobs:
           path: repo/paperback
           if-no-files-found: error
 
+  build-paperback-08:
+    name: Build Paperback 0.8 Extension
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Build Paperback 0.8 bundle & repo
+        run: |
+          mkdir -p repo/paperback-08
+          docker compose --profile paperback-08 run --rm --build paperback-08-builder
+          sudo chmod -R a+rX repo/paperback-08
+
+      - name: Upload Paperback 0.8 artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: repo-paperback-08
+          path: repo/paperback-08
+          if-no-files-found: error
+
   prepare-site:
     name: Prepare GitHub Pages Site
-    needs: [build-mihon, build-aidoku, build-paperback]
+    needs: [build-mihon, build-aidoku, build-paperback, build-paperback-08]
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -125,6 +145,12 @@ jobs:
         with:
           name: repo-paperback
           path: _site/paperback
+
+      - name: Download Paperback 0.8 artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: repo-paperback-08
+          path: _site/paperback-08
 
       - name: Finalize static site
         env:

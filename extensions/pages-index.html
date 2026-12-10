@@ -122,6 +122,13 @@
       </div>
       <a id="paperback-btn" class="btn btn-paperback" href="paperback://addRepo?displayName=Komabox&amp;url=https%3A%2F%2Fkomabox.github.io%2Fkomabox%2Fpaperback">Add to Paperback</a>
     </li>
+    <li>
+      <div class="info">
+        <span class="label">Paperback 0.8</span>
+        <code id="paperback-08-url">https://komabox.github.io/komabox/paperback-08/versioning.json</code>
+      </div>
+      <a id="paperback-08-btn" class="btn btn-paperback" href="paperback://addRepo?displayName=Komabox&amp;url=https%3A%2F%2Fkomabox.github.io%2Fkomabox%2Fpaperback-08">Add to Paperback</a>
+    </li>
   </ul>
   <script>
     if (window.location.protocol === "http:" || window.location.protocol === "https:") {
@@ -131,6 +138,7 @@
       const mihonUrl = `${base}/mihon/index.min.json`;
       const aidokuUrl = `${base}/aidoku/index.json`;
       const paperbackBase = `${base}/paperback`;
+      const paperback08Base = `${base}/paperback-08`;
 
       document.getElementById("mihon-url").textContent = mihonUrl;
       document.getElementById("mihon-btn").href =
@@ -142,6 +150,10 @@
       document.getElementById("paperback-url").textContent = `${paperbackBase}/versioning.json`;
       document.getElementById("paperback-btn").href =
         `paperback://addRepo?displayName=Komabox&url=${encodeURIComponent(paperbackBase)}`;
+
+      document.getElementById("paperback-08-url").textContent = `${paperback08Base}/versioning.json`;
+      document.getElementById("paperback-08-btn").href =
+        `paperback://addRepo?displayName=Komabox&url=${encodeURIComponent(paperback08Base)}`;
     }
   </script>
 </body>

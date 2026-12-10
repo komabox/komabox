@@ -14,7 +14,7 @@ import (
 func (s *Server) handleRepoFile(w http.ResponseWriter, r *http.Request) {
 	clientName := strings.TrimSpace(r.PathValue("client"))
 	switch clientName {
-	case "mihon", "aidoku", "paperback":
+	case "mihon", "aidoku", "paperback", "paperback-08":
 	default:
 		http.NotFound(w, r)
 		return
@@ -27,7 +27,7 @@ func (s *Server) handleRepoFile(w http.ResponseWriter, r *http.Request) {
 			rel = "index.min.json"
 		case "aidoku":
 			rel = "index.json"
-		case "paperback":
+		case "paperback", "paperback-08":
 			rel = "versioning.json"
 		}
 	}

@@ -1,0 +1,18 @@
+{
+  "name": "komabox-paperback-08",
+  "repositoryName": "Komabox (Paperback 0.8)",
+  "description": "Self-hosted P2P and Debrid manga streaming server for Paperback 0.8",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "build": "paperback bundle",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@paperback/types": "0.8.7"
+  },
+  "devDependencies": {
+    "@paperback/toolchain": "0.8.7",
+    "typescript": "^5.7.0"
+  }
+}

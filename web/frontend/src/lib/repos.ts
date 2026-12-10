@@ -14,7 +14,9 @@ export function formatRepoLabel(name: string): string {
     case "mihon":
       return "Mihon";
     case "paperback":
-      return "Paperback";
+      return "Paperback 0.9";
+    case "paperback-08":
+      return "Paperback 0.8";
     default:
       return name ? name.charAt(0).toUpperCase() + name.slice(1) : name;
   }
@@ -34,7 +36,8 @@ export function getRepoDirectAdd(name: string, url: string): DirectAddConfig | n
         href: `mihon://extension-store?url=${encodeURIComponent(url)}`,
         className: "border-[#0358A0] bg-[#0358A0] text-white hover:bg-[#0358A0]/90",
       };
-    case "paperback": {
+    case "paperback":
+    case "paperback-08": {
       const repoBaseUrl = url.replace(/\/versioning\.json$/, "");
       return {
         label: "Add to Paperback",

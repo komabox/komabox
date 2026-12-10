@@ -13,5 +13,20 @@ services:
       - ../repo/paperback:/out
       - paperback-npm-cache:/root/.npm
 
+  paperback-08-builder:
+    build:
+      context: ../extensions/paperback-08
+      dockerfile: Dockerfile
+    image: komabox-paperback-08-builder:latest
+    profiles: ["paperback", "paperback-08", "all"]
+    restart: "no"
+    environment:
+      EXTENSION_DEFAULT_URL: ${EXTENSION_DEFAULT_URL:-}
+    volumes:
+      - ../extensions/paperback-08:/workspace:ro
+      - ../repo/paperback-08:/out
+      - paperback-08-npm-cache:/root/.npm
+
 volumes:
   paperback-npm-cache:
+  paperback-08-npm-cache:

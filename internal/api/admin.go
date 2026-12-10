@@ -72,9 +72,10 @@ const publicRepoBaseURL = "https://komabox.github.io/komabox"
 
 // repoIndexFiles maps each client to its repo index file name.
 var repoIndexFiles = map[string]string{
-	"mihon":     "index.min.json",
-	"aidoku":    "index.json",
-	"paperback": "versioning.json",
+	"mihon":        "index.min.json",
+	"aidoku":       "index.json",
+	"paperback":    "versioning.json",
+	"paperback-08": "versioning.json",
 }
 
 // repoURLs returns the repository URL for each client. A client uses the

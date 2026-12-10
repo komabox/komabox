@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
+  AlertCircle,
   ArrowLeft,
   ArrowRight,
   Check,
@@ -16,6 +17,7 @@ import {
   Filter,
   Globe,
   KeyRound,
+  Loader2,
   Save,
   Sparkles,
 } from "lucide-react";
@@ -37,7 +39,7 @@ import {
   UNCACHED_POLICY_LABELS,
   UNCACHED_POLICY_OPTIONS,
 } from "../lib/settingsCopy";
-import type { AdminSettings, DebridServiceView, ServicesResponse } from "../types/api";
+import type { AdminSettings, DebridServiceView, ServicesResponse, ServiceTestResult } from "../types/api";
 
 interface SetupForm {
   nyaaUrl: string;
@@ -83,6 +85,8 @@ export function SetupPage() {
   const [serviceDrafts, setServiceDrafts] = useState<Record<string, Record<string, string>>>({});
   const [visibleSecrets, setVisibleSecrets] = useState<Record<string, boolean>>({});
   const [busyServiceId, setBusyServiceId] = useState<string | null>(null);
+  const [testingServiceId, setTestingServiceId] = useState<string | null>(null);
+  const [serviceTests, setServiceTests] = useState<Record<string, ServiceTestResult | undefined>>({});
   const [untestedDialogService, setUntestedDialogService] = useState<DebridServiceView | null>(null);
 
   const loadInitialData = useCallback(async () => {
@@ -215,6 +219,35 @@ export function SetupPage() {
               );
             })}
 
+            {serviceTests[svc.id] && (
+              <div
+                className={`flex items-start gap-1.5 rounded-lg border px-2.5 py-2 text-xs ${
+                  serviceTests[svc.id]?.ok
+                    ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
+                    : "border-red-500/30 bg-red-500/10 text-red-300"
+                }`}
+              >
+                {serviceTests[svc.id]?.ok ? (
+                  <>
+                    <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                    <span>
+                      API verified
+                      {typeof serviceTests[svc.id]?.latencyMs === "number"
+                        ? ` (${serviceTests[svc.id]?.latencyMs} ms)`
+                        : ""}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                    <span className="break-words">
+                      {serviceTests[svc.id]?.error || "Verification failed"}
+                    </span>
+                  </>
+                )}
+              </div>
+            )}
+
             <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
               {svc.keyUrl ? (
                 <a
@@ -228,14 +261,36 @@ export function SetupPage() {
               ) : (
                 <span />
               )}
-              <button
-                type="submit"
-                disabled={busy}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-brand-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-brand-500 disabled:opacity-60"
-              >
-                <Save className="h-3.5 w-3.5" />
-                {busy ? "Saving..." : "Save & Enable"}
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={
+                    testingServiceId === svc.id ||
+                    busy ||
+                    (!svc.configured &&
+                      !Object.values(draft).some((v) => v.trim() !== ""))
+                  }
+                  onClick={() => void handleVerifyService(svc)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-700 bg-neutral-800 px-3 py-1.5 text-xs font-medium text-neutral-200 hover:border-neutral-500 disabled:opacity-50"
+                >
+                  {testingServiceId === svc.id ? (
+                    <>
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      Checking...
+                    </>
+                  ) : (
+                    "Verify"
+                  )}
+                </button>
+                <button
+                  type="submit"
+                  disabled={busy}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-brand-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-brand-500 disabled:opacity-60"
+                >
+                  <Save className="h-3.5 w-3.5" />
+                  {busy ? "Saving..." : "Save & Enable"}
+                </button>
+              </div>
             </div>
           </form>
         )}
@@ -251,6 +306,62 @@ export function SetupPage() {
         [fieldKey]: value,
       },
     }));
+    setServiceTests((prev) => {
+      if (!prev[serviceId]) return prev;
+      const next = { ...prev };
+      delete next[serviceId];
+      return next;
+    });
+  };
+
+  const handleVerifyService = async (service: DebridServiceView) => {
+    const draft = serviceDrafts[service.id] || {};
+    const credentials: Record<string, string> = {};
+    for (const field of service.fields) {
+      const raw = draft[field.key];
+      if (typeof raw === "string" && raw.trim() !== "") {
+        credentials[field.key] = raw.trim();
+      }
+    }
+    if (!service.configured && Object.keys(credentials).length === 0) {
+      setServiceTests((prev) => ({
+        ...prev,
+        [service.id]: {
+          ok: false,
+          provider: service.id,
+          error: `Enter ${service.name} credentials first`,
+        },
+      }));
+      return;
+    }
+
+    setTestingServiceId(service.id);
+    setServiceTests((prev) => {
+      const next = { ...prev };
+      delete next[service.id];
+      return next;
+    });
+    try {
+      const res = await apiJSON<ServiceTestResult>(
+        `/admin/api/services/${encodeURIComponent(service.id)}/test`,
+        {
+          method: "POST",
+          body: JSON.stringify({ credentials }),
+        },
+      );
+      setServiceTests((prev) => ({ ...prev, [service.id]: res }));
+    } catch (err) {
+      setServiceTests((prev) => ({
+        ...prev,
+        [service.id]: {
+          ok: false,
+          provider: service.id,
+          error: err instanceof Error ? err.message : "Verification failed",
+        },
+      }));
+    } finally {
+      setTestingServiceId(null);
+    }
   };
 
   const handleSaveService = async (e: React.FormEvent, service: DebridServiceView) => {

@@ -280,6 +280,13 @@ export interface ServicesResponse {
   services: DebridServiceView[];
 }
 
+export interface ServiceTestResult {
+  ok: boolean;
+  provider: string;
+  latencyMs?: number;
+  error?: string;
+}
+
 export interface IndexerTorrentItem {
   nyaaId: number;
   infoHash: string;

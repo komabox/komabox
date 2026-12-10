@@ -3,13 +3,16 @@
 
 import { useCallback, useEffect, useState } from "react";
 import {
+  AlertCircle,
   ArrowDown,
   ArrowUp,
+  CheckCircle2,
   ChevronDown,
   Cloud,
   ExternalLink,
   Eye,
   EyeOff,
+  Loader2,
   Save,
   Settings2,
   Trash2,
@@ -23,7 +26,7 @@ import {
 import { useApp } from "../context/AppContext";
 import { apiJSON } from "../lib/api";
 import { SETTINGS_COPY } from "../lib/settingsCopy";
-import type { AdminSettings, DebridServiceView, ServicesResponse } from "../types/api";
+import type { AdminSettings, DebridServiceView, ServicesResponse, ServiceTestResult } from "../types/api";
 
 export function ServicesPage() {
   const { refreshOverview, notify, confirm } = useApp();
@@ -37,6 +40,8 @@ export function ServicesPage() {
   const [visibleSecrets, setVisibleSecrets] = useState<Record<string, boolean>>({});
   const [failedLogos, setFailedLogos] = useState<Record<string, boolean>>({});
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [testingId, setTestingId] = useState<string | null>(null);
+  const [testResults, setTestResults] = useState<Record<string, ServiceTestResult | undefined>>({});
   const [untestedDialogService, setUntestedDialogService] = useState<DebridServiceView | null>(null);
 
   const loadServices = useCallback(async () => {
@@ -73,6 +78,62 @@ export function ServicesPage() {
         [fieldKey]: value,
       },
     }));
+    setTestResults((prev) => {
+      if (!prev[serviceId]) return prev;
+      const next = { ...prev };
+      delete next[serviceId];
+      return next;
+    });
+  };
+
+  const handleVerifyService = async (service: DebridServiceView) => {
+    const serviceDraft = drafts[service.id] || {};
+    const credentials: Record<string, string> = {};
+    for (const field of service.fields) {
+      const raw = serviceDraft[field.key];
+      if (typeof raw === "string" && raw.trim() !== "") {
+        credentials[field.key] = raw.trim();
+      }
+    }
+    if (!service.configured && Object.keys(credentials).length === 0) {
+      setTestResults((prev) => ({
+        ...prev,
+        [service.id]: {
+          ok: false,
+          provider: service.id,
+          error: `Enter ${service.name} credentials first`,
+        },
+      }));
+      return;
+    }
+
+    setTestingId(service.id);
+    setTestResults((prev) => {
+      const next = { ...prev };
+      delete next[service.id];
+      return next;
+    });
+    try {
+      const res = await apiJSON<ServiceTestResult>(
+        `/admin/api/services/${encodeURIComponent(service.id)}/test`,
+        {
+          method: "POST",
+          body: JSON.stringify({ credentials }),
+        },
+      );
+      setTestResults((prev) => ({ ...prev, [service.id]: res }));
+    } catch (err) {
+      setTestResults((prev) => ({
+        ...prev,
+        [service.id]: {
+          ok: false,
+          provider: service.id,
+          error: err instanceof Error ? err.message : "Verification failed",
+        },
+      }));
+    } finally {
+      setTestingId(null);
+    }
   };
 
   const clearDraft = (serviceId: string) => {
@@ -459,6 +520,35 @@ export function ServicesPage() {
                 );
               })}
 
+              {testResults[service.id] && (
+                <div
+                  className={`flex items-start gap-1.5 rounded-lg border px-2.5 py-2 text-xs ${
+                    testResults[service.id]?.ok
+                      ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
+                      : "border-red-500/30 bg-red-500/10 text-red-300"
+                  }`}
+                >
+                  {testResults[service.id]?.ok ? (
+                    <>
+                      <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                      <span>
+                        API verified
+                        {typeof testResults[service.id]?.latencyMs === "number"
+                          ? ` (${testResults[service.id]?.latencyMs} ms)`
+                          : ""}
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                      <span className="break-words">
+                        {testResults[service.id]?.error || "Verification failed"}
+                      </span>
+                    </>
+                  )}
+                </div>
+              )}
+
               <p className="text-[11px] text-neutral-500">
                 Stored in SQLite runtime settings and hot-reloaded immediately without restarting Komabox.
               </p>
@@ -479,6 +569,26 @@ export function ServicesPage() {
                 )}
               </div>
               <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={
+                    testingId === service.id ||
+                    isBusy ||
+                    (!service.configured &&
+                      !Object.values(drafts[service.id] || {}).some((v) => v.trim() !== ""))
+                  }
+                  onClick={() => void handleVerifyService(service)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-700 bg-neutral-800 px-3 py-1.5 text-xs font-medium text-neutral-200 hover:border-neutral-500 disabled:opacity-50"
+                >
+                  {testingId === service.id ? (
+                    <>
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      Checking...
+                    </>
+                  ) : (
+                    "Verify"
+                  )}
+                </button>
                 <button
                   type="button"
                   onClick={() => {

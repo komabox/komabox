@@ -1313,3 +1313,75 @@ func TestAdminTestIndexerEndpoint(t *testing.T) {
 		t.Fatalf("expected failure for invalid URL, got %+v", invalidRes)
 	}
 }
+
+func TestAdminTestServiceEndpoint(t *testing.T) {
+	httpClient := &http.Client{
+		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			if req.Header.Get("Authorization") == "Bearer good-tb-key" {
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": []string{"application/json"}},
+					Body:       io.NopCloser(strings.NewReader(`{"success":true,"data":[]}`)),
+				}, nil
+			}
+			return &http.Response{
+				StatusCode: http.StatusUnauthorized,
+				Header:     http.Header{"Content-Type": []string{"application/json"}},
+				Body:       io.NopCloser(strings.NewReader(`{"success":false,"detail":"invalid api key"}`)),
+			}, nil
+		}),
+	}
+
+	router := NewRouterWithDeps(Dependencies{
+		Config:     config.Load(),
+		HTTPClient: httpClient,
+	})
+
+	callTest := func(provider string, body string) struct {
+		OK       bool   `json:"ok"`
+		Provider string `json:"provider"`
+		Error    string `json:"error"`
+	} {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "/admin/api/services/"+provider+"/test", strings.NewReader(body))
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("expected 200 on POST /admin/api/services/%s/test, got %d body=%s", provider, rec.Code, rec.Body.String())
+		}
+		var out struct {
+			OK       bool   `json:"ok"`
+			Provider string `json:"provider"`
+			Error    string `json:"error"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			t.Fatalf("unmarshal response: %v", err)
+		}
+		return out
+	}
+
+	// 1. Missing credentials returns ok:false cleanly.
+	missing := callTest("torbox", `{}`)
+	if missing.OK || missing.Error == "" {
+		t.Fatalf("expected failure when credentials missing, got %+v", missing)
+	}
+
+	// 2. Valid draft key returns ok:true.
+	okRes := callTest("torbox", `{"credentials":{"apiKey":"good-tb-key"}}`)
+	if !okRes.OK || okRes.Provider != "torbox" {
+		t.Fatalf("expected ok result for valid TorBox key, got %+v", okRes)
+	}
+
+	// 3. Invalid draft key returns ok:false with upstream error.
+	badRes := callTest("torbox", `{"credentials":{"apiKey":"bad-tb-key"}}`)
+	if badRes.OK || badRes.Error == "" {
+		t.Fatalf("expected failure for invalid TorBox key, got %+v", badRes)
+	}
+
+	// 4. Unknown provider returns 404.
+	rec404 := httptest.NewRecorder()
+	router.ServeHTTP(rec404, httptest.NewRequest(http.MethodPost, "/admin/api/services/unknown/test", strings.NewReader(`{}`)))
+	if rec404.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 for unknown provider, got %d", rec404.Code)
+	}
+}

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -1195,6 +1196,88 @@ func (s *Server) handleAdminUpdateService(w http.ResponseWriter, r *http.Request
 	adminLogger.InfoContext(r.Context(), "admin updated debrid service", "provider", id, "activeProviders", s.debridProviderNames())
 	writeJSON(w, http.StatusOK, map[string]any{
 		"services": s.buildServiceViews(updatedCfg),
+	})
+}
+
+func (s *Server) handleAdminTestService(w http.ResponseWriter, r *http.Request) {
+	id := strings.ToLower(strings.TrimSpace(r.PathValue("id")))
+	spec, ok := debrid.GetProvider(id)
+	if !ok {
+		writeError(w, http.StatusNotFound, "unknown debrid provider")
+		return
+	}
+
+	var body struct {
+		Credentials map[string]string `json:"credentials,omitempty"`
+	}
+	if r.Body != nil {
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil && !errors.Is(err, io.EOF) {
+			writeError(w, http.StatusBadRequest, "invalid json body")
+			return
+		}
+	}
+
+	allowedFields := make(map[string]struct{}, len(spec.Metadata.Fields))
+	for _, f := range spec.Metadata.Fields {
+		allowedFields[f.Key] = struct{}{}
+	}
+
+	cfg := s.getConfig()
+	mergedCreds := make(map[string]string)
+	for _, svc := range buildOrderedServicesConfig(cfg) {
+		if svc.ID == id {
+			for k, v := range svc.Credentials {
+				if trimmed := strings.TrimSpace(v); trimmed != "" {
+					mergedCreds[k] = trimmed
+				}
+			}
+			break
+		}
+	}
+	for k, v := range body.Credentials {
+		if _, allowed := allowedFields[k]; !allowed {
+			continue
+		}
+		if trimmed := strings.TrimSpace(v); trimmed != "" {
+			mergedCreds[k] = trimmed
+		}
+	}
+
+	client := spec.Build(cfg, config.DebridServiceConfig{
+		ID:          id,
+		Enabled:     true,
+		Credentials: mergedCreds,
+	}, s.http)
+	if client == nil {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":       false,
+			"provider": id,
+			"error":    "API credentials are required",
+		})
+		return
+	}
+
+	testCtx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+
+	start := time.Now()
+	_, err := client.ListUserTorrents(testCtx)
+	latencyMs := time.Since(start).Milliseconds()
+
+	if err != nil {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":        false,
+			"provider":  id,
+			"latencyMs": latencyMs,
+			"error":     err.Error(),
+		})
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":        true,
+		"provider":  id,
+		"latencyMs": latencyMs,
 	})
 }
 

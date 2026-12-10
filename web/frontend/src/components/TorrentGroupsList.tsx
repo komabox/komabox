@@ -373,20 +373,21 @@ export function TorrentGroupsList({
           >
             <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
               <div className="min-w-0 flex-1 space-y-2">
-                <div className="flex flex-wrap items-start gap-2">
-                  <span className="break-words text-sm font-semibold text-neutral-100">
-                    {g.torrentTitle}
-                  </span>
+                <div className="break-words text-sm font-semibold text-neutral-100">
+                  {g.torrentTitle}
                   {showTorrentActions && g.nyaaId > 0 && nyaaBaseUrl && (
-                    <a
-                      href={`${nyaaBaseUrl}/view/${g.nyaaId}`}
-                      target="_blank"
-                      rel="noreferrer"
-                      title="Open on indexer"
-                      className="mt-0.5 inline-flex shrink-0 items-center text-neutral-500 hover:text-brand-400"
-                    >
-                      <ExternalLink className="h-3.5 w-3.5" />
-                    </a>
+                    <>
+                      {" "}
+                      <a
+                        href={`${nyaaBaseUrl}/view/${g.nyaaId}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        title="Open on indexer"
+                        className="ml-0.5 inline-flex align-middle text-neutral-500 hover:text-brand-400"
+                      >
+                        <ExternalLink className="h-3.5 w-3.5" />
+                      </a>
+                    </>
                   )}
                 </div>
 

@@ -514,20 +514,21 @@ export function IndexerPage() {
                 } ${item.disregarded ? "opacity-65" : ""}`}
               >
                 <div className="min-w-0 flex-1 space-y-1.5">
-                  <div className="flex flex-wrap items-start gap-2">
-                    <span className="break-words text-sm font-medium text-neutral-100">
-                      {item.title}
-                    </span>
+                  <div className="break-words text-sm font-medium text-neutral-100">
+                    {item.title}
                     {indexerBaseUrl && item.nyaaId > 0 && (
-                      <a
-                        href={`${indexerBaseUrl}/view/${item.nyaaId}`}
-                        target="_blank"
-                        rel="noreferrer"
-                        title="Open on indexer"
-                        className="mt-0.5 inline-flex shrink-0 items-center text-neutral-500 hover:text-brand-400"
-                      >
-                        <ExternalLink className="h-3.5 w-3.5" />
-                      </a>
+                      <>
+                        {" "}
+                        <a
+                          href={`${indexerBaseUrl}/view/${item.nyaaId}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          title="Open on indexer"
+                          className="ml-0.5 inline-flex align-middle text-neutral-500 hover:text-brand-400"
+                        >
+                          <ExternalLink className="h-3.5 w-3.5" />
+                        </a>
+                      </>
                     )}
                   </div>
 

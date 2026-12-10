@@ -11,18 +11,11 @@ services:
     image: komabox:latest
     container_name: komabox
     restart: unless-stopped
-    user: "${PUID:-65532}:${PGID:-65532}"
     ports:
-      - "${KOMABOX_PORT:-4511}:4511"
+      - "${KOMABOX_PORT:-4511}:${KOMABOX_PORT:-4511}"
     env_file:
       - path: .env
         required: false
-    environment:
-      KOMABOX_ADDR: ":4511"
-      KOMABOX_DATA_DIR: "/data"
-      KOMABOX_DB_PATH: "/data/komabox.db"
-      KOMABOX_TORRENT_DIR: "/torrents"
-      KOMABOX_REPO_DIR: "/repo"
     volumes:
       - ./data:/data
       - ./repo:/repo:ro

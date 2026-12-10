@@ -1,4 +1,4 @@
-FROM node:26-alpine AS web-builder
+FROM node:24-bookworm-slim AS web-builder
 
 WORKDIR /web/frontend
 RUN npm install -g pnpm

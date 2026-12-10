@@ -338,7 +338,7 @@ export function IndexerPage() {
         <div>
           <h2 className="text-xl font-bold text-neutral-100">Indexer Search</h2>
           <p className="text-xs text-neutral-400">
-            Direct 1:1 indexer pagination without series grouping or AniList overhead — import any torrent from any page into Komabox
+            Direct 1:1 indexer pagination, import any torrent from any page into Komabox
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">

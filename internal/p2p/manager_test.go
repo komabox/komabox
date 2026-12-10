@@ -818,3 +818,126 @@ func TestEventDrivenMaintenanceScheduling(t *testing.T) {
 		t.Fatalf("expected no timer after torrent completed, got delay=%v", delay)
 	}
 }
+
+func TestScanStoragePopulatesFilesForMatchedExternalFolder(t *testing.T) {
+	tmp := t.TempDir()
+	torrentDir := filepath.Join(tmp, "torrents")
+	if err := os.MkdirAll(torrentDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	st, err := store.Open(filepath.Join(tmp, "p2p-matched-folder.db"))
+	if err != nil {
+		t.Fatalf("Open store failed: %v", err)
+	}
+	defer st.Close()
+
+	ctx := context.Background()
+	infoHash := "f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1"
+	folderName := "Sample Series v01-v02"
+	if err := st.UpsertTorrents(ctx, []store.TorrentRecord{{
+		InfoHash: infoHash,
+		Title:    folderName,
+		Category: "3_1",
+	}}); err != nil {
+		t.Fatalf("UpsertTorrents failed: %v", err)
+	}
+
+	folderPath := filepath.Join(torrentDir, folderName)
+	if err := os.MkdirAll(folderPath, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeSampleCBZ(t, filepath.Join(folderPath, "Sample Series v01.cbz"))
+	writeSampleCBZ(t, filepath.Join(folderPath, "Sample Series v02.cbz"))
+
+	cfg := config.Load()
+	cfg.TorrentDir = torrentDir
+	cfg.DataDir = filepath.Join(tmp, "data")
+	mgr, err := NewManager(cfg, st, Options{DisableNetwork: true})
+	if err != nil {
+		t.Fatalf("NewManager failed: %v", err)
+	}
+	defer mgr.Close()
+
+	res, err := mgr.ScanStorage(ctx)
+	if err != nil {
+		t.Fatalf("ScanStorage failed: %v", err)
+	}
+	if res.AdoptedEntries != 1 {
+		t.Fatalf("expected 1 adopted entry, got %+v", res)
+	}
+
+	files := mgr.ListTorrentFiles(ctx, infoHash)
+	if len(files) != 2 {
+		t.Fatalf("expected 2 scanned files for matched external folder, got %d: %+v", len(files), files)
+	}
+	if files[0].ModTime <= 0 {
+		t.Fatalf("expected ModTime to be populated from disk, got %+v", files[0])
+	}
+	if avail := mgr.CheckReleaseAvailability(ctx, infoHash, 0, ""); avail.Availability != catalog.AvailLocal {
+		t.Fatalf("expected file 0 to be local, got %+v", avail)
+	}
+	if tor, err := st.GetTorrentByInfoHash(ctx, infoHash); err != nil || tor == nil || tor.PublishedAt <= 0 {
+		t.Fatalf("expected PublishedAt to be backfilled from folder modTime, got tor=%+v err=%v", tor, err)
+	}
+}
+
+func TestScanStorageBackfillsAlreadyAdoptedExternalEntry(t *testing.T) {
+	tmp := t.TempDir()
+	torrentDir := filepath.Join(tmp, "torrents")
+	if err := os.MkdirAll(torrentDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	st, err := store.Open(filepath.Join(tmp, "p2p-backfill.db"))
+	if err != nil {
+		t.Fatalf("Open store failed: %v", err)
+	}
+	defer st.Close()
+
+	ctx := context.Background()
+	infoHash := "f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2"
+	folderName := "Already Adopted Series"
+	folderPath := filepath.Join(torrentDir, folderName)
+	if err := os.MkdirAll(folderPath, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeSampleCBZ(t, filepath.Join(folderPath, "Already Adopted Series v01.cbz"))
+
+	if err := st.UpsertTorrents(ctx, []store.TorrentRecord{{
+		InfoHash:    infoHash,
+		Title:       folderName,
+		Category:    "3_1",
+		PublishedAt: 0,
+	}}); err != nil {
+		t.Fatalf("UpsertTorrents failed: %v", err)
+	}
+	if err := st.UpsertP2PTorrent(ctx, store.P2PTorrentRecord{
+		InfoHash:    infoHash,
+		State:       "completed",
+		StoragePath: folderPath,
+		External:    true,
+		Pinned:      true,
+	}); err != nil {
+		t.Fatalf("UpsertP2PTorrent failed: %v", err)
+	}
+
+	cfg := config.Load()
+	cfg.TorrentDir = torrentDir
+	cfg.DataDir = filepath.Join(tmp, "data")
+	mgr, err := NewManager(cfg, st, Options{DisableNetwork: true})
+	if err != nil {
+		t.Fatalf("NewManager failed: %v", err)
+	}
+	defer mgr.Close()
+
+	if _, err := mgr.ScanStorage(ctx); err != nil {
+		t.Fatalf("ScanStorage failed: %v", err)
+	}
+	if tor, err := st.GetTorrentByInfoHash(ctx, infoHash); err != nil || tor == nil || tor.PublishedAt <= 0 {
+		t.Fatalf("expected PublishedAt to be backfilled for already-adopted entry, got tor=%+v err=%v", tor, err)
+	}
+	if files := mgr.ListTorrentFiles(ctx, infoHash); len(files) != 1 {
+		t.Fatalf("expected 1 scanned file backfilled for already-adopted entry, got %d", len(files))
+	}
+}

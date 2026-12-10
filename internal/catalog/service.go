@@ -1747,6 +1747,9 @@ func dedupVolumeReleases(items []ReleaseItem) []ReleaseItem {
 }
 
 func prefersVolumeCandidate(candidate, current ReleaseItem) bool {
+	if (candidate.Availability == AvailLocal) != (current.Availability == AvailLocal) {
+		return candidate.Availability == AvailLocal
+	}
 	if candidate.Seeders != current.Seeders {
 		return candidate.Seeders > current.Seeders
 	}

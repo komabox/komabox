@@ -1896,32 +1896,63 @@ func (m *Manager) ListStatus(ctx context.Context) ([]TransferStatus, error) {
 }
 
 // ListTorrentFiles returns stored file metadata, or live torrent files when metadata was fetched via magnet.
+// When local storage exists on disk, ModTime is populated from the filesystem.
 func (m *Manager) ListTorrentFiles(ctx context.Context, infoHash string) []store.TorrentFileRecord {
 	hash := strings.ToLower(strings.TrimSpace(infoHash))
+	var files []store.TorrentFileRecord
 	if m.store != nil {
-		if files, err := m.store.GetTorrentFiles(ctx, hash); err == nil && len(files) > 0 {
-			return files
+		if stored, err := m.store.GetTorrentFiles(ctx, hash); err == nil && len(stored) > 0 {
+			files = stored
 		}
 	}
-	if m.client == nil {
-		return nil
-	}
-	for _, t := range m.client.Torrents() {
-		if !strings.EqualFold(t.InfoHash().HexString(), hash) {
-			continue
-		}
-		select {
-		case <-t.GotInfo():
-			recs := torrentFilesFromLive(hash, t)
-			if len(recs) > 0 && m.store != nil {
-				_ = m.store.ReplaceTorrentFiles(ctx, hash, recs)
+	if len(files) == 0 && m.client != nil {
+		for _, t := range m.client.Torrents() {
+			if !strings.EqualFold(t.InfoHash().HexString(), hash) {
+				continue
 			}
-			return recs
-		default:
-			return nil
+			select {
+			case <-t.GotInfo():
+				recs := torrentFilesFromLive(hash, t)
+				if len(recs) > 0 && m.store != nil {
+					_ = m.store.ReplaceTorrentFiles(ctx, hash, recs)
+				}
+				files = recs
+			default:
+				return nil
+			}
+			break
 		}
 	}
-	return nil
+	if len(files) > 0 && m.store != nil {
+		if rec, err := m.store.GetP2PTorrent(ctx, hash); err == nil && rec != nil && rec.StoragePath != "" {
+			populateLocalModTimes(rec.StoragePath, files)
+		}
+	}
+	return files
+}
+
+func populateLocalModTimes(storagePath string, files []store.TorrentFileRecord) {
+	info, err := os.Stat(storagePath)
+	if err != nil {
+		return
+	}
+	if !info.IsDir() {
+		mt := info.ModTime().Unix()
+		for i := range files {
+			files[i].ModTime = mt
+		}
+		return
+	}
+	rootName := filepath.Base(filepath.Clean(storagePath))
+	parentDir := filepath.Dir(storagePath)
+	for i := range files {
+		rel := stripRootPrefix(files[i].Path, rootName)
+		if fi, statErr := os.Stat(filepath.Join(storagePath, filepath.FromSlash(rel))); statErr == nil {
+			files[i].ModTime = fi.ModTime().Unix()
+		} else if fi, statErr := os.Stat(filepath.Join(parentDir, filepath.FromSlash(rel))); statErr == nil {
+			files[i].ModTime = fi.ModTime().Unix()
+		}
+	}
 }
 
 // SetPinned toggles the retention flag that exempts a torrent from storage-limit eviction.

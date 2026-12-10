@@ -53,6 +53,7 @@ export interface TorrentFileRecord {
   fileIndex: number;
   path: string;
   size: number;
+  modTime?: number;
   parsedVolume: string;
   parsedChapter: string;
   groupName: string;

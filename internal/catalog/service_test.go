@@ -1604,3 +1604,31 @@ func TestSearchIndexerAndImport(t *testing.T) {
 		t.Fatalf("expected imported status reflected in SearchIndexer: %+v", resAfter.Items[0])
 	}
 }
+
+func TestDedupVolumeReleasesPrefersLocalOverSeededDebrid(t *testing.T) {
+	items := []ReleaseItem{
+		{
+			InfoHash:      "debrid0000000000000000000000000000000000",
+			SeriesTitle:   "Sample Series",
+			VolumeNumber:  1,
+			ChapterNumber: -1,
+			Seeders:       42,
+			Availability:  AvailDebridCached,
+		},
+		{
+			InfoHash:      "local00000000000000000000000000000000000",
+			SeriesTitle:   "Sample Series",
+			VolumeNumber:  1,
+			ChapterNumber: -1,
+			Seeders:       0,
+			Availability:  AvailLocal,
+		},
+	}
+	deduped := dedupVolumeReleases(items)
+	if len(deduped) != 1 {
+		t.Fatalf("expected 1 deduped volume, got %d", len(deduped))
+	}
+	if deduped[0].Availability != AvailLocal {
+		t.Fatalf("expected local volume to win over seeded debrid, got %+v", deduped[0])
+	}
+}

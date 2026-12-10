@@ -15,7 +15,7 @@ import {
 } from "lucide-react";
 import { useApp } from "../context/AppContext";
 import { apiJSON } from "../lib/api";
-import { fmtBytes, fmtProviderName, fmtRate, fmtTransferState } from "../lib/format";
+import { fmtBytes, fmtDate, fmtProviderName, fmtRate, fmtTransferState } from "../lib/format";
 import type { DebridTorrent, DownloadsResponse, P2PDownload } from "../types/api";
 
 type PollSetting = "auto" | "2000" | "5000" | "10000" | "off";
@@ -551,7 +551,10 @@ export function DownloadsPage() {
                                   className="rounded border-neutral-600 bg-neutral-900 text-brand-500"
                                 />
                                 <span className="truncate">{f.path}</span>
-                                <span className="shrink-0 text-neutral-500">({fmtBytes(f.size)})</span>
+                                <span className="shrink-0 text-neutral-500">
+                                  ({fmtBytes(f.size)}
+                                  {f.modTime ? ` · ${fmtDate(f.modTime)}` : ""})
+                                </span>
                               </label>
                             ))}
                           </div>

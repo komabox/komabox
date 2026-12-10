@@ -40,6 +40,7 @@ type TorrentFileRecord struct {
 	FileIndex        int    `json:"fileIndex"`
 	Path             string `json:"path"`
 	Size             int64  `json:"size"`
+	ModTime          int64  `json:"modTime,omitempty"`
 	ParsedVolume     string `json:"parsedVolume"`
 	ParsedChapter    string `json:"parsedChapter"`
 	GroupName        string `json:"groupName"`

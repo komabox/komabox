@@ -68,12 +68,12 @@ func (m *Manager) ScanStorage(ctx context.Context) (ScanResult, error) {
 
 	existingRecs, _ := m.store.ListP2PTorrents(ctx)
 	trackedHashes := make(map[string]store.P2PTorrentRecord, len(existingRecs))
-	trackedPaths := make(map[string]bool, len(existingRecs))
+	trackedByPath := make(map[string]store.P2PTorrentRecord, len(existingRecs))
 	cleanRoot := filepath.Clean(root)
 	for _, r := range existingRecs {
 		trackedHashes[r.InfoHash] = r
 		if sp := strings.TrimSpace(r.StoragePath); sp != "" && filepath.Clean(sp) != cleanRoot {
-			trackedPaths[filepath.Clean(sp)] = true
+			trackedByPath[filepath.Clean(sp)] = r
 		}
 	}
 
@@ -95,6 +95,20 @@ func (m *Manager) ScanStorage(ctx context.Context) (ScanResult, error) {
 		res.ScannedTorrents++
 
 		if _, already := trackedHashes[mi.InfoHash]; already {
+			if tRec, _ := m.store.GetTorrentByInfoHash(ctx, mi.InfoHash); tRec != nil && tRec.PublishedAt <= 0 {
+				payloadPath := filepath.Join(root, mi.Name)
+				var pubAt int64
+				if pInfo, statErr := os.Stat(payloadPath); statErr == nil {
+					pubAt = pInfo.ModTime().Unix()
+				} else if tInfo, statErr := ent.Info(); statErr == nil {
+					pubAt = tInfo.ModTime().Unix()
+				}
+				if pubAt > 0 {
+					tRec.PublishedAt = pubAt
+					tRec.UpdatedAt = now
+					_ = m.store.UpsertTorrents(ctx, []store.TorrentRecord{*tRec})
+				}
+			}
 			continue
 		}
 
@@ -102,11 +116,21 @@ func (m *Manager) ScanStorage(ctx context.Context) (ScanResult, error) {
 		if title == "" {
 			title = strings.TrimSuffix(ent.Name(), filepath.Ext(ent.Name()))
 		}
+		payloadPath := filepath.Join(root, mi.Name)
+		var pubAt int64
+		if existing, _ := m.store.GetTorrentByInfoHash(ctx, mi.InfoHash); existing == nil || existing.PublishedAt <= 0 {
+			if pInfo, statErr := os.Stat(payloadPath); statErr == nil {
+				pubAt = pInfo.ModTime().Unix()
+			} else if tInfo, statErr := ent.Info(); statErr == nil {
+				pubAt = tInfo.ModTime().Unix()
+			}
+		}
 		_ = m.store.UpsertTorrents(ctx, []store.TorrentRecord{{
 			InfoHash:    mi.InfoHash,
 			Title:       title,
 			RawMetainfo: raw,
 			Size:        mi.TotalSize,
+			PublishedAt: pubAt,
 			UpdatedAt:   now,
 		}})
 		var fileRecs []store.TorrentFileRecord
@@ -128,7 +152,6 @@ func (m *Manager) ScanStorage(ctx context.Context) (ScanResult, error) {
 		}
 
 		// Attach to BitTorrent client for verification & seeding if its payload exists under root.
-		payloadPath := filepath.Join(root, mi.Name)
 		if mi.Name != "" && torrentRootExistsOnDisk(payloadPath) {
 			allIndices := make([]int, len(mi.Files))
 			for i := range mi.Files {
@@ -164,7 +187,7 @@ func (m *Manager) ScanStorage(ctx context.Context) (ScanResult, error) {
 				}
 			}
 			trackedHashes[mi.InfoHash] = rec
-			trackedPaths[filepath.Clean(payloadPath)] = true
+			trackedByPath[filepath.Clean(payloadPath)] = rec
 			res.AdoptedEntries++
 		}
 	}
@@ -189,27 +212,59 @@ func (m *Manager) ScanStorage(ctx context.Context) (ScanResult, error) {
 			continue
 		}
 		fullPath := filepath.Join(root, name)
-		if trackedPaths[filepath.Clean(fullPath)] {
-			continue
-		}
 		if !ent.IsDir() && !nyaa.IsArchiveFormat(filepath.Ext(name)) {
 			continue
 		}
 
+		var modTime int64
+		if info, statErr := ent.Info(); statErr == nil {
+			modTime = info.ModTime().Unix()
+		}
+
+		if existingP2P, tracked := trackedByPath[filepath.Clean(fullPath)]; tracked {
+			if existingP2P.External {
+				if tRec, _ := m.store.GetTorrentByInfoHash(ctx, existingP2P.InfoHash); tRec != nil && tRec.PublishedAt <= 0 && modTime > 0 {
+					tRec.PublishedAt = modTime
+					tRec.UpdatedAt = now
+					_ = m.store.UpsertTorrents(ctx, []store.TorrentRecord{*tRec})
+				}
+				if has, err := m.store.HasTorrentFiles(ctx, existingP2P.InfoHash); err == nil && !has {
+					if files, _ := scanLocalEntryFiles(existingP2P.InfoHash, fullPath, ent.IsDir()); len(files) > 0 {
+						_ = m.store.ReplaceTorrentFiles(ctx, existingP2P.InfoHash, files)
+					}
+				}
+			}
+			continue
+		}
+
 		if existing, ok := matchExistingTorrent(name, byNormTitle); ok {
-			if cur, _ := m.store.GetP2PTorrent(ctx, existing.InfoHash); cur == nil {
+			if existing.PublishedAt <= 0 && modTime > 0 {
+				existing.PublishedAt = modTime
+				existing.UpdatedAt = now
+				_ = m.store.UpsertTorrents(ctx, []store.TorrentRecord{existing})
+			}
+			cur, _ := m.store.GetP2PTorrent(ctx, existing.InfoHash)
+			if cur == nil {
+				files, totalSize := scanLocalEntryFiles(existing.InfoHash, fullPath, ent.IsDir())
+				if has, err := m.store.HasTorrentFiles(ctx, existing.InfoHash); err == nil && !has && len(files) > 0 {
+					_ = m.store.ReplaceTorrentFiles(ctx, existing.InfoHash, files)
+				}
+				bytesDone := existing.Size
+				if bytesDone <= 0 {
+					bytesDone = totalSize
+				}
 				rec := store.P2PTorrentRecord{
 					InfoHash:     existing.InfoHash,
 					State:        "completed",
 					StoragePath:  fullPath,
 					External:     true,
 					Pinned:       true,
-					BytesDone:    existing.Size,
+					BytesDone:    bytesDone,
 					LastAccessed: now,
 					CompletedAt:  now,
 				}
 				_ = m.store.UpsertP2PTorrent(ctx, rec)
-				trackedPaths[filepath.Clean(fullPath)] = true
+				trackedByPath[filepath.Clean(fullPath)] = rec
 				res.AdoptedEntries++
 			}
 			continue
@@ -218,6 +273,11 @@ func (m *Manager) ScanStorage(ctx context.Context) (ScanResult, error) {
 		// No Nyaa record matched yet: adopt as a local external entry keyed deterministically by path.
 		syntheticHash := syntheticInfoHash(fullPath)
 		if cur, _ := m.store.GetP2PTorrent(ctx, syntheticHash); cur != nil {
+			if tRec, _ := m.store.GetTorrentByInfoHash(ctx, syntheticHash); tRec != nil && tRec.PublishedAt <= 0 && modTime > 0 {
+				tRec.PublishedAt = modTime
+				tRec.UpdatedAt = now
+				_ = m.store.UpsertTorrents(ctx, []store.TorrentRecord{*tRec})
+			}
 			continue
 		}
 		files, totalSize := scanLocalEntryFiles(syntheticHash, fullPath, ent.IsDir())
@@ -225,11 +285,12 @@ func (m *Manager) ScanStorage(ctx context.Context) (ScanResult, error) {
 			continue
 		}
 		_ = m.store.UpsertTorrents(ctx, []store.TorrentRecord{{
-			InfoHash:  syntheticHash,
-			Title:     strings.TrimSuffix(name, filepath.Ext(name)),
-			Category:  nyaa.CategoryEnglish,
-			Size:      totalSize,
-			UpdatedAt: now,
+			InfoHash:    syntheticHash,
+			Title:       strings.TrimSuffix(name, filepath.Ext(name)),
+			Category:    nyaa.CategoryEnglish,
+			Size:        totalSize,
+			PublishedAt: modTime,
+			UpdatedAt:   now,
 		}})
 		_ = m.store.ReplaceTorrentFiles(ctx, syntheticHash, files)
 		rec := store.P2PTorrentRecord{
@@ -243,7 +304,7 @@ func (m *Manager) ScanStorage(ctx context.Context) (ScanResult, error) {
 			CompletedAt:  now,
 		}
 		_ = m.store.UpsertP2PTorrent(ctx, rec)
-		trackedPaths[filepath.Clean(fullPath)] = true
+		trackedByPath[filepath.Clean(fullPath)] = rec
 		res.AdoptedEntries++
 	}
 

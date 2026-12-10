@@ -1,5 +1,6 @@
 # Runtime data and build outputs
 data/
+torrents/
 repo/
 secrets/
 *.db
@@ -8,10 +9,6 @@ secrets/
 *.apk
 *.aix
 .env
-
-# Torrent library: keep the directory itself, ignore downloads
-torrents/*
-!torrents/.gitkeep
 
 # Frontend build outputs & dependencies
 web/frontend/node_modules/

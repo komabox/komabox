@@ -8,7 +8,7 @@ Komabox is a self-hosted **manga torrent aggregation and streaming server** writ
 
 - **Go Backend (`cmd/server`, `internal/`, `web/`):**
   - `cmd/server` — Main HTTP server (`net/http` mux), SQLite store initialization, startup stale-record prune, P2P maintenance loop, and graceful shutdown.
-  - `internal/config` — Bootstrap `KOMABOX_*` environment config (`KOMABOX_ADDR`, `KOMABOX_TORRENT_DIR`, `KOMABOX_ADMIN_KEY`, `KOMABOX_ACCESS_TOKEN`, `KOMABOX_LOG_*`, container paths; `KOMABOX_PORT` in `compose.yml` controls host port exposure only) + hardcoded provider/default values + SQLite `settings` runtime overrides (`ApplySettings`).
+  - `internal/config` — Bootstrap `KOMABOX_*` environment config (`KOMABOX_PORT`, `KOMABOX_TORRENT_DIR`, `KOMABOX_ADMIN_KEY`, `KOMABOX_ACCESS_TOKEN`, `KOMABOX_LOG_*`, container paths) + hardcoded provider/default values + SQLite `settings` runtime overrides (`ApplySettings`).
   - `internal/logging` — Module-scoped structured logging (`logging.Module`), `text`/`json` console formatting, automatic credential/token redaction (`KOMABOX_LOG_SENSITIVE_INFO=false`), per-request correlation IDs (`X-Request-ID`), bounded ring buffer + two-file rolling NDJSON store under `DataDir/logs` (`KOMABOX_LOG_VIEWER_MAX_MB`), and live SSE subscriber fan-out.
   - `internal/store` — Pure-Go SQLite (`modernc.org/sqlite`, WAL mode, `busy_timeout(5000)`, `foreign_keys(ON)`, `SetMaxOpenConns(1)`) managing `torrents`, `torrent_files`, `nyaa_query_cache`, `metadata_cache`, `title_mappings`, `debrid_cache`, `p2p_torrents`, and `settings`.
   - `internal/nyaa` — HTML search/browse scraper (`golang.org/x/net/html`, categories `3_0`–`3_3`, sorts `id`/`seeders`/`leechers`/`downloads`) with automatic RSS fallback, pure-Go `.torrent` bencode metainfo decoder (`DecodeMetainfo`), and release title parser (`ParseTitle`, `NormalizeTitle`).
@@ -64,7 +64,7 @@ Komabox is a self-hosted **manga torrent aggregation and streaming server** writ
 ### Unified Storage, Grouping & Streaming
 - **Single Torrent Library (`KOMABOX_TORRENT_DIR`, default `./torrents`)**:
   - All P2P downloads live in one managed directory. `StorageLimitBytes` (`0` = unlimited) counts actual on-disk bytes of unpinned torrent roots; least-recently-accessed unpinned torrents are evicted when over the limit.
-  - In Docker Compose the host `./data` and `./torrents` directories are bind-mounted at `/data` and `/torrents`. Komabox runs as `PUID`/`PGID` (default `65532`), so `./data` and `./torrents` must be owned by that UID; a one-off `chown` is required when using a different UID.
+  - In Docker Compose the host `./data` and `./torrents` directories are bind-mounted at `/data` and `/torrents`.
   - **Pinned torrents are never auto-evicted or auto-deleted.** Adopted entries start pinned; unpinning makes them ordinary cache entries. Explicit Remove & Delete deletes files inside `TorrentDir` for pinned and unpinned alike.
   - Startup only prunes stale records; adoption is explicit via Rescan & Adopt. Missing files are re-verified from disk (presence + expected size), and pinned records are kept as `missing` for re-download.
   - Debrid RAR cache lives in `DataDir/debrid`, with its own `DebridCacheLimitBytes`; it is never scanned, listed, seeded, or counted against the torrent limit.

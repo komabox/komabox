@@ -22,36 +22,32 @@ Read manga directly from **[Nyaa](https://en.wikipedia.org/wiki/Nyaa_Torrents)**
 
 ### Launch Server with Docker Compose
 
-Create a `compose.yml` to run the pre-built image from GitHub Container Registry:
-
 ```yaml
 services:
   komabox:
     image: ghcr.io/komabox/komabox:latest
     container_name: komabox
     restart: unless-stopped
-    user: "${PUID:-65532}:${PGID:-65532}"
     ports:
-      - "${KOMABOX_PORT:-4511}:4511"
-    environment:
-      KOMABOX_ADDR: ":4511"
-      KOMABOX_DATA_DIR: "/data"
-      KOMABOX_DB_PATH: "/data/komabox.db"
-      KOMABOX_TORRENT_DIR: "/torrents"
-      # Optional authentication:
-      # KOMABOX_ADMIN_KEY: ""
-      # KOMABOX_ACCESS_TOKEN: ""
+      - "4511:4511"
+    env_file:
+      - path: .env
+        required: false
     volumes:
       - ./data:/data
       - ./torrents:/torrents
 ```
 
-Run `docker compose up -d` to start the container. Then open `http://localhost:4511` in your browser. The default access key and admin key is unset, so you can set one in `.env` or leave it blank for no authentication.
+Copy [.env.example](.env.example) to `.env` to configure environment variables (such as authentication or logging), then run:
 
-A first-time setup wizard will guide you through configuring the indexer, preferences, and debrid providers. You can also configure these later in the dashboard.
+```sh
+docker compose up -d
+```
+
+Open `http://localhost:4511` in your browser. A first-time setup wizard will guide you through configuring the indexer, preferences, and debrid providers. You can also configure these later in the dashboard.
 
 > [!NOTE]
-> Set `PUID`/`PGID` in `.env` (default `65532`) to match your host `id -u` / `id -g` (or `chown` `./data` and `./torrents` to `65532:65532`). To back up your database and settings, stop the container first and copy `./data`.
+> The container runs as UID/GID `65532` by default. If you hit permission errors on `./data` or `./torrents`, either `chown` them to `65532:65532` or add `user: "<uid>:<gid>"` matching your host `id -u` / `id -g`.
 
 ### Install Client Extensions
 
@@ -93,21 +89,6 @@ cp .env.example .env
 set -a; source .env; set +a
 CGO_ENABLED=0 go run ./cmd/server
 ```
-
-Useful local variables:
-
-| Variable | Default | Notes |
-| --- | --- | --- |
-| `KOMABOX_PORT` | `4511` | HTTP listen port (set `KOMABOX_ADDR` to override the full bind address, e.g. `127.0.0.1:4511`). |
-| `KOMABOX_TORRENT_DIR` | `./torrents` | Single managed torrent library. |
-| `KOMABOX_ADMIN_KEY` | unset | Protects `/admin/api/*` and the dashboard. |
-| `KOMABOX_ACCESS_TOKEN` | unset | Protects `/api/v1/*` (and admin if `KOMABOX_ADMIN_KEY` is unset). |
-| `KOMABOX_LOG_LEVEL` | `info` | `trace`, `debug`, `info`, `warn`, `error`, `fatal`, or `silent` (also adjustable at runtime in the dashboard). |
-| `KOMABOX_LOG_FORMAT` | `text` | Console output format: `text` (human-readable) or `json` (structured). |
-| `KOMABOX_LOG_SENSITIVE_INFO` | `false` | When `false`, API keys, tokens, and credentials are automatically redacted from console and viewer logs. |
-| `KOMABOX_LOG_VIEWER_MAX_MB` | `20` | Disk budget (MiB) for rolling structured logs under `data/logs` feeding the dashboard **Logs** page (`0` disables the viewer). |
-
-Docker-only values in `.env` (`PUID`, `PGID`) are ignored by the local server.
 
 ### 2. Build the embedded dashboard
 

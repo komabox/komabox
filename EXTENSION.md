@@ -36,7 +36,7 @@ docker compose --profile all up --build -d
 ```
 
 > [!NOTE]
-> The server mounts `./repo` at `/repo:ro` (or reads `KOMABOX_REPO_DIR`, default `./repo`, when run locally), so newly built artifacts are served immediately without restarting Komabox.
+> The repository's `compose.yml` mounts `./repo` at `/repo:ro` (or reads `KOMABOX_REPO_DIR`, default `./repo`, when run locally), so newly built artifacts are served immediately without restarting Komabox. If you started from the minimal Quick Start `compose.yml` in [README.md](README.md), add `- ./repo:/repo:ro` under `volumes:` to serve self-hosted extensions.
 
 ## Extension Details
 

@@ -70,6 +70,22 @@ See [EXTENSION.md](EXTENSION.md) for individual builder commands, pre-filling `E
 - **On-demand probe providers** do not offer a bulk cache-check API. Komabox checks availability when you open a release and follows your **Uncached Policy** if uncached (deletes the probe and falls back to P2P by default, or keeps it queued on the provider in **Debrid-Only** mode).
 - **Untested providers** were implemented from their official API documentation but not yet tested on a live account. If you already have an account, please report whether a provider works (or any issues you encounter) on [GitHub Issues](https://github.com/komabox/komabox/issues), or give support via [Ko-fi](https://ko-fi.com/erid3) with a note mentioning the provider for me to test out the provider.
 
+## Adding Your Own Torrents
+
+Already have manga downloaded? Komabox can adopt it into its managed library so it shows up in Browse/Series and streams to your clients.
+
+1. **Copy your files into the torrent directory** (`./torrents` on the host with Docker Compose, mounted at `/torrents`; or whatever `KOMABOX_TORRENT_DIR` points to). Supported layouts:
+   - a `.torrent` file (Komabox reads its metainfo and verifies existing data), or
+   - a folder (or single file) of `.cbz` / `.zip` / `.cbr` / `.rar` archives or loose images.
+2. Make sure the container user can read/write them (UID/GID `65532` by default; see the permissions note above).
+3. Open the Web Admin Dashboard → **Storage** and click **Rescan & Adopt**.
+4. The entries appear in the library as **pinned**, so they are never auto-evicted. Unpin one in **Storage** to make it an ordinary cache entry subject to the storage limit.
+
+Notes:
+- The `.torrent` file is optional. Place it next to its payload (same folder name as in the torrent) and Komabox will verify the data, seed it, and track the exact torrent. Without it, the files are adopted as a plain local entry that is only served, not verified or seeded.
+- Adoption is explicit: on startup Komabox only prunes stale records and never adopts automatically, so you must run Rescan & Adopt after adding files.
+- If adopted files later go missing, they are re-verified from disk (presence and expected size). Pinned records are kept as `missing` so they can be re-downloaded.
+
 ## Run Locally (without Docker)
 
 ### Prerequisites

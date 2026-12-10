@@ -1,73 +1,83 @@
-<p align="center">
-  <img src="assets/logo.svg" alt="Komabox" width="96" height="96" />
-</p>
+<div align="center">
+<img src="assets/logo.svg" alt="Komabox" width="96" height="96" />
 
 # Komabox
+<p style="font-weight: bold; font-size: 1.2em;">Self-hosted manga aggregator</p>
 
-Self-hosted manga torrent aggregation and streaming server written in Go, supporting **multi-provider Debrid** (TorBox, Premiumize, Real-Debrid, AllDebrid, Debrid-Link; HTTP `Range` streaming) and **embedded P2P BitTorrent** (selective per-file & piece-prioritized streaming), exposed to **Mihon**, **Aidoku**, and **Paperback 0.9** with an embedded Web Admin Dashboard. The torrent indexer is configurable, so Komabox works with any compatible mirror.
+Read manga directly from **[Nyaa](https://en.wikipedia.org/wiki/Nyaa_Torrents)** on [Mihon](https://mihon.app/), [Aidoku](https://aidoku.app/), and [Paperback](https://paperback.moe/) <br/>with a self-hosted indexer, debrid services, and BitTorrent.
+</div>
 
 ## Features
 
-- **Configurable Indexer Discovery**: Nyaa-compatible HTML scraper (`3_0`–`3_3`, `id` / `seeders` / `leechers` / `downloads`) with RSS fallback, lazy `.torrent` bencode inspection (splits multi-volume batches immediately without downloading payloads), and AniList GraphQL enrichment + manual mapping overrides. Searches query the configured mirror's torrent titles directly (use romaji, Japanese, or foreign keywords for Raw/Non-English releases, or browse without a query), while AniList matching and cached release grouping cover English, Romaji, Native, and Synonym titles.
-- **Debrid & Selective P2P Streaming**: Priority-ordered multi-provider `DebridClient` (`TorBox`, `Premiumize`, `Real-Debrid`, `AllDebrid`, `Debrid-Link`) + `anacrolix/torrent` with tail-piece prioritization for `.cbz`/`.zip`, pure-Go `.cbr`/`.rar` (`rardecode/v2`), loose image directories, and a 6s grace window with live PNG status placeholders.
-- **Unified Torrent Storage**: One managed `torrents/` library with real-disk quota accounting. Storage limit `0` means unlimited (nothing auto-deleted); otherwise least-recently-used unpinned torrents are evicted. Pin any torrent to exempt it, adopted folders/`.torrent` files are added via explicit Rescan & Adopt, and a separate bounded Debrid RAR cache lives under `data/debrid`.
-- **Embedded Web Admin UI**: React SPA at `/` with Downloads & Queue, Catalog Browse & Reader, API Explorer, Mappings, Storage & Cache, Live Logs Viewer (filtering, request tracing, SSE streaming, export), **Services** (Debrid providers & priority order), and **Settings & Extensions** (runtime-configurable indexer mirror, P2P limits, uncached policy, log level/format, and Home browse order).
-- **Modular Extension Builders**: Isolated Docker Compose profiles for Mihon (`--profile mihon`), Aidoku (`--profile aidoku`), Paperback 0.9 (`--profile paperback`), or `--profile all`. Self-hosted `/repo/{client}` routes auto-detect the request scheme/host (including `X-Forwarded-Proto`), and all clients allow editing the server URL directly in extension settings.
+- Stream directly from Debrid providers or embedded BitTorrent without waiting for full downloads
+- Official extensions for Mihon, Aidoku, and Paperback (pre-built or self-hosted)
+- Nyaa mirror indexing with series matching and grouping enriched with AniList metadata
+- Reads `.cbz`, `.zip`, `.cbr`, `.rar`, and loose image folders out of the box
+- Managed local storage with disk limits, automatic cleanup, pinning, and existing file adoption
+- Built-in web dashboard and browser reader for downloads, storage, live logs, and runtime settings
+
+## Quick Start
+
+### Launch Server with Docker Compose
+
+Create a `compose.yml` to run the pre-built image from GitHub Container Registry:
+
+```yaml
+services:
+  komabox:
+    image: ghcr.io/komabox/komabox:latest
+    container_name: komabox
+    restart: unless-stopped
+    user: "${PUID:-65532}:${PGID:-65532}"
+    ports:
+      - "${KOMABOX_PORT:-8080}:8080"
+    environment:
+      KOMABOX_ADDR: ":8080"
+      KOMABOX_DATA_DIR: "/data"
+      KOMABOX_DB_PATH: "/data/komabox.db"
+      KOMABOX_TORRENT_DIR: "/torrents"
+      # Optional authentication:
+      # KOMABOX_ADMIN_KEY: ""
+      # KOMABOX_ACCESS_TOKEN: ""
+    volumes:
+      - ./data:/data
+      - ./torrents:/torrents
+```
+
+Run `docker compose up -d` to start the container. Then open `http://localhost:8080` in your browser. The default access key and admin key is unset, so you can set one in `.env` or leave it blank for no authentication.
+
+A first-time setup wizard will guide you through configuring the indexer, preferences, and debrid providers. You can also configure these later in the dashboard.
+
+> [!NOTE]
+> Set `PUID`/`PGID` in `.env` (default `65532`) to match your host `id -u` / `id -g` (or `chown` `./data` and `./torrents` to `65532:65532`). To back up your database and settings, stop the container first and copy `./data`.
+
+### Install Client Extensions
+
+You may add the pre-built repository by visiting https://komabox.github.io/komabox. You will need to setup the **Server URL** and **Access Token** (if configured) in the extension settings.
+
+Prefer to build and self-host the extensions yourself via Docker Compose? Run `docker compose --profile all up --build -d`.
+
+See [EXTENSION.md](EXTENSION.md) for individual builder commands, pre-filling `EXTENSION_DEFAULT_URL`, signing keystores, and self-hosted `/repo/{client}` URLs.
 
 ## Supported Debrid Providers
 
 | Provider | Cache Check | Status |
 | --- | --- | --- |
-| **TorBox** | Bulk cache check | Tested |
-| **Premiumize** | Bulk cache check | Untested |
-| **Real-Debrid** | On-demand probe | Untested |
-| **AllDebrid** | On-demand probe | Untested |
-| **Debrid-Link** | On-demand probe | Untested |
+| **TorBox** | ✅ [Yes](https://api-docs.torbox.app/operations/get_torrent_cached_availability) | Tested |
+| **Premiumize** | ✅ [Yes](https://www.premiumize.me/api#cache) | Untested |
+| **Real-Debrid** | 🚫 [No](https://api.real-debrid.com/) | Untested |
+| **AllDebrid** | 🚫 [No](https://docs.alldebrid.com/) | Untested |
+| **Debrid-Link** | 🚫 [No](https://debrid-link.com/api_doc/v2/introduction) | Untested |
 
 - **On-demand probe providers** do not offer a bulk cache-check API. Komabox checks availability when you open a release and follows your **Uncached Policy** if uncached (deletes the probe and falls back to P2P by default, or keeps it queued on the provider in **Debrid-Only** mode).
-- **Untested providers** were implemented from their official API documentation without a live account. If you already have an account, please report whether a provider works (or any issues you encounter) on [GitHub Issues](https://github.com/komabox/komabox/issues), or support live testing via [Ko-fi](https://ko-fi.com/erid3) with a note mentioning the provider.
-
-## Quick Start
-
-### Launch Server with Docker Compose
-```sh
-cp .env.example .env
-# edit .env if desired, then run:
-docker compose up --build -d
-```
-
-Then open `http://localhost:8080` in your browser. The default access key and admin key is unset, so you can set one in `.env` or leave it blank for no authentication.
-
-Runtime settings are configured in the Web Admin Dashboard: Debrid providers under **Services**, and the Nyaa mirror, storage limits, P2P limits, and Home browse order under **Settings & Extensions**.
-
-> [!NOTE]
-> In Linux, you may run into permission issue for the torrent directory if you want to access it. If so, set `PUID`/`PGID` in `.env` (default `65532`) to your host `id -u` / `id -g` and ensure `./torrents` and `komabox_data` are owned by the same UID.
-
-### Install Client Extensions
-
-Add the pre-built GitHub Pages repository URL for your reader app, then open the Komabox extension's settings in the app and set your **Komabox Server URL** (and optional **Access Token** if configured):
-
-| Client | Repository URL |
-| --- | --- |
-| **Mihon** | `https://komabox.github.io/komabox/mihon/index.min.json` |
-| **Aidoku** | `https://komabox.github.io/komabox/aidoku/index.json` |
-| **Paperback** | `https://komabox.github.io/komabox/paperback/versioning.json` |
-
-Prefer to build and self-host the extensions yourself via Docker Compose?
-
-```sh
-# Build all extensions alongside the server (or use --profile mihon|aidoku|paperback)
-docker compose --profile all up --build -d
-```
-
-See [EXTENSION.md](EXTENSION.md) for individual builder commands, pre-filling `EXTENSION_DEFAULT_URL`, signing keystores, and self-hosted `/repo/{client}` URLs.
+- **Untested providers** were implemented from their official API documentation but not yet tested on a live account. If you already have an account, please report whether a provider works (or any issues you encounter) on [GitHub Issues](https://github.com/komabox/komabox/issues), or give support via [Ko-fi](https://ko-fi.com/erid3) with a note mentioning the provider for me to test out the provider.
 
 ## Run Locally (without Docker)
 
 ### Prerequisites
 
 - **Go 1.27+**
-- **Node.js 22.12+** (to build the embedded dashboard)
+- **Node.js 22.12+** (for the web dashboard)
 
 The Go server embeds the compiled dashboard from `web/dist`, so a fresh checkout must build the frontend before `go build`/`go run`.
 

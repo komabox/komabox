@@ -24,6 +24,7 @@ import (
 	"github.com/komabox/komabox/internal/p2p"
 	"github.com/komabox/komabox/internal/store"
 	"github.com/komabox/komabox/internal/stream"
+	"github.com/komabox/komabox/internal/version"
 )
 
 var (
@@ -170,6 +171,8 @@ func (s *Server) handleHealthz(w http.ResponseWriter, r *http.Request) {
 	}
 	if isAuthorizedForHealthzDetails(cfg, r) {
 		payload["nyaaUrl"] = cfg.NyaaURL
+		payload["version"] = version.Version
+		payload["commit"] = version.Commit
 	}
 	writeJSON(w, status, payload)
 }

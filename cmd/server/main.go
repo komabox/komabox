@@ -23,6 +23,7 @@ import (
 	"github.com/komabox/komabox/internal/p2p"
 	"github.com/komabox/komabox/internal/store"
 	"github.com/komabox/komabox/internal/stream"
+	"github.com/komabox/komabox/internal/version"
 	"github.com/komabox/komabox/web"
 )
 
@@ -60,6 +61,7 @@ func main() {
 	}()
 
 	logger := logging.Module("server")
+	logger.Info("starting komabox", "version", version.Version, "commit", version.Commit)
 	if err != nil {
 		logger.Warn("failed to initialize persistent log store, using memory-only log buffer", "logsDir", cfg.LogsDir(), "err", err)
 	}

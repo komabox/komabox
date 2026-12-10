@@ -20,7 +20,7 @@
       {
         "type": "select",
         "key": "nyaa_category",
-        "title": "Nyaa Category",
+        "title": "Category",
         "values": ["default", "3_0", "3_1", "3_2", "3_3"],
         "titles": [
           "Default",

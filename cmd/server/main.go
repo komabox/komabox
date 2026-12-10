@@ -180,7 +180,11 @@ func main() {
 			"torrentDir", cfg.TorrentDir,
 			"debridEnabled", debridMgr.Enabled(),
 			"apiAuthEnabled", cfg.APIToken != "",
+			"adminAuthEnabled", cfg.AdminKey != "" || cfg.APIToken != "",
 		)
+		if cfg.AdminKey == "" && cfg.APIToken == "" {
+			logger.Warn("authentication is disabled (KOMABOX_ADMIN_KEY and KOMABOX_ACCESS_TOKEN are unset); set at least one before exposing Komabox outside a trusted network")
+		}
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- err
 		}

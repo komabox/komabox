@@ -77,9 +77,9 @@ See [EXTENSION.md](EXTENSION.md) for individual builder commands, pre-filling `E
 ### Prerequisites
 
 - **Go 1.27+**
-- **Node.js 22.12+** (for the web dashboard)
+- **Node.js 22.12+** and **pnpm** (for the web dashboard)
 
-The Go server embeds the compiled dashboard from `web/dist`, so a fresh checkout must build the frontend before `go build`/`go run`.
+The Go server embeds the compiled dashboard from `web/dist` (which is gitignored), so a fresh checkout must build the frontend first before running `go test`, `go build`, or `go run`.
 
 ### 1. Configure environment
 
@@ -110,8 +110,8 @@ Docker-only values in `.env` (`PUID`, `PGID`) are ignored by the local server.
 ### 2. Build the embedded dashboard
 
 ```sh
-npm --prefix web/frontend install
-npm --prefix web/frontend run build
+pnpm --dir web/frontend install --frozen-lockfile
+pnpm --dir web/frontend run build
 ```
 
 This writes `web/dist`, which is embedded into the Go binary. Re-run it after frontend changes.
@@ -123,7 +123,7 @@ For active UI development, run Vite separately instead of rebuilding each time:
 CGO_ENABLED=0 go run ./cmd/server
 
 # Terminal 2: Vite dev server (proxies /api, /admin, /healthz, /repo to :8080)
-npm --prefix web/frontend run dev
+pnpm --dir web/frontend run dev
 ```
 
 Open the Vite URL (usually `http://localhost:5173`) for the live UI, or `http://localhost:8080` for the built dashboard served by Go.

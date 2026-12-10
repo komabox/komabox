@@ -116,7 +116,12 @@ export async function apiRaw(path: string, signal?: AbortSignal): Promise<RawRes
 
 export async function fetchHealthz(): Promise<HealthzResponse | null> {
   try {
-    const resp = await fetch("/healthz");
+    const headers = new Headers();
+    const token = getStoredToken();
+    if (token) {
+      headers.set("Authorization", `Bearer ${token}`);
+    }
+    const resp = await fetch("/healthz", { headers });
     if (!resp.ok) return null;
     return (await resp.json()) as HealthzResponse;
   } catch {

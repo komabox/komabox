@@ -5,7 +5,7 @@ export interface HealthzResponse {
   service: string;
   status: string;
   uptimeSec: number;
-  nyaaUrl: string;
+  nyaaUrl?: string;
   storageLimitBytes: number;
   defaultSort?: string;
   defaultCategory?: string;

@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Copyright 2026 The Komabox Authors
+# SPDX-License-Identifier: AGPL-3.0-or-later
 """Generate Komabox Mihon extension store metadata and PNG icon into /out."""
 
 import argparse

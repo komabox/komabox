@@ -1,10 +1,11 @@
 FROM node:26-alpine AS web-builder
 
 WORKDIR /web/frontend
-COPY web/frontend/package*.json ./
-RUN if [ -f package-lock.json ]; then npm ci; else npm install --no-audit --no-fund; fi
+RUN npm install -g pnpm
+COPY web/frontend/package.json web/frontend/pnpm-lock.yaml ./
+RUN pnpm install --frozen-lockfile
 COPY web/frontend/ ./
-RUN npm run build
+RUN pnpm run build
 
 FROM golang:1.27-alpine AS builder
 

@@ -19,7 +19,7 @@ import {
 import { useApp } from "../context/AppContext";
 import { apiJSON } from "../lib/api";
 import { copyToClipboard } from "../lib/clipboard";
-import { fmtBytes, fmtDate, fmtDuration, fmtProviderName, fmtRate, fmtTransferState } from "../lib/format";
+import { fmtBytes, fmtDate, fmtProviderName, fmtRate, fmtTransferState } from "../lib/format";
 import { formatRepoLabel, getRepoDirectAdd } from "../lib/repos";
 import type { BrowseResult, DownloadsResponse, P2PDownload, SeriesSummary } from "../types/api";
 
@@ -32,7 +32,7 @@ function effectiveProgress(t: P2PDownload): number {
 }
 
 export function HomePage() {
-  const { overview, overviewUpdatedAt, refreshOverview, notify } = useApp();
+  const { overview, refreshOverview, notify } = useApp();
   const navigate = useNavigate();
 
   const [query, setQuery] = useState("");
@@ -42,7 +42,6 @@ export function HomePage() {
   const [loadingRecent, setLoadingRecent] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [scanning, setScanning] = useState(false);
-  const [nowMs, setNowMs] = useState(() => Date.now());
 
   const fetchDownloads = useCallback(async (silent: boolean) => {
     if (!silent) setRefreshing(true);
@@ -76,13 +75,6 @@ export function HomePage() {
     void fetchDownloads(false);
     void fetchRecent();
   }, [fetchDownloads, fetchRecent]);
-
-  useEffect(() => {
-    if (!overview) return;
-    setNowMs(Date.now());
-    const id = window.setInterval(() => setNowMs(Date.now()), 1000);
-    return () => window.clearInterval(id);
-  }, [overview, overviewUpdatedAt]);
 
   const p2pList = downloads.p2p || [];
   const debridList = downloads.debrid || [];
@@ -131,10 +123,6 @@ export function HomePage() {
     });
     return sorted.slice(0, 5);
   }, [p2pList]);
-
-  const liveUptimeSec = overview
-    ? overview.uptimeSec + Math.max(0, Math.floor((nowMs - overviewUpdatedAt) / 1000))
-    : 0;
 
   const st = overview?.stats;
   const storage = overview?.storage;

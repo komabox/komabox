@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
+# Copyright 2026 The Komabox Authors
+# SPDX-License-Identifier: AGPL-3.0-or-later
 set -euo pipefail
 
 rm -rf /tmp/paperback-build
 cp -r /workspace /tmp/paperback-build
 cd /tmp/paperback-build
 
-DEFAULT_URL="${EXTENSION_DEFAULT_URL%/}"
+DEFAULT_URL="${EXTENSION_DEFAULT_URL:-}"
+DEFAULT_URL="${DEFAULT_URL%/}"
 if [ -n "$DEFAULT_URL" ]; then
   sed -i "s|http://localhost:8080|${DEFAULT_URL}|g" src/Komabox/KomaboxSettings.ts
 fi

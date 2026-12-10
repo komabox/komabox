@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Copyright 2026 The Komabox Authors
+# SPDX-License-Identifier: AGPL-3.0-or-later
 set -euo pipefail
 
 AIX_NAME="all.komabox-v1.aix"
@@ -7,7 +9,8 @@ rm -rf /tmp/aidoku-build /tmp/aidoku-pkg
 cp -r /workspace /tmp/aidoku-build
 cd /tmp/aidoku-build
 
-DEFAULT_URL="${EXTENSION_DEFAULT_URL%/}"
+DEFAULT_URL="${EXTENSION_DEFAULT_URL:-}"
+DEFAULT_URL="${DEFAULT_URL%/}"
 if [ -n "$DEFAULT_URL" ]; then
   sed -i "s|http://localhost:8080|${DEFAULT_URL}|g" \
     src/lib.rs res/source.json res/settings.json

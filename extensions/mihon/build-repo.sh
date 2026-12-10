@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Copyright 2026 The Komabox Authors
+# SPDX-License-Identifier: AGPL-3.0-or-later
 set -euo pipefail
 
 PKG="eu.kanade.tachiyomi.extension.all.komabox"
@@ -14,7 +16,8 @@ rm -rf /tmp/mihon-build
 cp -r /workspace /tmp/mihon-build
 cd /tmp/mihon-build
 
-DEFAULT_URL="${EXTENSION_DEFAULT_URL%/}"
+DEFAULT_URL="${EXTENSION_DEFAULT_URL:-}"
+DEFAULT_URL="${DEFAULT_URL%/}"
 if [ -n "$DEFAULT_URL" ]; then
   sed -i "s|http://10.0.2.2:8080|${DEFAULT_URL}|g" \
     src/main/kotlin/eu/kanade/tachiyomi/extension/all/komabox/Komabox.kt

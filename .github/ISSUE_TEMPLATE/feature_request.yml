@@ -1,0 +1,26 @@
+name: Feature Request
+description: Suggest an improvement, new Debrid provider, or feature for Komabox
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: Feature summary
+      description: Clearly describe what you would like to add or improve.
+    validations:
+      required: true
+
+  - type: textarea
+    id: motivation
+    attributes:
+      label: Motivation / use case
+      description: Why is this useful? What problem does it solve?
+    validations:
+      required: true
+
+  - type: textarea
+    id: details
+    attributes:
+      label: Additional context
+      description: Mockups, API docs links (e.g., for a Debrid provider), or implementation ideas.

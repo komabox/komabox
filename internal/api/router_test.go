@@ -79,11 +79,23 @@ func TestAPIRoutesAndAuth(t *testing.T) {
 	cfg.NyaaURL = "https://mirror.example.test"
 	router := NewRouter(cfg, st, cat, nil)
 
-	// /healthz remains accessible without token.
+	// /healthz remains accessible without token, but omits nyaaUrl when auth is enabled.
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200 on /healthz, got %d", rec.Code)
+	}
+	if bytes.Contains(rec.Body.Bytes(), []byte("mirror.example.test")) || bytes.Contains(rec.Body.Bytes(), []byte(`"nyaaUrl"`)) {
+		t.Fatalf("expected unauthenticated /healthz to omit nyaaUrl, got %s", rec.Body.String())
+	}
+
+	// Authenticated /healthz includes nyaaUrl.
+	healthReq := httptest.NewRequest(http.MethodGet, "/healthz", nil)
+	healthReq.Header.Set("Authorization", "Bearer secret-token")
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, healthReq)
+	if rec.Code != http.StatusOK || !bytes.Contains(rec.Body.Bytes(), []byte("mirror.example.test")) {
+		t.Fatalf("expected authenticated /healthz to include nyaaUrl, got code=%d body=%s", rec.Code, rec.Body.String())
 	}
 
 	// /api/v1/browse requires auth when APIToken is configured.

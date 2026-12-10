@@ -4,7 +4,7 @@ Guidance for coding agents working in the **Komabox** repository (`github.com/ko
 
 ## Architecture Overview
 
-Komabox is a self-hosted **manga torrent aggregation and streaming server** written in pure **Go (`go 1.27.0`, `CGO_ENABLED=0`)** with Debrid (`TorBox` v1) and embedded P2P BitTorrent (`anacrolix/torrent`) streaming, exposed via thin client extensions for **Mihon**, **Aidoku**, and **Paperback 0.9** plus an embedded Web Admin Dashboard.
+Komabox is a self-hosted **manga torrent aggregation and streaming server** written in pure **Go (`go 1.27.0`, `CGO_ENABLED=0`)** with multi-provider Debrid (`TorBox`, `Real-Debrid`, `AllDebrid`, `Premiumize`, `Debrid-Link`) and embedded P2P BitTorrent (`anacrolix/torrent`) streaming, exposed via thin client extensions for **Mihon**, **Aidoku**, and **Paperback 0.9** plus an embedded Web Admin Dashboard.
 
 - **Go Backend (`cmd/server`, `internal/`, `web/`):**
   - `cmd/server` — Main HTTP server (`net/http` mux), SQLite store initialization, startup stale-record prune, P2P maintenance loop, and graceful shutdown.
@@ -14,13 +14,13 @@ Komabox is a self-hosted **manga torrent aggregation and streaming server** writ
   - `internal/nyaa` — HTML search/browse scraper (`golang.org/x/net/html`, categories `3_0`–`3_3`, sorts `id`/`seeders`/`leechers`/`downloads`) with automatic RSS fallback, pure-Go `.torrent` bencode metainfo decoder (`DecodeMetainfo`), and release title parser (`ParseTitle`, `NormalizeTitle`).
   - `internal/metadata` — `MetadataEnricher` interface, AniList GraphQL client (`SearchManga`, `GetMangaByID`, `MatchTitle`), and Dice + token-overlap title matcher.
   - `internal/catalog` — Query caching (`10m`), series grouping (`al:<id>` via `title_mappings` + lazy AniList enrichment, or `nyaa:<slug>` fallback), lazy `.torrent` file-list expansion, availability ranking, `DebridChecker`, and `CloudSearcher` future hook.
-  - `internal/debrid` — `DebridClient` interface, `TorBoxClient` (TorBox v1 API), and `Manager` with SQLite `debrid_cache` (`15m`).
+  - `internal/debrid` — `DebridClient` interface, provider registry/clients (`TorBox`, `Real-Debrid`, `AllDebrid`, `Premiumize`, `Debrid-Link`), API verification, and multi-provider `Manager` with SQLite `debrid_cache` (`15m`).
   - `internal/p2p` — `anacrolix/torrent` manager over one `TorrentDir`, selective per-file priorities, tail/head piece-prioritized `.cbz`/`.zip` `io.ReaderAt`, explicit `ScanStorage` adoption (`.torrent` files and folders), `PruneMissing` startup cleanup, single global seeding policy, pin-based retention, real-disk storage-limit LRU eviction, and a bounded internal Debrid RAR cache under `DataDir/debrid`.
   - `internal/archive` — Unified `PageArchive` over local/P2P/HTTP-Range `.cbz`/`.zip` (`1 MiB` block LRU + in-flight dedup), pure-Go `.cbr`/`.rar` (`nwaples/rardecode/v2`), naturally sorted loose image directories, and an in-memory archive LRU cache.
   - `internal/placeholder` — Pure-Go `720x1080` PNG status page renderer for active transfers.
   - `internal/stream` — Coordinates local fast path, Debrid, P2P, `6s` async grace window, live PNG placeholder fallback, and per-request LRU touch.
   - `internal/api` — `net/http` router, optional `KOMABOX_ADMIN_KEY` (admin-only) and `KOMABOX_ACCESS_TOKEN` (client API) auth middlewares, `/api/v1/*`, `/admin/api/*` (with live runtime config hot-reload), and `/repo/{client}/{path...}` host with request-derived `__BASE_URL__` substitution (`Host` + `X-Forwarded-Proto`).
-  - `web` — Embedded (`//go:embed`) React SPA Web Admin Dashboard (`Downloads`, `Browse`, `Series`, `Reader`, `Logs`, `Explorer`, `Mappings`, `Storage`, `Settings & Extensions`).
+  - `web` — Embedded (`//go:embed all:dist`) React SPA Web Admin Dashboard (`Home`, `Setup`, `Downloads`, `Browse`, `Indexer`, `Series`, `Reader`, `Services`, `Logs`, `Explorer`, `Mappings`, `Storage`, `Settings & Extensions`), built with `pnpm` from `web/frontend`.
 
 - **Client Extensions (`extensions/`) & Docker Builders (`deploy/`):**
   - `extensions/mihon` — Kotlin `HttpSource` + `ConfigurableSource` targeting `extensions-lib` `1.6` (`deploy/compose.mihon.yml`).
@@ -29,6 +29,11 @@ Komabox is a self-hosted **manga torrent aggregation and streaming server** writ
 
 ## Common Commands
 
+- **Build embedded web dashboard (required before first local Go build/test):**
+  ```sh
+  pnpm --dir web/frontend install --frozen-lockfile
+  pnpm --dir web/frontend run build
+  ```
 - **Run all Go unit tests & build (pure Go, no CGo needed):**
   ```sh
   CGO_ENABLED=0 go test -count=1 ./...

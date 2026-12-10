@@ -1,0 +1,64 @@
+name: Bug Report
+description: Report a bug or unexpected behavior in Komabox or its client extensions
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug! Please avoid posting API keys, access tokens, or copyrighted torrent links/files.
+
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      options:
+        - Server / Backend (Go)
+        - Web Admin Dashboard / Reader
+        - Debrid Provider
+        - P2P / Storage
+        - Mihon Extension
+        - Aidoku Extension
+        - Paperback Extension
+        - Docker / Deployment
+        - Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: A clear description of the bug and what you expected to happen instead.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Go to '...'
+        2. Click '...'
+        3. See error '...'
+    validations:
+      required: true
+
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      placeholder: |
+        - Komabox version / image tag or commit:
+        - Deployment method (Docker Compose / Local Go):
+        - Debrid provider (if applicable):
+        - Client app & version (if applicable):
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs
+      description: Paste any relevant console or dashboard Logs output (secrets are redacted automatically by default, but please double-check).
+      render: text

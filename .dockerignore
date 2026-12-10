@@ -3,6 +3,7 @@
 .DS_Store
 .agents/
 data/
+torrents/
 repo/
 secrets/
 *.db

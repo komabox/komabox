@@ -159,16 +159,28 @@ func (s *Server) handleHealthz(w http.ResponseWriter, r *http.Request) {
 		status = http.StatusServiceUnavailable
 		dbState = "error"
 	}
-	writeJSON(w, status, map[string]any{
-		"service":            "komabox",
-		"status":             dbState,
-		"uptimeSec":          int64(time.Since(s.startedAt).Seconds()),
-		"nyaaUrl":            cfg.NyaaURL,
-		"storageLimitBytes":  cfg.StorageLimitBytes,
-		"defaultSort":        cfg.DefaultSort,
-		"defaultCategory":    cfg.DefaultCategory,
-		"seriesAdminMode":    cfg.SeriesAdminMode,
-	})
+	payload := map[string]any{
+		"service":           "komabox",
+		"status":            dbState,
+		"uptimeSec":         int64(time.Since(s.startedAt).Seconds()),
+		"storageLimitBytes": cfg.StorageLimitBytes,
+		"defaultSort":       cfg.DefaultSort,
+		"defaultCategory":   cfg.DefaultCategory,
+		"seriesAdminMode":   cfg.SeriesAdminMode,
+	}
+	if isAuthorizedForHealthzDetails(cfg, r) {
+		payload["nyaaUrl"] = cfg.NyaaURL
+	}
+	writeJSON(w, status, payload)
+}
+
+func isAuthorizedForHealthzDetails(cfg config.Config, r *http.Request) bool {
+	if cfg.AdminKey == "" && cfg.APIToken == "" {
+		return true
+	}
+	tok := extractToken(r)
+	return (cfg.AdminKey != "" && tokensMatch(tok, cfg.AdminKey)) ||
+		(cfg.APIToken != "" && tokensMatch(tok, cfg.APIToken))
 }
 
 func (s *Server) handleBrowse(w http.ResponseWriter, r *http.Request) {

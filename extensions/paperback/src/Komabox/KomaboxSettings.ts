@@ -45,7 +45,7 @@ export class KomaboxSettingsForm extends Form {
           onValueChange: Application.Selector(this as KomaboxSettingsForm, "onApiTokenChange"),
         }),
         SelectRow("category", {
-          title: "Nyaa Category",
+          title: "Category",
           value: [prefs.category],
           minItemCount: 1,
           maxItemCount: 1,

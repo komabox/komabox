@@ -327,7 +327,7 @@ class Komabox : HttpSource(), ConfigurableSource {
 
         ListPreference(screen.context).apply {
             key = PREF_CATEGORY
-            title = "Nyaa Category"
+            title = "Category"
             entries = arrayOf("Default", "All Literature", "English", "Non-English", "Raw")
             entryValues = arrayOf("default", "3_0", "3_1", "3_2", "3_3")
             setDefaultValue(DEFAULT_CATEGORY)

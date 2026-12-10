@@ -1,6 +1,6 @@
 # Building Client Extensions
 
-Komabox includes thin client extensions for **Mihon**, **Aidoku**, and **Paperback 0.9** under `extensions/`. Each extension is built in an isolated Docker Compose profile and outputs a self-hosted repository into `./repo/{client}/`, which Komabox serves automatically at `/repo/{client}`.
+Komabox includes thin client extensions for **Mihon**, **Aidoku**, **Paperback** under `extensions/`. Each extension is built in an isolated Docker Compose profile and outputs a self-hosted repository into `./repo/{client}/`, which Komabox serves automatically at `/repo/{client}`.
 
 ## Optional: Pre-fill Default Server URL
 
@@ -11,7 +11,7 @@ EXTENSION_DEFAULT_URL=http://192.168.1.10:8080
 ```
 
 - If left blank, extensions default to `http://10.0.2.2:8080` (Mihon) and `http://localhost:8080` (Aidoku and Paperback).
-- All three clients allow changing the Komabox Server URL and optional Access Token directly in extension settings after installation.
+- All clients allow changing the Komabox Server URL and optional Access Token directly in extension settings after installation.
 - Komabox dynamically substitutes `__BASE_URL__` in served `.json` repo indexes from the incoming request (`Host` and `X-Forwarded-Proto`). For Mihon's binary `index.pb`, `EXTENSION_DEFAULT_URL` is baked in at build time.
 
 ## Build with Docker Compose
@@ -28,7 +28,10 @@ docker compose --profile aidoku run --rm --build aidoku-builder
 # Paperback 0.9 bundle + repo (./repo/paperback/)
 docker compose --profile paperback run --rm --build paperback-builder
 
-# Start the server and build all three extensions
+# Paperback 0.8 bundle + repo (./repo/paperback-08/)
+docker compose --profile paperback-08 run --rm --build paperback-08-builder
+
+# Start the server and build all extensions
 docker compose --profile all up --build -d
 ```
 
@@ -42,7 +45,7 @@ docker compose --profile all up --build -d
 - **Stack**: Kotlin `HttpSource` + `ConfigurableSource` targeting `extensions-lib` `1.6` (Gradle + Android SDK).
 - **Platform**: `deploy/compose.mihon.yml` pins `platform: linux/amd64` for the Android SDK build tools (works via emulation on Apple Silicon/ARM hosts).
 - **Signing keystore**: `build-repo.sh` signs the release APK using `./secrets/mihon.jks` (auto-generated on first run with alias `komabox` and password `komabox-dev-pass`). Keep `./secrets/mihon.jks` intact across rebuilds so Android/Mihon accepts extension updates without uninstalling.
-- **Output**: `./repo/mihon/` (`apk/`, `icon/`, `index.min.json`, `index.pb`).
+- **Output**: `./repo/mihon/` (`apk/`, `jar/`, `icon/`, `index.min.json`, `index.json`, `index.pb`, `repo.json`).
 
 ### Aidoku (`extensions/aidoku`)
 
@@ -53,6 +56,11 @@ docker compose --profile all up --build -d
 
 - **Stack**: TypeScript targeting Paperback 0.9 (`@paperback/types` and `@paperback/toolchain`), bundled with `paperback-cli bundle`.
 - **Output**: `./repo/paperback/` (`versioning.json` and compiled JS bundles).
+
+### Paperback 0.8 (`extensions/paperback-08`)
+
+- **Stack**: TypeScript targeting Paperback 0.8 (`@paperback/types` and `@paperback/toolchain` `0.8.7`), bundled with `paperback bundle`.
+- **Output**: `./repo/paperback-08/` (`versioning.json` and compiled JS bundles).
 
 ## Build Locally (without Docker)
 
@@ -140,6 +148,21 @@ mkdir -p repo/paperback
 cp -r extensions/paperback/bundles/* repo/paperback/
 ```
 
+### Paperback 0.8
+
+**Prerequisites:**
+- **Node.js 22+** with **npm**
+
+**Build & package:**
+
+```sh
+npm --prefix extensions/paperback-08 install
+npm --prefix extensions/paperback-08 run typecheck
+npm --prefix extensions/paperback-08 run build
+mkdir -p repo/paperback-08
+cp -r extensions/paperback-08/bundles/* repo/paperback-08/
+```
+
 ## Repository URLs
 
 Once built, add the corresponding repository URL in your reader app (also shown in the Web Admin Dashboard under **Settings & Extensions**):
@@ -149,6 +172,7 @@ Once built, add the corresponding repository URL in your reader app (also shown 
 | **Mihon** | `http://<your-komabox-host>/repo/mihon/index.min.json` |
 | **Aidoku** | `http://<your-komabox-host>/repo/aidoku/index.json` |
 | **Paperback 0.9** | `http://<your-komabox-host>/repo/paperback/versioning.json` |
+| **Paperback 0.8** | `http://<your-komabox-host>/repo/paperback-08/versioning.json` |
 
 ## Rebuilding
 

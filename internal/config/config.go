@@ -133,12 +133,12 @@ func CacheBypassFromContext(ctx context.Context) bool {
 // Load reads bootstrap configuration from environment variables and applies hardcoded defaults for admin-managed settings.
 func Load() Config {
 	dataDir := envOrDefault("KOMABOX_DATA_DIR", "./data")
-	addr := strings.TrimSpace(os.Getenv("KOMABOX_ADDR"))
-	if addr == "" {
-		if port := strings.TrimSpace(os.Getenv("KOMABOX_PORT")); port != "" {
-			addr = ":" + strings.TrimPrefix(port, ":")
+	addr := ":4511"
+	if port := strings.TrimSpace(os.Getenv("KOMABOX_PORT")); port != "" {
+		if strings.Contains(port, ":") {
+			addr = port
 		} else {
-			addr = ":4511"
+			addr = ":" + port
 		}
 	}
 	return Config{

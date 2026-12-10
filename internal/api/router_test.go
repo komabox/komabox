@@ -351,10 +351,10 @@ func TestAdminAPIRepoHostAndWebUI(t *testing.T) {
 
 	// Repo host __BASE_URL__ replacement (HTTP and reverse-proxy HTTPS).
 	req := httptest.NewRequest(http.MethodGet, "/repo/mihon/index.min.json", nil)
-	req.Host = "komabox.local:8080"
+	req.Host = "komabox.local:4511"
 	rec = httptest.NewRecorder()
 	router.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK || !bytes.Contains(rec.Body.Bytes(), []byte("http://komabox.local:8080/repo/mihon")) {
+	if rec.Code != http.StatusOK || !bytes.Contains(rec.Body.Bytes(), []byte("http://komabox.local:4511/repo/mihon")) {
 		t.Fatalf("unexpected repo index response: code=%d body=%s", rec.Code, rec.Body.String())
 	}
 
@@ -1189,7 +1189,7 @@ func TestRepoURLPriority(t *testing.T) {
 	//    while missing local repos fall back to GitHub Pages.
 	rWithExt := makeRouter("https://komabox.example.test/")
 	req := httptest.NewRequest(http.MethodGet, "/admin/api/overview", nil)
-	req.Host = "internal.local:8080"
+	req.Host = "internal.local:4511"
 	rec := httptest.NewRecorder()
 	rWithExt.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
@@ -1210,7 +1210,7 @@ func TestRepoURLPriority(t *testing.T) {
 
 	// Also verifies /repo/mihon/index.min.json substitutes EXTENSION_DEFAULT_URL.
 	reqRepo := httptest.NewRequest(http.MethodGet, "/repo/mihon/index.min.json", nil)
-	reqRepo.Host = "internal.local:8080"
+	reqRepo.Host = "internal.local:4511"
 	recRepo := httptest.NewRecorder()
 	rWithExt.ServeHTTP(recRepo, reqRepo)
 	if recRepo.Code != http.StatusOK || !bytes.Contains(recRepo.Body.Bytes(), []byte(`"https://komabox.example.test"`)) {
@@ -1220,7 +1220,7 @@ func TestRepoURLPriority(t *testing.T) {
 	// 2. When EXTENSION_DEFAULT_URL is unset, local repos use incoming HTTP request.
 	rNoExt := makeRouter("")
 	req2 := httptest.NewRequest(http.MethodGet, "/admin/api/overview", nil)
-	req2.Host = "lan.example.test:8080"
+	req2.Host = "lan.example.test:4511"
 	rec2 := httptest.NewRecorder()
 	rNoExt.ServeHTTP(rec2, req2)
 	if rec2.Code != http.StatusOK {
@@ -1230,7 +1230,7 @@ func TestRepoURLPriority(t *testing.T) {
 	if err := json.Unmarshal(rec2.Body.Bytes(), &ov); err != nil {
 		t.Fatalf("unmarshal overview 2: %v", err)
 	}
-	if got := ov.Repos["mihon"]; got != "http://lan.example.test:8080/repo/mihon/index.min.json" {
+	if got := ov.Repos["mihon"]; got != "http://lan.example.test:4511/repo/mihon/index.min.json" {
 		t.Fatalf("expected request host URL for mihon, got %q", got)
 	}
 	if got := ov.Repos["aidoku"]; got != publicRepoBaseURL+"/aidoku/index.json" {

@@ -14,7 +14,7 @@ use aidoku::{
 };
 use serde::Deserialize;
 
-const DEFAULT_BASE_URL: &str = "http://localhost:8080";
+const DEFAULT_BASE_URL: &str = "http://localhost:4511";
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]

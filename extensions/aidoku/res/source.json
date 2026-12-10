@@ -3,7 +3,7 @@
     "id": "all.komabox",
     "name": "Komabox",
     "version": 1,
-    "url": "http://localhost:8080",
+    "url": "http://localhost:4511",
     "contentRating": 0,
     "languages": ["multi"]
   },

@@ -10,7 +10,7 @@ cd /tmp/paperback-08-build
 DEFAULT_URL="${EXTENSION_DEFAULT_URL:-}"
 DEFAULT_URL="${DEFAULT_URL%/}"
 if [ -n "$DEFAULT_URL" ]; then
-  sed -i "s|http://localhost:8080|${DEFAULT_URL}|g" src/Komabox/KomaboxSettings.ts
+  sed -i "s|http://localhost:4511|${DEFAULT_URL}|g" src/Komabox/KomaboxSettings.ts
 fi
 
 npm install --no-audit --no-fund

@@ -13,10 +13,10 @@ export default defineConfig({
   },
   server: {
     proxy: {
-      "/api": "http://localhost:8080",
-      "/admin/api": "http://localhost:8080",
-      "/healthz": "http://localhost:8080",
-      "/repo": "http://localhost:8080",
+      "/api": "http://localhost:4511",
+      "/admin/api": "http://localhost:4511",
+      "/healthz": "http://localhost:4511",
+      "/repo": "http://localhost:4511",
     },
   },
 });

@@ -32,9 +32,9 @@ services:
     restart: unless-stopped
     user: "${PUID:-65532}:${PGID:-65532}"
     ports:
-      - "${KOMABOX_PORT:-8080}:8080"
+      - "${KOMABOX_PORT:-4511}:4511"
     environment:
-      KOMABOX_ADDR: ":8080"
+      KOMABOX_ADDR: ":4511"
       KOMABOX_DATA_DIR: "/data"
       KOMABOX_DB_PATH: "/data/komabox.db"
       KOMABOX_TORRENT_DIR: "/torrents"
@@ -46,7 +46,7 @@ services:
       - ./torrents:/torrents
 ```
 
-Run `docker compose up -d` to start the container. Then open `http://localhost:8080` in your browser. The default access key and admin key is unset, so you can set one in `.env` or leave it blank for no authentication.
+Run `docker compose up -d` to start the container. Then open `http://localhost:4511` in your browser. The default access key and admin key is unset, so you can set one in `.env` or leave it blank for no authentication.
 
 A first-time setup wizard will guide you through configuring the indexer, preferences, and debrid providers. You can also configure these later in the dashboard.
 
@@ -98,7 +98,7 @@ Useful local variables:
 
 | Variable | Default | Notes |
 | --- | --- | --- |
-| `KOMABOX_PORT` | `8080` | HTTP listen port (set `KOMABOX_ADDR` to override the full bind address, e.g. `127.0.0.1:8080`). |
+| `KOMABOX_PORT` | `4511` | HTTP listen port (set `KOMABOX_ADDR` to override the full bind address, e.g. `127.0.0.1:4511`). |
 | `KOMABOX_TORRENT_DIR` | `./torrents` | Single managed torrent library. |
 | `KOMABOX_ADMIN_KEY` | unset | Protects `/admin/api/*` and the dashboard. |
 | `KOMABOX_ACCESS_TOKEN` | unset | Protects `/api/v1/*` (and admin if `KOMABOX_ADMIN_KEY` is unset). |
@@ -124,11 +124,11 @@ For active UI development, run Vite separately instead of rebuilding each time:
 # Terminal 1: Go API server
 CGO_ENABLED=0 go run ./cmd/server
 
-# Terminal 2: Vite dev server (proxies /api, /admin, /healthz, /repo to :8080)
+# Terminal 2: Vite dev server (proxies /api, /admin, /healthz, /repo to :4511)
 pnpm --dir web/frontend run dev
 ```
 
-Open the Vite URL (usually `http://localhost:5173`) for the live UI, or `http://localhost:8080` for the built dashboard served by Go.
+Open the Vite URL (usually `http://localhost:5173`) for the live UI, or `http://localhost:4511` for the built dashboard served by Go.
 
 ### 3. Run the server
 
@@ -138,7 +138,7 @@ CGO_ENABLED=0 go run ./cmd/server
 
 Komabox creates `data/` and `torrents/` automatically. Then:
 
-1. Open `http://localhost:8080`.
+1. Open `http://localhost:4511`.
 2. Enter the admin key if you set one.
 3. Configure Debrid providers under **Services**, and the Nyaa mirror, storage limit, and seeding/P2P settings under **Settings & Extensions**.
 4. Add existing files to `torrents/` and use **Storage → Rescan & Adopt** to register them, or start reading from Browse to download on demand.

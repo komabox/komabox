@@ -7,8 +7,8 @@
         "type": "text",
         "key": "server_url",
         "title": "Server URL",
-        "placeholder": "http://localhost:8080",
-        "default": "http://localhost:8080"
+        "placeholder": "http://localhost:4511",
+        "default": "http://localhost:4511"
       },
       {
         "type": "text",

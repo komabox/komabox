@@ -12,7 +12,7 @@ cd /tmp/aidoku-build
 DEFAULT_URL="${EXTENSION_DEFAULT_URL:-}"
 DEFAULT_URL="${DEFAULT_URL%/}"
 if [ -n "$DEFAULT_URL" ]; then
-  sed -i "s|http://localhost:8080|${DEFAULT_URL}|g" \
+  sed -i "s|http://localhost:4511|${DEFAULT_URL}|g" \
     src/lib.rs res/source.json res/settings.json
 fi
 

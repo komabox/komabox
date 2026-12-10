@@ -76,16 +76,16 @@ Komabox is a self-hosted **manga torrent aggregation and streaming server** writ
 - **Mihon (`extensions/mihon`)**:
   - Keep `kotlin.stdlib.default.dependency=false` in `gradle.properties` and keep `kotlin-stdlib-jdk8`, `extensions-lib`, `injekt`, `okhttp`, `kotlinx-coroutines-core`, and `preference-ktx` as `compileOnly` in `build.gradle.kts` to prevent `LinkageError` in Mihon's classloader.
   - Keep `android:usesCleartextTraffic="true"` and `extensions-lib` `1.6` metadata in `AndroidManifest.xml`, and `platform: linux/amd64` in `deploy/compose.mihon.yml` for Android SDK `x86_64` binaries.
-  - Keep `http://10.0.2.2:8080` as `DEFAULT_BASE_URL` in `Komabox.kt` (`build-repo.sh` substitutes optional `EXTENSION_DEFAULT_URL`).
+  - Keep `http://10.0.2.2:4511` as `DEFAULT_BASE_URL` in `Komabox.kt` (`build-repo.sh` substitutes optional `EXTENSION_DEFAULT_URL`).
   - `internal/api/repo.go` replaces `__BASE_URL__` dynamically in `.json` files, while `index.pb` bakes optional `EXTENSION_DEFAULT_URL` at build time.
   - Keep Java/Kotlin target on **Java 11** (`JavaVersion.VERSION_11` / `JvmTarget.JVM_11`) and keep `build-repo.sh` publishing the V1-signed JVM `.jar` alongside the `.apk` (`jarUrl` in `index.json` and field `501` in `index.pb`) so JVM-based clients (Tachimanga / Suwayomi) load bytecode directly without `dex2jar`.
   - `build-repo.sh` auto-generates `secrets/mihon.jks` with default `komabox` / `komabox-dev-pass` when missing (no keystore env vars needed in `.env.example`).
 - **Aidoku (`extensions/aidoku`)**:
-  - Must remain `#![no_std]` for `wasm32-unknown-unknown`. Keep `http://localhost:8080` in `src/lib.rs`, `res/source.json`, and `res/settings.json` for `build-repo.sh` `sed` substitution.
+  - Must remain `#![no_std]` for `wasm32-unknown-unknown`. Keep `http://localhost:4511` in `src/lib.rs`, `res/source.json`, and `res/settings.json` for `build-repo.sh` `sed` substitution.
 - **Paperback 0.9 (`extensions/paperback`)**:
   - Uses `node:26-bookworm-slim` and `@paperback/types` / `@paperback/toolchain` `1.0.0-alpha.64`. Keep `typescript` on `^5.7.0` (do **not** bump to TypeScript `7.0.x`, which removed the programmatic Node.js compiler API used by JS/TS bundler toolchains).
 - **Paperback 0.8 (`extensions/paperback-08`)**:
-  - Uses `node:22-bookworm-slim` and `@paperback/types` / `@paperback/toolchain` `0.8.7` with `typescript` `^5.7.0`. Keep `http://localhost:8080` in `src/Komabox/KomaboxSettings.ts` for `build-repo.sh` `sed` substitution.
+  - Uses `node:22-bookworm-slim` and `@paperback/types` / `@paperback/toolchain` `0.8.7` with `typescript` `^5.7.0`. Keep `http://localhost:4511` in `src/Komabox/KomaboxSettings.ts` for `build-repo.sh` `sed` substitution.
 
 ### Secrets & Generated Artifacts
 - Never commit `.env`, `data/`, `repo/`, `secrets/`, `*.db*`, `*.apk`, or `*.aix` (all ignored by `.gitignore`).

@@ -4,13 +4,13 @@ Komabox includes thin client extensions for **Mihon**, **Aidoku**, **Paperback**
 
 ## Optional: Pre-fill Default Server URL
 
-Before building, you can set `EXTENSION_DEFAULT_URL` in `.env` (for example, `http://192.168.1.10:8080` or `https://komabox.example.com`) so freshly installed extensions default to your Komabox server:
+Before building, you can set `EXTENSION_DEFAULT_URL` in `.env` (for example, `http://192.168.1.10:4511` or `https://komabox.example.com`) so freshly installed extensions default to your Komabox server:
 
 ```dotenv
-EXTENSION_DEFAULT_URL=http://192.168.1.10:8080
+EXTENSION_DEFAULT_URL=http://192.168.1.10:4511
 ```
 
-- If left blank, extensions default to `http://10.0.2.2:8080` (Mihon) and `http://localhost:8080` (Aidoku and Paperback).
+- If left blank, extensions default to `http://10.0.2.2:4511` (Mihon) and `http://localhost:4511` (Aidoku and Paperback).
 - All clients allow changing the Komabox Server URL and optional Access Token directly in extension settings after installation.
 - Komabox dynamically substitutes `__BASE_URL__` in served `.json` repo indexes from the incoming request (`Host` and `X-Forwarded-Proto`). For Mihon's binary `index.pb`, `EXTENSION_DEFAULT_URL` is baked in at build time.
 
@@ -102,7 +102,7 @@ FINGERPRINT=$(keytool -list -v -keystore secrets/mihon.jks -storepass komabox-de
   | awk -F'SHA256: ' '/SHA256:/{print $2; exit}' | tr -d ':' | tr '[:upper:]' '[:lower:]')
 python3 extensions/mihon/generate-store.py \
   eu.kanade.tachiyomi.extension.all.komabox "$APK_NAME" 106001 1.6.1 1.6 \
-  "$FINGERPRINT" "${EXTENSION_DEFAULT_URL:-http://10.0.2.2:8080}" \
+  "$FINGERPRINT" "${EXTENSION_DEFAULT_URL:-http://10.0.2.2:4511}" \
   --out-dir repo/mihon
 ```
 

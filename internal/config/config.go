@@ -138,7 +138,7 @@ func Load() Config {
 		if port := strings.TrimSpace(os.Getenv("KOMABOX_PORT")); port != "" {
 			addr = ":" + strings.TrimPrefix(port, ":")
 		} else {
-			addr = ":8080"
+			addr = ":4511"
 		}
 	}
 	return Config{

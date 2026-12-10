@@ -312,7 +312,7 @@ class Komabox : HttpSource(), ConfigurableSource {
         EditTextPreference(screen.context).apply {
             key = PREF_BASE_URL
             title = "Server URL"
-            summary = "Base URL of your Komabox instance (e.g. http://192.168.1.10:8080)"
+            summary = "Base URL of your Komabox instance (e.g. http://192.168.1.10:4511)"
             setDefaultValue(DEFAULT_BASE_URL)
             dialogTitle = "Server URL"
         }.let(screen::addPreference)
@@ -374,7 +374,7 @@ class Komabox : HttpSource(), ConfigurableSource {
         private const val PREF_CATEGORY = "komabox_category"
         private const val PREF_UNCACHED = "komabox_uncached"
 
-        private const val DEFAULT_BASE_URL = "http://10.0.2.2:8080"
+        private const val DEFAULT_BASE_URL = "http://10.0.2.2:4511"
         private const val DEFAULT_CATEGORY = "default"
         private const val DEFAULT_UNCACHED = "default"
     }

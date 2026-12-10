@@ -73,7 +73,7 @@ func (s *Server) resolveBaseURL(r *http.Request) string {
 	}
 	host := r.Host
 	if host == "" {
-		host = "localhost:8080"
+		host = "localhost:4511"
 	}
 	return scheme + "://" + host
 }

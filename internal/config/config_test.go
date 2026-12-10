@@ -24,8 +24,8 @@ func TestLoadDefaults(t *testing.T) {
 	t.Setenv("KOMABOX_LOG_BUFFER_MAX_ENTRIES", "")
 
 	cfg := Load()
-	if cfg.Addr != ":8080" {
-		t.Fatalf("expected default Addr :8080, got %q", cfg.Addr)
+	if cfg.Addr != ":4511" {
+		t.Fatalf("expected default Addr :4511, got %q", cfg.Addr)
 	}
 	if cfg.DBPath != filepath.Join("./data", "komabox.db") {
 		t.Fatalf("expected default DBPath, got %q", cfg.DBPath)

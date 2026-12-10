@@ -27,5 +27,5 @@ COPY --from=builder --chown=65532:65532 /data /data
 COPY --from=builder --chown=65532:65532 /torrents /torrents
 COPY --from=builder --chown=65532:65532 /repo /repo
 
-EXPOSE 8080
+EXPOSE 4511
 ENTRYPOINT ["/komabox"]

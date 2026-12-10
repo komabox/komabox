@@ -9,7 +9,7 @@ import {
   SelectRow,
 } from "@paperback/types";
 
-export const DEFAULT_SERVER_URL = "http://localhost:8080";
+export const DEFAULT_SERVER_URL = "http://localhost:4511";
 export const DEFAULT_CATEGORY = "default";
 export const DEFAULT_UNCACHED_POLICY = "default";
 

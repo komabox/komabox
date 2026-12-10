@@ -20,7 +20,7 @@ cd /tmp/mihon-build
 DEFAULT_URL="${EXTENSION_DEFAULT_URL:-}"
 DEFAULT_URL="${DEFAULT_URL%/}"
 if [ -n "$DEFAULT_URL" ]; then
-  sed -i "s|http://10.0.2.2:8080|${DEFAULT_URL}|g" \
+  sed -i "s|http://10.0.2.2:4511|${DEFAULT_URL}|g" \
     src/main/kotlin/eu/kanade/tachiyomi/extension/all/komabox/Komabox.kt
 fi
 
@@ -121,7 +121,7 @@ FINGERPRINT=$(keytool -list -v -keystore "$KEYSTORE" -storepass "$PASS" -alias "
   | tr -d ':' \
   | tr '[:upper:]' '[:lower:]')
 
-BASE_URL="${DEFAULT_URL:-http://10.0.2.2:8080}"
+BASE_URL="${DEFAULT_URL:-http://10.0.2.2:4511}"
 
 python3 /tmp/mihon-build/generate-store.py \
   "$PKG" "$APK_NAME" "$VERSION_CODE" "$VERSION_NAME" "$EXT_LIB" "$FINGERPRINT" "$BASE_URL" \

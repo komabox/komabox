@@ -586,9 +586,11 @@ export function ReaderPage() {
               releaseToken: decodedToken,
               uncached,
             }).toString()}`}
-            className="inline-flex items-center gap-1 rounded-md border border-neutral-700 bg-neutral-800 px-2.5 py-1 text-xs text-neutral-200 hover:border-neutral-500"
+            title="Pages JSON"
+            aria-label="Pages JSON"
+            className="inline-flex items-center rounded-md border border-neutral-700 bg-neutral-800 px-2.5 py-1 text-xs text-neutral-200 hover:border-neutral-500"
           >
-            <Terminal className="h-3 w-3" /> JSON
+            <Terminal className="h-3 w-3" />
           </Link>
           <button
             type="button"

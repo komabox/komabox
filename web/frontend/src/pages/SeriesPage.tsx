@@ -323,9 +323,11 @@ export function SeriesPage() {
                     releaseToken: r.releaseToken,
                     uncached,
                   }).toString()}`}
-                  className="inline-flex items-center gap-1 rounded-lg border border-neutral-700 bg-neutral-800 px-2.5 py-1.5 text-xs text-neutral-200 hover:border-neutral-500"
+                  title="Pages JSON"
+                  aria-label="Pages JSON"
+                  className="inline-flex items-center rounded-lg border border-neutral-700 bg-neutral-800 px-2.5 py-1.5 text-xs text-neutral-200 hover:border-neutral-500"
                 >
-                  Pages JSON
+                  <Terminal className="h-3.5 w-3.5" />
                 </Link>
               )}
             </>
@@ -340,9 +342,11 @@ export function SeriesPage() {
                 uncached,
                 category,
               }).toString()}`}
-              className="rounded-md border border-neutral-700 bg-neutral-800 px-2.5 py-1 text-xs text-neutral-200 hover:border-neutral-500"
+              title="Releases JSON"
+              aria-label="Releases JSON"
+              className="inline-flex items-center rounded-md border border-neutral-700 bg-neutral-800 px-2.5 py-1 text-xs text-neutral-200 hover:border-neutral-500"
             >
-              JSON
+              <Terminal className="h-3 w-3" />
             </Link>
           ) : null
         }

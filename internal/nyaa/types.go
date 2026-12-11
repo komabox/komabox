@@ -105,6 +105,22 @@ func NormalizeCategory(raw string) string {
 	}
 }
 
+// IsValidInfoHash reports whether raw is a 40-character hexadecimal BitTorrent v1 infohash.
+func IsValidInfoHash(raw string) bool {
+	s := strings.TrimSpace(raw)
+	if len(s) != 40 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		isHex := (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
+		if !isHex {
+			return false
+		}
+	}
+	return true
+}
+
 // NormalizeSort maps user-facing sort aliases to Nyaa query sort parameters, defaulting to seeders.
 func NormalizeSort(raw string) string {
 	switch strings.ToLower(strings.TrimSpace(raw)) {

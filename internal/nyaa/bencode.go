@@ -14,6 +14,8 @@ import (
 	"strings"
 )
 
+const maxBencodeDepth = 64
+
 // DecodeMetainfo parses raw .torrent bencode bytes into a Metainfo summary and file list.
 func DecodeMetainfo(data []byte) (*Metainfo, error) {
 	if len(data) == 0 {
@@ -40,7 +42,7 @@ func DecodeMetainfo(data []byte) (*Metainfo, error) {
 	infoHash := hex.EncodeToString(sum[:])
 
 	info := infoVal.dict
-	name := getBencodeString(info, "name.utf-8", "name")
+	name := sanitizeMetainfoName(getBencodeString(info, "name.utf-8", "name"))
 	pieceLength := getBencodeInt(info, "piece length")
 	piecesBytes := getBencodeBytes(info, "pieces")
 	pieceCount := len(piecesBytes) / 20
@@ -63,10 +65,10 @@ func DecodeMetainfo(data []byte) (*Metainfo, error) {
 				continue
 			}
 			parts := getBencodeStringList(entry.dict, "path.utf-8", "path")
-			if len(parts) == 0 {
+			relPath, ok := sanitizeMetainfoRelPath(parts)
+			if !ok {
 				continue
 			}
-			relPath := path.Join(parts...)
 			if strings.HasPrefix(relPath, ".pad/") {
 				continue
 			}
@@ -155,8 +157,9 @@ type bencodeValue struct {
 }
 
 type bencodeDecoder struct {
-	data []byte
-	pos  int
+	data  []byte
+	pos   int
+	depth int
 }
 
 func (d *bencodeDecoder) decodeValue() (bencodeValue, error) {
@@ -227,6 +230,11 @@ func (d *bencodeDecoder) decodeList() ([]bencodeValue, error) {
 	if d.data[d.pos] != 'l' {
 		return nil, fmt.Errorf("expected 'l' at %d", d.pos)
 	}
+	if d.depth >= maxBencodeDepth {
+		return nil, errors.New("bencode nesting exceeds maximum depth")
+	}
+	d.depth++
+	defer func() { d.depth-- }()
 	d.pos++
 	var out []bencodeValue
 	for d.pos < len(d.data) {
@@ -247,6 +255,11 @@ func (d *bencodeDecoder) decodeDict() (map[string]bencodeValue, error) {
 	if d.data[d.pos] != 'd' {
 		return nil, fmt.Errorf("expected 'd' at %d", d.pos)
 	}
+	if d.depth >= maxBencodeDepth {
+		return nil, errors.New("bencode nesting exceeds maximum depth")
+	}
+	d.depth++
+	defer func() { d.depth-- }()
 	d.pos++
 	out := make(map[string]bencodeValue)
 	for d.pos < len(d.data) {
@@ -265,6 +278,45 @@ func (d *bencodeDecoder) decodeDict() (map[string]bencodeValue, error) {
 		out[string(keyBytes)] = val
 	}
 	return nil, errors.New("unterminated bencode dict")
+}
+
+func sanitizeMetainfoName(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" || strings.ContainsRune(s, '\x00') {
+		return ""
+	}
+	s = strings.ReplaceAll(s, "\\", "/")
+	if idx := strings.LastIndex(s, "/"); idx >= 0 {
+		s = s[idx+1:]
+	}
+	s = strings.TrimSpace(s)
+	if s == "" || s == "." || s == ".." {
+		return ""
+	}
+	return s
+}
+
+func sanitizeMetainfoRelPath(parts []string) (string, bool) {
+	if len(parts) == 0 {
+		return "", false
+	}
+	clean := make([]string, 0, len(parts))
+	for _, raw := range parts {
+		if raw == "" || strings.ContainsRune(raw, '\x00') {
+			return "", false
+		}
+		norm := strings.ReplaceAll(raw, "\\", "/")
+		for _, seg := range strings.Split(norm, "/") {
+			if seg == "" || seg == "." || seg == ".." {
+				return "", false
+			}
+			clean = append(clean, seg)
+		}
+	}
+	if len(clean) == 0 {
+		return "", false
+	}
+	return path.Join(clean...), true
 }
 
 func getBencodeString(dict map[string]bencodeValue, keys ...string) string {

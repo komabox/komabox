@@ -145,7 +145,7 @@ func NewStore(opts StoreOptions) (*Store, error) {
 	}
 
 	if s.logsDir != "" && s.maxDiskBytes > 0 {
-		if err := os.MkdirAll(s.logsDir, 0o755); err != nil {
+		if err := os.MkdirAll(s.logsDir, 0o700); err != nil {
 			return nil, fmt.Errorf("create logs directory: %w", err)
 		}
 		s.loadExistingFiles()
@@ -448,7 +448,7 @@ func (s *Store) loadExistingFiles() {
 
 func (s *Store) openActiveFileLocked() error {
 	p := filepath.Join(s.logsDir, activeLogFileName)
-	f, err := os.OpenFile(p, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	f, err := os.OpenFile(p, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
 		return fmt.Errorf("open log store file: %w", err)
 	}

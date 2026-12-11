@@ -13,43 +13,43 @@ import (
 	"path/filepath"
 )
 
-// DirArchive streams naturally-sorted loose image files from a directory on disk.
+// DirArchive streams naturally-sorted loose image files from a directory on disk,
+// confined to root via os.Root so symlinks and relative segments cannot escape.
 type DirArchive struct {
-	root  string
-	pages []string
+	root  *os.Root
+	pages []string // slash-separated paths relative to root
 }
 
 // OpenDir scans dirPath for readable image pages and sorts them naturally.
 func OpenDir(dirPath string) (*DirArchive, error) {
+	root, err := os.OpenRoot(dirPath)
+	if err != nil {
+		return nil, errors.New("open image directory failed")
+	}
 	var pages []string
-	err := filepath.WalkDir(dirPath, func(p string, d fs.DirEntry, err error) error {
+	walkErr := fs.WalkDir(root.FS(), ".", func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		if d.IsDir() {
+		if d.IsDir() || d.Type()&fs.ModeSymlink != 0 {
 			return nil
 		}
-		rel, relErr := filepath.Rel(dirPath, p)
-		if relErr != nil {
-			return relErr
-		}
-		if isUsableImageName(filepath.ToSlash(rel)) {
+		if isUsableImageName(p) {
 			pages = append(pages, p)
 		}
 		return nil
 	})
-	if err != nil {
-		return nil, fmt.Errorf("scan image dir %q: %w", dirPath, err)
+	if walkErr != nil {
+		_ = root.Close()
+		return nil, errors.New("scan image directory failed")
 	}
-	sortNaturally(pages, func(p string) string {
-		rel, _ := filepath.Rel(dirPath, p)
-		return filepath.ToSlash(rel)
-	})
+	sortNaturally(pages, func(p string) string { return p })
 	if len(pages) == 0 {
+		_ = root.Close()
 		return nil, errors.New("directory contains no readable image pages")
 	}
 	return &DirArchive{
-		root:  dirPath,
+		root:  root,
 		pages: pages,
 	}, nil
 }
@@ -67,17 +67,17 @@ func (d *DirArchive) PageName(index int) (string, error) {
 	return filepath.Base(d.pages[index]), nil
 }
 
-// OpenPage opens a loose image file on disk.
+// OpenPage opens a loose image file strictly within the confined directory root.
 func (d *DirArchive) OpenPage(_ context.Context, index int) (io.ReadCloser, string, string, error) {
 	if index < 0 || index >= len(d.pages) {
 		return nil, "", "", fmt.Errorf("page index %d out of range [0, %d)", index, len(d.pages))
 	}
-	p := d.pages[index]
-	f, err := os.Open(p)
+	rel := d.pages[index]
+	f, err := d.root.Open(rel)
 	if err != nil {
 		return nil, "", "", err
 	}
-	name := filepath.Base(p)
+	name := filepath.Base(rel)
 	var size int64
 	if st, statErr := f.Stat(); statErr == nil {
 		size = st.Size()
@@ -85,7 +85,10 @@ func (d *DirArchive) OpenPage(_ context.Context, index int) (io.ReadCloser, stri
 	return WrapSized(f, size), name, ContentTypeForFilename(name), nil
 }
 
-// Close satisfies PageArchive.
+// Close releases the underlying confined directory root handle.
 func (d *DirArchive) Close() error {
+	if d.root != nil {
+		return d.root.Close()
+	}
 	return nil
 }

@@ -100,7 +100,7 @@ func main() {
 		}
 	}
 
-	if err := os.MkdirAll(cfg.DebridCacheDir(), 0o755); err != nil {
+	if err := os.MkdirAll(cfg.DebridCacheDir(), 0o700); err != nil {
 		logger.Warn("failed to create debrid cache directory", "dir", cfg.DebridCacheDir(), "err", err)
 	}
 
@@ -166,6 +166,8 @@ func main() {
 		Addr:              cfg.Addr,
 		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       120 * time.Second,
+		MaxHeaderBytes:    64 << 10,
 	}
 
 	errCh := make(chan error, 1)
@@ -181,11 +183,21 @@ func main() {
 			"storageLimitBytes", cfg.StorageLimitBytes,
 			"torrentDir", cfg.TorrentDir,
 			"debridEnabled", debridMgr.Enabled(),
-			"apiAuthEnabled", cfg.APIToken != "",
-			"adminAuthEnabled", cfg.AdminKey != "" || cfg.APIToken != "",
+			"apiAuthEnabled", cfg.APIToken != "" || cfg.AdminKey != "",
+			"adminAuthEnabled", cfg.AdminKey != "",
 		)
 		if cfg.AdminKey == "" && cfg.APIToken == "" {
-			logger.Warn("authentication is disabled (KOMABOX_ADMIN_KEY and KOMABOX_ACCESS_TOKEN are unset); set at least one before exposing Komabox outside a trusted network")
+			logger.Warn("authentication is disabled (KOMABOX_ADMIN_KEY and KOMABOX_ACCESS_TOKEN are unset); set both before exposing Komabox outside a trusted network")
+		} else if cfg.AdminKey == "" && cfg.APIToken != "" {
+			logger.Warn("KOMABOX_ADMIN_KEY is unset while KOMABOX_ACCESS_TOKEN is set; /admin/api/* is disabled until KOMABOX_ADMIN_KEY is configured")
+		} else if cfg.AdminKey != "" && cfg.APIToken == "" {
+			logger.Info("KOMABOX_ACCESS_TOKEN is unset; /api/v1/* requires KOMABOX_ADMIN_KEY")
+		}
+		if cfg.AdminKey != "" && len(cfg.AdminKey) < 32 {
+			logger.Warn("KOMABOX_ADMIN_KEY is shorter than 32 characters; consider using a stronger secret (e.g. openssl rand -hex 32)")
+		}
+		if cfg.APIToken != "" && len(cfg.APIToken) < 32 {
+			logger.Warn("KOMABOX_ACCESS_TOKEN is shorter than 32 characters; consider using a stronger secret (e.g. openssl rand -hex 32)")
 		}
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- err

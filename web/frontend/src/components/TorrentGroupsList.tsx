@@ -3,7 +3,7 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronDown, ChevronUp, ExternalLink } from "lucide-react";
-import { availabilityBadgeTone, fmtAvailability, fmtBytes, fmtCategory, fmtDate } from "../lib/format";
+import { availabilityBadgeTone, fmtAvailability, fmtBytes, fmtCategory, fmtDate, isSafeHttpUrl } from "../lib/format";
 import type { ReleaseItem } from "../types/api";
 
 export interface TorrentGroup {
@@ -375,7 +375,7 @@ export function TorrentGroupsList({
               <div className="min-w-0 flex-1 space-y-2">
                 <div className="break-words text-sm font-semibold text-neutral-100">
                   {g.torrentTitle}
-                  {showTorrentActions && g.nyaaId > 0 && nyaaBaseUrl && (
+                  {showTorrentActions && g.nyaaId > 0 && isSafeHttpUrl(nyaaBaseUrl) && (
                     <>
                       {" "}
                       <a

@@ -161,7 +161,7 @@ func Open(dbPath string) (*Store, error) {
 		return nil, errors.New("dbPath is required")
 	}
 	if dbPath != ":memory:" && !strings.HasPrefix(dbPath, "file:") {
-		if err := os.MkdirAll(filepath.Dir(dbPath), 0o755); err != nil {
+		if err := os.MkdirAll(filepath.Dir(dbPath), 0o700); err != nil {
 			return nil, fmt.Errorf("create db dir: %w", err)
 		}
 	}
@@ -181,6 +181,9 @@ func Open(dbPath string) (*Store, error) {
 	if err := s.migrate(); err != nil {
 		_ = db.Close()
 		return nil, err
+	}
+	if dbPath != ":memory:" && !strings.HasPrefix(dbPath, "file:") {
+		_ = os.Chmod(dbPath, 0o600)
 	}
 	return s, nil
 }

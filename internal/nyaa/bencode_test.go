@@ -110,3 +110,42 @@ func TestDecodeMetainfoMultiSeriesNestedDirectories(t *testing.T) {
 		t.Fatalf("unexpected file[1] meta: %+v", meta.Files[1].Meta)
 	}
 }
+
+func TestDecodeMetainfoRejectsDeepNestingAndTraversalPaths(t *testing.T) {
+	// 1. Excessive nesting must fail cleanly instead of overflowing the stack.
+	deep := make([]byte, 0, 200)
+	deep = append(deep, 'd', '1', ':', 'a')
+	for i := 0; i < 80; i++ {
+		deep = append(deep, 'l')
+	}
+	for i := 0; i < 80; i++ {
+		deep = append(deep, 'e')
+	}
+	deep = append(deep, 'e')
+	if _, err := DecodeMetainfo(deep); err == nil {
+		t.Fatalf("expected error for deeply nested bencode")
+	}
+
+	// 2. Traversal segments in file paths are skipped and info.name is sanitized to its base name.
+	filesList := "l" +
+		"d6:lengthi1024e4:pathl" + bencodeStr("..") + bencodeStr("..") + bencodeStr("secret.cbz") + "ee" +
+		"d6:lengthi2048e4:pathl" + bencodeStr("Safe Vol 01.cbz") + "ee" +
+		"e"
+	pieces := "01234567890123456789"
+	infoDict := "d" +
+		"5:files" + filesList +
+		"4:name" + bencodeStr("../../evil-root") +
+		"12:piece lengthi262144e" +
+		"6:pieces" + bencodeStr(pieces) +
+		"e"
+	meta, err := DecodeMetainfo([]byte("d4:info" + infoDict + "e"))
+	if err != nil {
+		t.Fatalf("DecodeMetainfo failed: %v", err)
+	}
+	if meta.Name != "evil-root" {
+		t.Fatalf("expected sanitized base name 'evil-root', got %q", meta.Name)
+	}
+	if len(meta.Files) != 1 || meta.Files[0].Path != "Safe Vol 01.cbz" {
+		t.Fatalf("expected traversal file to be dropped, got %+v", meta.Files)
+	}
+}

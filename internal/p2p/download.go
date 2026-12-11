@@ -105,8 +105,8 @@ func (m *Manager) StartP2PDownload(ctx context.Context, req P2PDownloadRequest) 
 		return TransferStatus{}, errors.New("p2p engine unavailable")
 	}
 	hash := strings.ToLower(strings.TrimSpace(req.InfoHash))
-	if hash == "" {
-		return TransferStatus{}, errors.New("infoHash is required")
+	if !nyaa.IsValidInfoHash(hash) {
+		return TransferStatus{}, errors.New("valid 40-char hex infoHash is required")
 	}
 
 	// Mutual exclusion: ensure no Debrid HTTPS job is writing to this torrent concurrently.
@@ -268,8 +268,8 @@ func (m *Manager) StartDebridDownload(ctx context.Context, req DebridDownloadReq
 		return TransferStatus{}, errors.New("debrid resolver unavailable")
 	}
 	hash := strings.ToLower(strings.TrimSpace(req.InfoHash))
-	if hash == "" {
-		return TransferStatus{}, errors.New("infoHash is required")
+	if !nyaa.IsValidInfoHash(hash) {
+		return TransferStatus{}, errors.New("valid 40-char hex infoHash is required")
 	}
 
 	// Mutual exclusion: drop any active P2P handle for this infoHash before Debrid writes to disk.

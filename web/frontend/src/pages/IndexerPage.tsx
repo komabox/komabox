@@ -21,7 +21,7 @@ import {
 } from "lucide-react";
 import { useApp } from "../context/AppContext";
 import { apiJSON, fetchHealthz } from "../lib/api";
-import { ANILIST_LOGO_URL, fmtBytes, fmtCatalogSource, fmtCategory, fmtDate } from "../lib/format";
+import { ANILIST_LOGO_URL, fmtBytes, fmtCatalogSource, fmtCategory, fmtDate, isSafeHttpUrl } from "../lib/format";
 import type {
   HealthzResponse,
   IndexerImportResult,
@@ -516,7 +516,7 @@ export function IndexerPage() {
                 <div className="min-w-0 flex-1 space-y-1.5">
                   <div className="break-words text-sm font-medium text-neutral-100">
                     {item.title}
-                    {indexerBaseUrl && item.nyaaId > 0 && (
+                    {isSafeHttpUrl(indexerBaseUrl) && item.nyaaId > 0 && (
                       <>
                         {" "}
                         <a

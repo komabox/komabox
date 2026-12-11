@@ -522,7 +522,7 @@ export function SettingsPage() {
               Admin Key (KOMABOX_ADMIN_KEY)
               <div className="flex items-center justify-between rounded-lg border border-neutral-800 bg-neutral-950/70 px-3 py-2 text-sm">
                 <span className={meta?.hasAdminKey ? "text-emerald-300" : "text-neutral-400"}>
-                  {meta?.hasAdminKey ? "Enabled via environment" : "Not set (falls back to access token)"}
+                  {meta?.hasAdminKey ? "Enabled via environment" : meta?.hasApiToken ? "Not set (admin API disabled)" : "Not set (open access)"}
                 </span>
                 <span className="text-[11px] text-neutral-500">Set in .env</span>
               </div>
@@ -532,7 +532,7 @@ export function SettingsPage() {
               Client Access Token (KOMABOX_ACCESS_TOKEN)
               <div className="flex items-center justify-between rounded-lg border border-neutral-800 bg-neutral-950/70 px-3 py-2 text-sm">
                 <span className={meta?.hasApiToken ? "text-emerald-300" : "text-neutral-400"}>
-                  {meta?.hasApiToken ? "Enabled via environment" : "Disabled (open access)"}
+                  {meta?.hasApiToken ? "Enabled via environment" : meta?.hasAdminKey ? "Protected by Admin Key" : "Disabled (open access)"}
                 </span>
                 <span className="text-[11px] text-neutral-500">Set in .env</span>
               </div>

@@ -14,7 +14,7 @@ import {
   Terminal,
 } from "lucide-react";
 import { useApp } from "../context/AppContext";
-import { apiJSON } from "../lib/api";
+import { apiFetch, apiJSON } from "../lib/api";
 import { copyToClipboard } from "../lib/clipboard";
 import { fmtProviderName, fmtRate, fmtTransferState, streamPageUrl } from "../lib/format";
 import type { PageInfo, PagesResult } from "../types/api";
@@ -38,6 +38,7 @@ function StripPage({
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [shouldLoad, setShouldLoad] = useState(false);
+  const [blobSrc, setBlobSrc] = useState<string>("");
   const [loaded, setLoaded] = useState(false);
   const [errored, setErrored] = useState(false);
   const [retryTick, setRetryTick] = useState(0);
@@ -45,6 +46,7 @@ function StripPage({
 
   useEffect(() => {
     setShouldLoad(false);
+    setBlobSrc("");
     setLoaded(false);
     setErrored(false);
     setNaturalSize(null);
@@ -90,6 +92,38 @@ function StripPage({
   const effectiveSrc =
     retryTick > 0 ? `${src}${src.includes("?") ? "&" : "?"}retry=${retryTick}` : src;
 
+  useEffect(() => {
+    if (!shouldLoad) {
+      setBlobSrc("");
+      return;
+    }
+    const controller = new AbortController();
+    let createdUrl = "";
+    let cancelled = false;
+    setErrored(false);
+
+    void apiFetch(effectiveSrc, { signal: controller.signal })
+      .then(async (resp) => {
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const blob = await resp.blob();
+        if (cancelled) return;
+        createdUrl = URL.createObjectURL(blob);
+        setBlobSrc(createdUrl);
+      })
+      .catch((err) => {
+        if (cancelled || (err instanceof DOMException && err.name === "AbortError")) return;
+        setErrored(true);
+      });
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+      if (createdUrl) {
+        URL.revokeObjectURL(createdUrl);
+      }
+    };
+  }, [shouldLoad, effectiveSrc]);
+
   let placeholderSizeClass = "w-full max-w-[920px] aspect-[2/3]";
   let placeholderStyle: CSSProperties | undefined;
 
@@ -125,9 +159,9 @@ function StripPage({
           : `relative flex items-center justify-center rounded bg-neutral-900/80 ring-1 ring-neutral-800/60 ${placeholderSizeClass}`
       }
     >
-      {shouldLoad && !errored && (
+      {shouldLoad && blobSrc && !errored && (
         <img
-          src={effectiveSrc}
+          src={blobSrc}
           alt={page.name}
           decoding="async"
           onLoad={(e) => {
@@ -199,7 +233,8 @@ export function ReaderPage() {
   const stageRef = useRef<HTMLDivElement>(null);
   const wasPlaceholderRef = useRef(false);
   const prevPageIndexRef = useRef<number>(pageIndex);
-  const preloadedImagesRef = useRef<Map<string, HTMLImageElement>>(new Map());
+  const blobCacheRef = useRef<Map<string, Promise<string>>>(new Map());
+  const blobUrlsRef = useRef<Map<string, string>>(new Map());
 
   const pagesEndpoint = useMemo(() => {
     const qs = new URLSearchParams();
@@ -299,13 +334,22 @@ export function ReaderPage() {
 
   const pageCacheBust = result?.isPlaceholder || reloadTick ? reloadTick : undefined;
 
-  // Clear in-memory single-page image cache when stream identity or cache-bust changes.
-  useEffect(() => {
-    preloadedImagesRef.current.clear();
-  }, [activeToken, uncached, token, pageCacheBust]);
+  const clearBlobCache = useCallback(() => {
+    for (const blobUrl of blobUrlsRef.current.values()) {
+      URL.revokeObjectURL(blobUrl);
+    }
+    blobUrlsRef.current.clear();
+    blobCacheRef.current.clear();
+  }, []);
 
-  const getOrPreloadImage = useCallback((url: string): HTMLImageElement => {
-    const cache = preloadedImagesRef.current;
+  // Clear in-memory single-page blob cache when stream identity or cache-bust changes, and on unmount.
+  useEffect(() => {
+    clearBlobCache();
+    return clearBlobCache;
+  }, [activeToken, uncached, token, pageCacheBust, clearBlobCache]);
+
+  const getOrLoadBlobUrl = useCallback((url: string): Promise<string> => {
+    const cache = blobCacheRef.current;
     const existing = cache.get(url);
     if (existing) {
       // Refresh insertion order for simple LRU eviction.
@@ -314,46 +358,59 @@ export function ReaderPage() {
       return existing;
     }
 
-    const img = new Image();
-    img.addEventListener(
-      "error",
-      () => {
-        if (cache.get(url) === img) {
-          cache.delete(url);
-        }
-      },
-      { once: true },
-    );
-    img.src = url;
-    cache.set(url, img);
+    const promise = apiFetch(url).then(async (resp) => {
+      if (!resp.ok) {
+        throw new Error(`HTTP ${resp.status}`);
+      }
+      const blob = await resp.blob();
+      const blobUrl = URL.createObjectURL(blob);
+      if (cache.get(url) !== promise) {
+        // Evicted or cleared while in flight.
+        URL.revokeObjectURL(blobUrl);
+        return blobUrl;
+      }
+      blobUrlsRef.current.set(url, blobUrl);
+      return blobUrl;
+    });
+
+    promise.catch(() => {
+      if (cache.get(url) === promise) {
+        cache.delete(url);
+      }
+    });
+
+    cache.set(url, promise);
 
     const maxCachedImages = 24;
     while (cache.size > maxCachedImages) {
       const oldestKey = cache.keys().next().value;
       if (!oldestKey) break;
       cache.delete(oldestKey);
+      const oldBlob = blobUrlsRef.current.get(oldestKey);
+      if (oldBlob) {
+        URL.revokeObjectURL(oldBlob);
+        blobUrlsRef.current.delete(oldestKey);
+      }
     }
 
-    return img;
+    return promise;
   }, []);
 
   const targetSingleSrc = useMemo(() => {
     if (!currentPage) return "";
     return streamPageUrl(activeToken, currentPage.index, {
       uncached,
-      token: token || undefined,
       cacheBust: pageCacheBust,
     });
-  }, [activeToken, currentPage, uncached, token, pageCacheBust]);
+  }, [activeToken, currentPage, uncached, pageCacheBust]);
 
-  // Double-buffer single-page image transitions so the page height and scrollbar never collapse while loading the next page.
+  // Double-buffer single-page image transitions using authenticated Blob URLs (never putting tokens in <img src>).
   useEffect(() => {
     if (mode !== "single" || !targetSingleSrc || !currentPage) return;
-    if (renderedSrc === targetSingleSrc) return;
 
     const isPageTurn = prevPageIndexRef.current !== safePageIndex;
-    const commitPage = () => {
-      setRenderedSrc(targetSingleSrc);
+    const commitPage = (blobUrl: string) => {
+      setRenderedSrc(blobUrl);
       setRenderedAlt(currentPage.name);
       setPageLoading(false);
       if (isPageTurn) {
@@ -362,36 +419,32 @@ export function ReaderPage() {
       }
     };
 
-    const img = getOrPreloadImage(targetSingleSrc);
-    if (img.complete && img.naturalWidth > 0) {
-      commitPage();
+    const cachedBlob = blobUrlsRef.current.get(targetSingleSrc);
+    if (cachedBlob) {
+      if (renderedSrc !== cachedBlob) {
+        commitPage(cachedBlob);
+      }
       return;
     }
 
     let cancelled = false;
     setPageLoading(true);
 
-    const onLoad = () => {
-      if (cancelled) return;
-      commitPage();
-    };
-    const onError = () => {
-      if (cancelled) return;
-      setRenderedSrc(targetSingleSrc);
-      setRenderedAlt(currentPage.name);
-      setPageLoading(false);
-      prevPageIndexRef.current = safePageIndex;
-    };
-
-    img.addEventListener("load", onLoad, { once: true });
-    img.addEventListener("error", onError, { once: true });
+    void getOrLoadBlobUrl(targetSingleSrc)
+      .then((blobUrl) => {
+        if (cancelled) return;
+        commitPage(blobUrl);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setPageLoading(false);
+        prevPageIndexRef.current = safePageIndex;
+      });
 
     return () => {
       cancelled = true;
-      img.removeEventListener("load", onLoad);
-      img.removeEventListener("error", onError);
     };
-  }, [mode, targetSingleSrc, currentPage, renderedSrc, safePageIndex, getOrPreloadImage]);
+  }, [mode, targetSingleSrc, currentPage, renderedSrc, safePageIndex, getOrLoadBlobUrl]);
 
   // Preload 3 pages ahead and 1 page behind when ready in single-page mode.
   useEffect(() => {
@@ -402,12 +455,13 @@ export function ReaderPage() {
       if (idx < 0 || idx >= pages.length) continue;
       const url = streamPageUrl(activeToken, pages[idx].index, {
         uncached,
-        token: token || undefined,
         cacheBust: pageCacheBust,
       });
-      getOrPreloadImage(url);
+      void getOrLoadBlobUrl(url).catch(() => {
+        // Ignore preload failures; active page fetch handles retries/errors.
+      });
     }
-  }, [result?.ready, mode, safePageIndex, pages, activeToken, uncached, token, pageCacheBust, getOrPreloadImage]);
+  }, [result?.ready, mode, safePageIndex, pages, activeToken, uncached, pageCacheBust, getOrLoadBlobUrl]);
 
   const stepPage = useCallback(
     (delta: number) => {
@@ -661,7 +715,6 @@ export function ReaderPage() {
                 page={p}
                 src={streamPageUrl(activeToken, p.index, {
                   uncached,
-                  token: token || undefined,
                   cacheBust: reloadTick || undefined,
                 })}
                 fit={fit}

@@ -137,14 +137,17 @@ export function cleanDescription(raw?: string): string {
     .trim();
 }
 
+export function isSafeHttpUrl(raw?: string): boolean {
+  return Boolean(raw && /^https?:\/\//i.test(raw.trim()));
+}
+
 export function streamPageUrl(
   releaseToken: string,
   pageIndex: number,
-  options?: { uncached?: string; token?: string; cacheBust?: number },
+  options?: { uncached?: string; cacheBust?: number },
 ): string {
   const params = new URLSearchParams();
   if (options?.uncached) params.set("uncached", options.uncached);
-  if (options?.token) params.set("token", options.token);
   if (options?.cacheBust) params.set("_ts", String(options.cacheBust));
   const qs = params.toString();
   return `/api/v1/stream/${encodeURIComponent(releaseToken)}/pages/${pageIndex}${qs ? `?${qs}` : ""}`;

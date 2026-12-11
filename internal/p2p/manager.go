@@ -211,6 +211,7 @@ func NewManager(cfg config.Config, st *store.Store, opts Options) (*Manager, err
 	tcfg.DataDir = cfg.TorrentDir
 	tcfg.DefaultStorage = torrentStore
 	tcfg.Seed = true
+	tcfg.NoDefaultPortForwarding = true
 	tcfg.Slogger = logging.ModuleWithMinLevel("p2p.torrent", logging.LevelWarn)
 	if opts.ListenPort > 0 {
 		tcfg.ListenPort = opts.ListenPort
@@ -335,7 +336,7 @@ func (m *Manager) TryOpenLocalRelease(
 		return nil, false
 	}
 	hash := strings.ToLower(strings.TrimSpace(infoHash))
-	if hash == "" {
+	if !nyaa.IsValidInfoHash(hash) {
 		return nil, false
 	}
 	dbCtx := context.WithoutCancel(ctx)
@@ -346,7 +347,7 @@ func (m *Manager) TryOpenLocalRelease(
 	if err != nil || rec == nil || rec.StoragePath == "" {
 		return nil, false
 	}
-	arc, ok := openFromKnownPath(rec.StoragePath, fileIndex, dirPrefix, m.store, dbCtx, hash)
+	arc, ok := openFromKnownPath(m.torrentDir(), rec.StoragePath, fileIndex, dirPrefix, m.store, dbCtx, hash)
 	if !ok || arc == nil {
 		return nil, false
 	}
@@ -376,12 +377,15 @@ func (m *Manager) openRelease(
 	waitIfNotReady bool,
 ) (archive.PageArchive, TransferStatus, error) {
 	hash := strings.ToLower(strings.TrimSpace(infoHash))
+	if !nyaa.IsValidInfoHash(hash) {
+		return nil, TransferStatus{InfoHash: hash, State: "error"}, errors.New("invalid infoHash")
+	}
 
 	dbCtx := context.WithoutCancel(ctx)
 
 	// Fast path: check if an already-adopted local path exists on disk, or prune if it disappeared.
 	if rec, err := m.store.GetP2PTorrent(dbCtx, hash); err == nil && rec != nil && rec.StoragePath != "" {
-		if arc, ok := openFromKnownPath(rec.StoragePath, fileIndex, dirPrefix, m.store, dbCtx, hash); ok {
+		if arc, ok := openFromKnownPath(m.torrentDir(), rec.StoragePath, fileIndex, dirPrefix, m.store, dbCtx, hash); ok {
 			_ = m.touchAccess(dbCtx, rec)
 			return arc, TransferStatus{
 				InfoHash:      hash,
@@ -442,23 +446,24 @@ func (m *Manager) openRelease(
 	rec := m.recordSelectedFiles(dbCtx, t, hash, torrentRoot, fileIndex)
 
 	fullPath := filepath.Join(baseDir, filepath.FromSlash(targetFile.Path()))
+	safeFullPath, fullPathContained := resolveContainedPath(baseDir, fullPath, false)
 	ext := strings.ToLower(filepath.Ext(targetFile.Path()))
 
 	// If file is already completely on disk, open directly with os.File / rardecode.
-	if targetFile.BytesCompleted() >= targetFile.Length() && fileExists(fullPath) {
+	if targetFile.BytesCompleted() >= targetFile.Length() && fullPathContained && fileExists(safeFullPath) {
 		switch ext {
 		case ".cbz", ".zip":
-			arc, openErr := archive.OpenLocalZIP(fullPath)
+			arc, openErr := archive.OpenLocalZIP(safeFullPath)
 			if openErr == nil {
 				return arc, m.snapshotForFiles(dbCtx, t, targetFile), nil
 			}
 		case ".cbr", ".rar":
-			arc, openErr := archive.OpenRAR(fullPath)
+			arc, openErr := archive.OpenRAR(safeFullPath)
 			if openErr == nil {
 				return arc, m.snapshotForFiles(dbCtx, t, targetFile), nil
 			}
 		}
-	} else if targetFile.BytesCompleted() >= targetFile.Length() && !fileExists(fullPath) {
+	} else if targetFile.BytesCompleted() >= targetFile.Length() && (!fullPathContained || !fileExists(safeFullPath)) {
 		// Piece DB thinks file is complete, but it was deleted from disk: re-verify pieces.
 		_ = t.VerifyDataContext(dbCtx)
 	}
@@ -532,8 +537,8 @@ func (m *Manager) openLooseDirFromTorrent(
 		baseDir := m.torrentDir()
 		dirOnDisk := filepath.Join(baseDir, filepath.FromSlash(selected[0].Path()))
 		dirOnDisk = filepath.Dir(dirOnDisk)
-		if targetFilesExistOnDisk(baseDir, selected) {
-			if arc, err := archive.OpenDir(dirOnDisk); err == nil {
+		if safeDir, ok := resolveContainedPath(baseDir, dirOnDisk, false); ok && targetFilesExistOnDisk(baseDir, selected) {
+			if arc, err := archive.OpenDir(safeDir); err == nil {
 				return arc, m.snapshotForFiles(dbCtx, t, selected...), nil
 			}
 		}
@@ -1495,7 +1500,7 @@ func (m *Manager) CheckReleaseAvailability(ctx context.Context, infoHash string,
 			select {
 			case <-t.GotInfo():
 			default:
-				if rec != nil && isStoredReleaseLocal(ctx, m.store, rec, fileIndex, dirPrefix) {
+				if rec != nil && isStoredReleaseLocal(ctx, m.store, baseDir, rec, fileIndex, dirPrefix) {
 					return catalog.LocalReleaseState{
 						Availability: catalog.AvailLocal,
 						Progress:     1,
@@ -1549,7 +1554,7 @@ func (m *Manager) CheckReleaseAvailability(ctx context.Context, infoHash string,
 	}
 
 	if rec != nil && rec.StoragePath != "" {
-		if isStoredReleaseLocal(ctx, m.store, rec, fileIndex, dirPrefix) {
+		if isStoredReleaseLocal(ctx, m.store, baseDir, rec, fileIndex, dirPrefix) {
 			return catalog.LocalReleaseState{
 				Availability: catalog.AvailLocal,
 				Progress:     1,
@@ -1559,7 +1564,7 @@ func (m *Manager) CheckReleaseAvailability(ctx context.Context, infoHash string,
 	return catalog.LocalReleaseState{}
 }
 
-func isStoredReleaseLocal(ctx context.Context, st *store.Store, rec *store.P2PTorrentRecord, fileIndex int, dirPrefix string) bool {
+func isStoredReleaseLocal(ctx context.Context, st *store.Store, baseDir string, rec *store.P2PTorrentRecord, fileIndex int, dirPrefix string) bool {
 	if rec == nil || strings.TrimSpace(rec.StoragePath) == "" {
 		return false
 	}
@@ -1578,7 +1583,7 @@ func isStoredReleaseLocal(ctx context.Context, st *store.Store, rec *store.P2PTo
 	if _, err := os.Stat(rec.StoragePath); err != nil {
 		return false
 	}
-	return localKnownPathExists(rec.StoragePath, fileIndex, dirPrefix, st, ctx, rec.InfoHash)
+	return localKnownPathExists(baseDir, rec.StoragePath, fileIndex, dirPrefix, st, ctx, rec.InfoHash)
 }
 
 func targetFilesExistOnDisk(baseDir string, files []*torrent.File) bool {
@@ -1672,8 +1677,44 @@ func dirExists(p string) bool {
 	return err == nil && st.IsDir()
 }
 
-func localKnownPathExists(storagePath string, fileIndex int, dirPrefix string, st *store.Store, ctx context.Context, hash string) bool {
-	info, err := os.Stat(storagePath)
+func resolveContainedPath(baseDir, target string, allowEqual bool) (string, bool) {
+	if strings.TrimSpace(baseDir) == "" || strings.TrimSpace(target) == "" {
+		return "", false
+	}
+	absBase, err := filepath.Abs(baseDir)
+	if err != nil {
+		return "", false
+	}
+	absTarget, err := filepath.Abs(target)
+	if err != nil {
+		return "", false
+	}
+	if evalBase, evalErr := filepath.EvalSymlinks(absBase); evalErr == nil {
+		absBase = evalBase
+	}
+	evalTarget, err := filepath.EvalSymlinks(absTarget)
+	if err != nil {
+		return "", false
+	}
+	rel, err := filepath.Rel(absBase, evalTarget)
+	if err != nil {
+		return "", false
+	}
+	if rel == "." {
+		return evalTarget, allowEqual
+	}
+	if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return "", false
+	}
+	return evalTarget, true
+}
+
+func localKnownPathExists(baseDir, storagePath string, fileIndex int, dirPrefix string, st *store.Store, ctx context.Context, hash string) bool {
+	resolvedStorage, ok := resolveContainedPath(baseDir, storagePath, false)
+	if !ok {
+		return false
+	}
+	info, err := os.Stat(resolvedStorage)
 	if err != nil {
 		return false
 	}
@@ -1685,30 +1726,34 @@ func localKnownPathExists(storagePath string, fileIndex int, dirPrefix string, s
 		if len(files) > 0 && fileIndex >= 0 {
 			for _, f := range files {
 				if f.FileIndex == fileIndex {
-					return fileMatchesSize(storagePath, f.Size)
+					return fileMatchesSize(resolvedStorage, f.Size)
 				}
 			}
 		}
 		return info.Size() > 0 && fileIndex <= 0
 	}
-	rootName := filepath.Base(filepath.Clean(storagePath))
+	rootName := filepath.Base(filepath.Clean(resolvedStorage))
 	if dirPrefix != "" {
-		normDir := stripRootPrefix(dirPrefix, rootName)
-		candidate := localDirPath(storagePath, normDir)
-		if !dirExists(candidate) {
+		candidate, dirOK := localDirPath(baseDir, resolvedStorage, dirPrefix)
+		if !dirOK || !dirExists(candidate) {
 			return false
 		}
+		normDir := stripRootPrefix(dirPrefix, rootName)
 		if len(files) == 0 {
 			return true
 		}
 		matched := 0
 		for _, f := range files {
+			if !catalog.IsSafeRelSubpath(f.Path) {
+				continue
+			}
 			rel := stripRootPrefix(f.Path, rootName)
 			if !nyaa.IsImagePath(rel) || !pathWithinDir(rel, normDir) {
 				continue
 			}
 			matched++
-			if !fileMatchesSize(filepath.Join(storagePath, filepath.FromSlash(rel)), f.Size) {
+			targetFile, fileOK := resolveContainedPath(resolvedStorage, filepath.Join(resolvedStorage, filepath.FromSlash(rel)), false)
+			if !fileOK || !fileMatchesSize(targetFile, f.Size) {
 				return false
 			}
 		}
@@ -1727,16 +1772,15 @@ func localKnownPathExists(storagePath string, fileIndex int, dirPrefix string, s
 			break
 		}
 	}
-	if target == nil {
+	if target == nil || !catalog.IsSafeRelSubpath(target.Path) {
 		return false
 	}
 	rel := stripRootPrefix(target.Path, rootName)
-	targetPath := filepath.Join(storagePath, filepath.FromSlash(rel))
-	if fileMatchesSize(targetPath, target.Size) {
-		return true
+	targetPath, fileOK := resolveContainedPath(resolvedStorage, filepath.Join(resolvedStorage, filepath.FromSlash(rel)), false)
+	if !fileOK {
+		return false
 	}
-	alt := filepath.Join(filepath.Dir(storagePath), filepath.FromSlash(rel))
-	return fileMatchesSize(alt, target.Size)
+	return fileMatchesSize(targetPath, target.Size)
 }
 
 func stripRootPrefix(rel, rootName string) string {
@@ -1754,19 +1798,27 @@ func stripRootPrefix(rel, rootName string) string {
 	return rel
 }
 
-func localDirPath(storagePath, dirPrefix string) string {
+func localDirPath(baseDir, storagePath, dirPrefix string) (string, bool) {
+	resolvedStorage, ok := resolveContainedPath(baseDir, storagePath, false)
+	if !ok {
+		return "", false
+	}
 	if dirPrefix == "" || dirPrefix == "." {
-		return storagePath
+		return resolvedStorage, true
 	}
-	candidate := filepath.Join(storagePath, filepath.FromSlash(dirPrefix))
-	if dirExists(candidate) {
-		return candidate
+	if !catalog.IsSafeRelSubpath(dirPrefix) {
+		return "", false
 	}
-	alt := filepath.Join(filepath.Dir(storagePath), filepath.FromSlash(dirPrefix))
-	if dirExists(alt) {
-		return alt
+	rootName := filepath.Base(filepath.Clean(resolvedStorage))
+	normDir := stripRootPrefix(dirPrefix, rootName)
+	if normDir == "" || normDir == "." {
+		return resolvedStorage, true
 	}
-	return candidate
+	if !catalog.IsSafeRelSubpath(normDir) {
+		return "", false
+	}
+	candidate := filepath.Join(resolvedStorage, filepath.FromSlash(normDir))
+	return resolveContainedPath(resolvedStorage, candidate, true)
 }
 
 func pathWithinDir(rel, dirPrefix string) bool {
@@ -1925,14 +1977,18 @@ func (m *Manager) ListTorrentFiles(ctx context.Context, infoHash string) []store
 	}
 	if len(files) > 0 && m.store != nil {
 		if rec, err := m.store.GetP2PTorrent(ctx, hash); err == nil && rec != nil && rec.StoragePath != "" {
-			populateLocalModTimes(rec.StoragePath, files)
+			populateLocalModTimes(m.torrentDir(), rec.StoragePath, files)
 		}
 	}
 	return files
 }
 
-func populateLocalModTimes(storagePath string, files []store.TorrentFileRecord) {
-	info, err := os.Stat(storagePath)
+func populateLocalModTimes(baseDir, storagePath string, files []store.TorrentFileRecord) {
+	resolvedStorage, ok := resolveContainedPath(baseDir, storagePath, false)
+	if !ok {
+		return
+	}
+	info, err := os.Stat(resolvedStorage)
 	if err != nil {
 		return
 	}
@@ -1943,14 +1999,16 @@ func populateLocalModTimes(storagePath string, files []store.TorrentFileRecord) 
 		}
 		return
 	}
-	rootName := filepath.Base(filepath.Clean(storagePath))
-	parentDir := filepath.Dir(storagePath)
+	rootName := filepath.Base(filepath.Clean(resolvedStorage))
 	for i := range files {
+		if !catalog.IsSafeRelSubpath(files[i].Path) {
+			continue
+		}
 		rel := stripRootPrefix(files[i].Path, rootName)
-		if fi, statErr := os.Stat(filepath.Join(storagePath, filepath.FromSlash(rel))); statErr == nil {
-			files[i].ModTime = fi.ModTime().Unix()
-		} else if fi, statErr := os.Stat(filepath.Join(parentDir, filepath.FromSlash(rel))); statErr == nil {
-			files[i].ModTime = fi.ModTime().Unix()
+		if target, contained := resolveContainedPath(resolvedStorage, filepath.Join(resolvedStorage, filepath.FromSlash(rel)), false); contained {
+			if fi, statErr := os.Stat(target); statErr == nil {
+				files[i].ModTime = fi.ModTime().Unix()
+			}
 		}
 	}
 }
@@ -2344,45 +2402,53 @@ func waitForFileComplete(ctx context.Context, f *torrent.File) error {
 	}
 }
 
-func openFromKnownPath(storagePath string, fileIndex int, dirPrefix string, st *store.Store, ctx context.Context, hash string) (archive.PageArchive, bool) {
-	if !localKnownPathExists(storagePath, fileIndex, dirPrefix, st, ctx, hash) {
+func openFromKnownPath(baseDir, storagePath string, fileIndex int, dirPrefix string, st *store.Store, ctx context.Context, hash string) (archive.PageArchive, bool) {
+	if !localKnownPathExists(baseDir, storagePath, fileIndex, dirPrefix, st, ctx, hash) {
 		return nil, false
 	}
-	info, err := os.Stat(storagePath)
+	resolvedStorage, ok := resolveContainedPath(baseDir, storagePath, false)
+	if !ok {
+		return nil, false
+	}
+	info, err := os.Stat(resolvedStorage)
 	if err != nil {
 		return nil, false
 	}
 	if !info.IsDir() {
-		arc, ok := openArchiveByExt(storagePath)
+		arc, ok := openArchiveByExt(resolvedStorage)
 		return arc, ok
 	}
 	if dirPrefix != "" {
-		rootName := filepath.Base(filepath.Clean(storagePath))
-		candidate := localDirPath(storagePath, stripRootPrefix(dirPrefix, rootName))
+		candidate, dirOK := localDirPath(baseDir, resolvedStorage, dirPrefix)
+		if !dirOK {
+			return nil, false
+		}
 		if arc, err := archive.OpenDir(candidate); err == nil {
 			return arc, true
 		}
+		return nil, false
 	}
 	if st == nil {
 		return nil, false
 	}
 	files, err := st.GetTorrentFiles(ctx, hash)
 	if err == nil && fileIndex >= 0 && fileIndex < len(files) {
-		rootName := filepath.Base(filepath.Clean(storagePath))
-		rel := stripRootPrefix(files[fileIndex].Path, rootName)
-		target := filepath.Join(storagePath, filepath.FromSlash(rel))
-		if !fileExists(target) {
-			// Handle single-directory layout where storagePath already includes the torrent root folder.
-			target = filepath.Join(filepath.Dir(storagePath), filepath.FromSlash(rel))
+		if !catalog.IsSafeRelSubpath(files[fileIndex].Path) {
+			return nil, false
 		}
-		if arc, ok := openArchiveByExt(target); ok {
-			return arc, true
+		rootName := filepath.Base(filepath.Clean(resolvedStorage))
+		rel := stripRootPrefix(files[fileIndex].Path, rootName)
+		target, fileOK := resolveContainedPath(resolvedStorage, filepath.Join(resolvedStorage, filepath.FromSlash(rel)), false)
+		if fileOK {
+			if arc, ok := openArchiveByExt(target); ok {
+				return arc, true
+			}
 		}
 	}
 	if dirPrefix == "" && len(files) > 0 && fileIndex >= 0 {
 		return nil, false
 	}
-	if arc, err := archive.OpenDir(storagePath); err == nil {
+	if arc, err := archive.OpenDir(resolvedStorage); err == nil {
 		return arc, true
 	}
 	return nil, false

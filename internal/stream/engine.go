@@ -296,10 +296,7 @@ func (e *Engine) resolveArchive(ctx context.Context, releaseToken, uncachedOverr
 	}
 
 	cfg := e.getConfig()
-	policy := cfg.DefaultUncachedPolicy
-	if trimmed := strings.TrimSpace(uncachedOverride); trimmed != "" && !strings.EqualFold(trimmed, "default") {
-		policy = config.NormalizeUncachedPolicy(trimmed)
-	}
+	policy := config.ClampUncachedPolicy(cfg.DefaultUncachedPolicy, uncachedOverride)
 
 	torrentTitle, displayTitle, filePath, rawMetainfo := e.resolveMeta(ctx, payload)
 
@@ -454,13 +451,21 @@ func (e *Engine) resolveArchive(ctx context.Context, releaseToken, uncachedOverr
 }
 
 func (e *Engine) openDebridURL(ctx context.Context, infoHash, filePath, cdnURL string) (archive.PageArchive, error) {
+	normHash := strings.ToLower(strings.TrimSpace(infoHash))
+	if !nyaa.IsValidInfoHash(normHash) {
+		return nil, errors.New("invalid infoHash")
+	}
 	ext := strings.ToLower(path.Ext(filePath))
 	if ext == ".cbr" || ext == ".rar" {
-		baseName := path.Base(filePath)
-		if baseName == "" || baseName == "." {
-			baseName = infoHash + ".cbr"
+		baseName := path.Base(strings.ReplaceAll(filePath, "\\", "/"))
+		if baseName == "" || baseName == "." || baseName == ".." || baseName == "/" {
+			baseName = normHash + ".cbr"
 		}
-		dst := filepath.Join(e.getConfig().DebridCacheDir(), infoHash, baseName)
+		cacheDir := filepath.Clean(e.getConfig().DebridCacheDir())
+		dst := filepath.Clean(filepath.Join(cacheDir, normHash, baseName))
+		if dst == cacheDir || !strings.HasPrefix(dst, cacheDir+string(filepath.Separator)) {
+			return nil, errors.New("invalid debrid cache destination")
+		}
 		if _, err := os.Stat(dst); err != nil {
 			if dlErr := archive.DownloadToFile(ctx, e.http, cdnURL, dst); dlErr != nil {
 				return nil, fmt.Errorf("download debrid rar archive: %w", dlErr)

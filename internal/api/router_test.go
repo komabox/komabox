@@ -150,11 +150,20 @@ func TestAPIRoutesAndAuth(t *testing.T) {
 		t.Fatalf("unexpected releases payload: %+v", releasesResp.Releases)
 	}
 
+	// Query-string ?token= is rejected on JSON API routes (headers required).
 	req = httptest.NewRequest(http.MethodGet, "/api/v1/release/"+releasesResp.Releases[0].ReleaseToken+"/series?token=secret-token", nil)
 	rec = httptest.NewRecorder()
 	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 when using ?token= on JSON route, got %d body=%s", rec.Code, rec.Body.String())
+	}
+
+	req = httptest.NewRequest(http.MethodGet, "/api/v1/release/"+releasesResp.Releases[0].ReleaseToken+"/series", nil)
+	req.Header.Set("Authorization", "Bearer secret-token")
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
-		t.Fatalf("expected 200 on release series lookup, got %d body=%s", rec.Code, rec.Body.String())
+		t.Fatalf("expected 200 on release series lookup with header, got %d body=%s", rec.Code, rec.Body.String())
 	}
 	var resolveResp struct {
 		SeriesID string `json:"seriesId"`
@@ -163,22 +172,39 @@ func TestAPIRoutesAndAuth(t *testing.T) {
 		t.Fatalf("expected al:777 from release lookup, got %+v err=%v", resolveResp, err)
 	}
 
-	// AdminKey protects /admin/api/* separately from APIToken.
+	// When only APIToken is set and AdminKey is unset, /admin/api/* is disabled (403).
+	req = httptest.NewRequest(http.MethodGet, "/admin/api/overview", nil)
+	req.Header.Set("Authorization", "Bearer secret-token")
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 on /admin/api/overview when only APIToken is set, got %d body=%s", rec.Code, rec.Body.String())
+	}
+
+	// AdminKey protects both /admin/api/* and /api/v1/* (fail-closed) when APIToken is unset.
 	cfg.AdminKey = "admin-only-key"
 	cfg.APIToken = ""
 	adminOnlyRouter := NewRouter(cfg, st, cat, nil)
 
-	// /api/v1/browse stays open when only AdminKey is set.
+	// /api/v1/browse fails closed (401) without AdminKey.
 	rec = httptest.NewRecorder()
 	adminOnlyRouter.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/browse", nil))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("expected /api/v1/browse open when only AdminKey is set, got %d", rec.Code)
-	}
-	// /admin/api/overview requires AdminKey.
-	rec = httptest.NewRecorder()
-	adminOnlyRouter.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/admin/api/overview", nil))
 	if rec.Code != http.StatusUnauthorized {
-		t.Fatalf("expected 401 on /admin/api/overview without AdminKey, got %d", rec.Code)
+		t.Fatalf("expected 401 on /api/v1/browse when only AdminKey is set and no token provided, got %d", rec.Code)
+	}
+	// /api/v1/browse succeeds with AdminKey header.
+	req = httptest.NewRequest(http.MethodGet, "/api/v1/browse", nil)
+	req.Header.Set("Authorization", "Bearer admin-only-key")
+	rec = httptest.NewRecorder()
+	adminOnlyRouter.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on /api/v1/browse with AdminKey header, got %d", rec.Code)
+	}
+	// /admin/api/overview requires AdminKey (and rejects ?token=).
+	rec = httptest.NewRecorder()
+	adminOnlyRouter.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/admin/api/overview?token=admin-only-key", nil))
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 on /admin/api/overview with query token, got %d", rec.Code)
 	}
 	req = httptest.NewRequest(http.MethodGet, "/admin/api/overview", nil)
 	req.Header.Set("Authorization", "Bearer admin-only-key")
@@ -1396,4 +1422,237 @@ func TestAdminTestServiceEndpoint(t *testing.T) {
 	if rec404.Code != http.StatusNotFound {
 		t.Fatalf("expected 404 for unknown provider, got %d", rec404.Code)
 	}
+}
+
+func TestSecurityPathTraversalAndSymlinks(t *testing.T) {
+	tmp := t.TempDir()
+	torrentDir := filepath.Join(tmp, "torrents")
+	seriesDir := filepath.Join(torrentDir, "Sample Series")
+	_ = os.MkdirAll(seriesDir, 0o755)
+	_ = os.WriteFile(filepath.Join(seriesDir, "01.jpg"), []byte("legit-page-bytes"), 0o644)
+
+	secretDir := filepath.Join(tmp, "secret")
+	_ = os.MkdirAll(secretDir, 0o755)
+	secretFile := filepath.Join(secretDir, "private.png")
+	_ = os.WriteFile(secretFile, []byte("SECRET-BYTES-OUTSIDE-TORRENT-DIR"), 0o644)
+
+	// Place a symlink inside TorrentDir pointing to a secret image outside TorrentDir.
+	_ = os.Symlink(secretFile, filepath.Join(seriesDir, "02.png"))
+
+	st, err := store.Open(filepath.Join(tmp, "sec.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	cfg := config.Load()
+	cfg.TorrentDir = torrentDir
+	cfg.DataDir = filepath.Join(tmp, "data")
+	cfg.AdminKey = "admin-secret-value-at-least-32-chars"
+	cfg.APIToken = "client-token-value-at-least-32-chars"
+
+	p2pMgr, err := p2p.NewManager(cfg, st, p2p.Options{DisableNetwork: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p2pMgr.Close()
+	if _, err := p2pMgr.ScanStorage(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	statuses, _ := p2pMgr.ListStatus(context.Background())
+	if len(statuses) != 1 {
+		t.Fatalf("expected 1 adopted torrent, got %+v", statuses)
+	}
+
+	eng := stream.NewEngine(cfg, st, debrid.NewManager(nil, st), p2pMgr, nil)
+	defer eng.Close()
+	cat := catalog.NewService(st, nyaa.NewClient("https://mirror.example.test", "t", nil), nil)
+	router := NewRouter(cfg, st, cat, eng)
+
+	// 1. Crafted unsigned base64 token with DirPrefix="../../secret" must be rejected.
+	rawTraversal := `{"h":"` + statuses[0].InfoHash + `","i":-1,"d":"../../secret"}`
+	// RawURLEncoding without padding.
+	forgedTok := encodeBase64RawURL([]byte(rawTraversal))
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/stream/"+forgedTok+"/pages/0", nil)
+	req.Header.Set("Authorization", "Bearer "+cfg.APIToken)
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code == http.StatusOK || strings.Contains(rec.Body.String(), "SECRET-BYTES") {
+		t.Fatalf("path traversal succeeded: status=%d body=%q", rec.Code, rec.Body.String())
+	}
+
+	// 2. Legitimate folder token must serve 01.jpg and MUST NOT expose symlinked 02.png.
+	legitTok, err := catalog.EncodeReleaseToken(catalog.ReleaseTokenPayload{
+		InfoHash:  statuses[0].InfoHash,
+		FileIndex: -1,
+		DirPrefix: "Sample Series",
+	})
+	if err != nil {
+		t.Fatalf("EncodeReleaseToken failed: %v", err)
+	}
+	req = httptest.NewRequest(http.MethodGet, "/api/v1/stream/"+legitTok+"/pages", nil)
+	req.Header.Set("Authorization", "Bearer "+cfg.APIToken)
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on legit folder /pages, got %d body=%s", rec.Code, rec.Body.String())
+	}
+	var pagesResp stream.PagesResult
+	if err := json.Unmarshal(rec.Body.Bytes(), &pagesResp); err != nil {
+		t.Fatal(err)
+	}
+	if pagesResp.PageCount != 1 {
+		t.Fatalf("expected symlinked image to be excluded (pageCount=1), got %+v", pagesResp)
+	}
+
+	// 3. Page image auth: ?token=APIToken works with Cache-Control: private, while ?token=AdminKey is rejected.
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/stream/"+legitTok+"/pages/0?token="+cfg.APIToken, nil))
+	if rec.Code != http.StatusOK || rec.Body.String() != "legit-page-bytes" {
+		t.Fatalf("expected 200 with ?token=APIToken on page stream, got %d body=%q", rec.Code, rec.Body.String())
+	}
+	if cc := rec.Header().Get("Cache-Control"); cc != "private, max-age=3600" {
+		t.Fatalf("expected Cache-Control private on authenticated page stream, got %q", cc)
+	}
+
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/stream/"+legitTok+"/pages/0?token="+cfg.AdminKey, nil))
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 when passing AdminKey in ?token= query param, got %d", rec.Code)
+	}
+}
+
+func TestSecurityPolicyClampNoCacheHeadersAndInputValidation(t *testing.T) {
+	tmp := t.TempDir()
+	st, err := store.Open(filepath.Join(tmp, "sec-policy.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	const htmlPage = `<!doctype html><html><body>
+<table class="table torrent-list"><tbody>
+	<tr>
+		<td><a href="/?c=3_1"></a></td>
+		<td colspan="2"><a href="/view/901">[GroupA] Sample Series Vol. 01 (CBZ)</a></td>
+		<td><a href="/download/901.torrent">dl</a><a href="magnet:?xt=urn:btih:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa">m</a></td>
+		<td>40.0 MiB</td><td data-timestamp="1700000100">2023-11-14 22:15</td><td>15</td><td>1</td><td>40</td>
+	</tr>
+</tbody></table></body></html>`
+
+	upstreamHits := 0
+	httpClient := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			upstreamHits++
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewBufferString(htmlPage))}, nil
+		}),
+	}
+	nyaaClient := nyaa.NewClient("https://mirror.example.test", "komabox-test/0.1", httpClient)
+	cat := catalog.NewService(st, nyaaClient, stubEnricher{})
+
+	cfg := config.Load()
+	cfg.NyaaURL = "https://mirror.example.test"
+	cfg.DefaultUncachedPolicy = config.UncachedPolicyHide
+	cfg.AdminKey = "admin-secret-value-at-least-32-chars"
+	cfg.APIToken = "client-token-value-at-least-32-chars"
+
+	eng := stream.NewEngine(cfg, st, debrid.NewManager(nil, st), nil, httpClient)
+	defer eng.Close()
+	router := NewRouter(cfg, st, cat, eng)
+
+	// 1. Security headers present on responses.
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	if rec.Header().Get("X-Content-Type-Options") != "nosniff" ||
+		rec.Header().Get("Referrer-Policy") != "no-referrer" ||
+		rec.Header().Get("X-Frame-Options") != "DENY" ||
+		!strings.Contains(rec.Header().Get("Content-Security-Policy"), "frame-ancestors 'none'") {
+		t.Fatalf("missing expected security headers: %+v", rec.Header())
+	}
+
+	// 2. Client ?nocache=1 is ignored for APIToken, honored for AdminKey.
+	browseWith := func(tok, query string) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/browse"+query, nil)
+		req.Header.Set("Authorization", "Bearer "+tok)
+		r := httptest.NewRecorder()
+		router.ServeHTTP(r, req)
+		if r.Code != http.StatusOK {
+			t.Fatalf("expected 200 on browse, got %d body=%s", r.Code, r.Body.String())
+		}
+	}
+	browseWith(cfg.APIToken, "?page=1")
+	browseWith(cfg.APIToken, "?page=1&nocache=1")
+	if upstreamHits != 1 {
+		t.Fatalf("expected client ?nocache=1 to be ignored (upstreamHits=1), got %d", upstreamHits)
+	}
+	browseWith(cfg.AdminKey, "?page=1&nocache=1")
+	if upstreamHits != 2 {
+		t.Fatalf("expected admin ?nocache=1 to bypass cache (upstreamHits=2), got %d", upstreamHits)
+	}
+
+	// 3. Client ?uncached=p2p cannot override server DefaultUncachedPolicy="hide".
+	tok, _ := catalog.EncodeReleaseToken(catalog.ReleaseTokenPayload{
+		InfoHash:  "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+		FileIndex: 0,
+	})
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/stream/"+tok+"/pages?uncached=p2p", nil)
+	req.Header.Set("Authorization", "Bearer "+cfg.APIToken)
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "hide") {
+		t.Fatalf("expected policy clamp to keep hide, got code=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	// 4. Reject javascript: URLs in admin settings and mappings.
+	badSettings := httptest.NewRequest(http.MethodPut, "/admin/api/settings", strings.NewReader(`{"nyaaUrl":"javascript:alert(1)//"}`))
+	badSettings.Header.Set("Authorization", "Bearer "+cfg.AdminKey)
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, badSettings)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for javascript: nyaaUrl, got %d body=%s", rec.Code, rec.Body.String())
+	}
+
+	badMapping := httptest.NewRequest(http.MethodPut, "/admin/api/mappings", strings.NewReader(`{"normalizedTitle":"sample","customCoverUrl":"javascript:alert(1)"}`))
+	badMapping.Header.Set("Authorization", "Bearer "+cfg.AdminKey)
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, badMapping)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for javascript: customCoverUrl, got %d body=%s", rec.Code, rec.Body.String())
+	}
+
+	// 5. Oversized (> 1 MiB) JSON body is rejected.
+	huge := `{"nyaaUrl":"https://mirror.example.test/` + strings.Repeat("a", 1<<20+1024) + `"}`
+	hugeReq := httptest.NewRequest(http.MethodPut, "/admin/api/settings", strings.NewReader(huge))
+	hugeReq.Header.Set("Authorization", "Bearer "+cfg.AdminKey)
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, hugeReq)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for >1MiB JSON body, got %d", rec.Code)
+	}
+}
+
+func encodeBase64RawURL(b []byte) string {
+	const enc = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+	var out strings.Builder
+	for i := 0; i < len(b); i += 3 {
+		var val uint32
+		rem := len(b) - i
+		val |= uint32(b[i]) << 16
+		if rem > 1 {
+			val |= uint32(b[i+1]) << 8
+		}
+		if rem > 2 {
+			val |= uint32(b[i+2])
+		}
+		out.WriteByte(enc[(val>>18)&0x3f])
+		out.WriteByte(enc[(val>>12)&0x3f])
+		if rem > 1 {
+			out.WriteByte(enc[(val>>6)&0x3f])
+		}
+		if rem > 2 {
+			out.WriteByte(enc[val&0x3f])
+		}
+	}
+	return out.String()
 }

@@ -5,6 +5,7 @@
 package api
 
 import (
+	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/json"
 	"io"
@@ -25,6 +26,11 @@ import (
 	"github.com/komabox/komabox/internal/store"
 	"github.com/komabox/komabox/internal/stream"
 	"github.com/komabox/komabox/internal/version"
+)
+
+const (
+	maxJSONBodyBytes   int64 = 1 << 20  // 1 MiB
+	maxStreamPageBytes int64 = 64 << 20 // 64 MiB per page
 )
 
 var (
@@ -99,7 +105,7 @@ func NewRouterWithDeps(deps Dependencies) http.Handler {
 	mux.HandleFunc("GET /api/v1/manga/{seriesId}/releases", s.withAPIAuth(s.handleGetReleases))
 	mux.HandleFunc("GET /api/v1/release/{releaseToken}/series", s.withAPIAuth(s.handleResolveReleaseSeries))
 	mux.HandleFunc("GET /api/v1/stream/{releaseToken}/pages", s.withAPIAuth(s.handleStreamPages))
-	mux.HandleFunc("GET /api/v1/stream/{releaseToken}/pages/{pageIndex}", s.withAPIAuth(s.handleStreamPage))
+	mux.HandleFunc("GET /api/v1/stream/{releaseToken}/pages/{pageIndex}", s.withPageStreamAuth(s.handleStreamPage))
 
 	// Extension repository host.
 	mux.HandleFunc("GET /repo/{client}/{path...}", s.handleRepoFile)
@@ -137,7 +143,7 @@ func NewRouterWithDeps(deps Dependencies) http.Handler {
 	if deps.WebHandler != nil {
 		mux.Handle("GET /", deps.WebHandler)
 	}
-	return withRequestLogging(mux)
+	return withRequestLogging(withSecurityHeaders(mux))
 }
 
 func (s *Server) getConfig() config.Config {
@@ -181,9 +187,19 @@ func isAuthorizedForHealthzDetails(cfg config.Config, r *http.Request) bool {
 	if cfg.AdminKey == "" && cfg.APIToken == "" {
 		return true
 	}
-	tok := extractToken(r)
+	tok := extractHeaderToken(r)
 	return (cfg.AdminKey != "" && tokensMatch(tok, cfg.AdminKey)) ||
 		(cfg.APIToken != "" && tokensMatch(tok, cfg.APIToken))
+}
+
+func (s *Server) isAdminRequest(cfg config.Config, r *http.Request) bool {
+	if cfg.AdminKey == "" && cfg.APIToken == "" {
+		return true
+	}
+	if cfg.AdminKey == "" {
+		return false
+	}
+	return tokensMatch(extractHeaderToken(r), cfg.AdminKey)
 }
 
 func (s *Server) handleBrowse(w http.ResponseWriter, r *http.Request) {
@@ -196,8 +212,12 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) requestCacheBypass(r *http.Request) bool {
-	if s.getConfig().CacheBypass {
+	cfg := s.getConfig()
+	if cfg.CacheBypass {
 		return true
+	}
+	if !s.isAdminRequest(cfg, r) {
+		return false
 	}
 	raw := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("nocache")))
 	if raw == "" {
@@ -255,10 +275,7 @@ func (s *Server) handleGetReleases(w http.ResponseWriter, r *http.Request) {
 	cfg := s.getConfig()
 	seriesID := r.PathValue("seriesId")
 	q := r.URL.Query()
-	policy := strings.TrimSpace(q.Get("uncached"))
-	if policy == "" || strings.EqualFold(policy, "default") {
-		policy = cfg.DefaultUncachedPolicy
-	}
+	policy := config.ClampUncachedPolicy(cfg.DefaultUncachedPolicy, q.Get("uncached"))
 	cat := strings.TrimSpace(q.Get("category"))
 	if cat == "" || strings.EqualFold(cat, "default") {
 		cat = cfg.DefaultCategory
@@ -337,30 +354,59 @@ func (s *Server) handleStreamPage(w http.ResponseWriter, r *http.Request) {
 	}
 	defer rc.Close()
 
+	cfg := s.getConfig()
 	w.Header().Set("Content-Type", contentType)
 	if isPlaceholder {
 		w.Header().Set("Cache-Control", "no-store")
+	} else if cfg.APIToken != "" || cfg.AdminKey != "" {
+		w.Header().Set("Cache-Control", "private, max-age=3600")
 	} else {
 		w.Header().Set("Cache-Control", "public, max-age=3600")
 	}
-	if sized, ok := rc.(interface{ Size() int64 }); ok && sized.Size() > 0 {
+	if sized, ok := rc.(interface{ Size() int64 }); ok && sized.Size() > 0 && sized.Size() <= maxStreamPageBytes {
 		w.Header().Set("Content-Length", strconv.FormatInt(sized.Size(), 10))
 	}
 	w.WriteHeader(http.StatusOK)
-	_, _ = io.Copy(w, rc)
+	_, _ = io.Copy(w, io.LimitReader(rc, maxStreamPageBytes))
 }
 
 func (s *Server) withAPIAuth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		cfg := s.getConfig()
-		if cfg.APIToken == "" {
+		if cfg.APIToken == "" && cfg.AdminKey == "" {
 			next(w, r)
 			return
 		}
-		token := extractToken(r)
-		if tokensMatch(token, cfg.APIToken) || (cfg.AdminKey != "" && tokensMatch(token, cfg.AdminKey)) {
+		token := extractHeaderToken(r)
+		if (cfg.APIToken != "" && tokensMatch(token, cfg.APIToken)) ||
+			(cfg.AdminKey != "" && tokensMatch(token, cfg.AdminKey)) {
 			next(w, r)
 			return
+		}
+		writeError(w, http.StatusUnauthorized, "unauthorized")
+	}
+}
+
+// withPageStreamAuth protects page image streams. It accepts standard auth headers (APIToken or AdminKey),
+// and also accepts ?token= matching APIToken ONLY (never AdminKey) for extension <img>/reader compatibility.
+func (s *Server) withPageStreamAuth(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		cfg := s.getConfig()
+		if cfg.APIToken == "" && cfg.AdminKey == "" {
+			next(w, r)
+			return
+		}
+		hdrTok := extractHeaderToken(r)
+		if (cfg.APIToken != "" && tokensMatch(hdrTok, cfg.APIToken)) ||
+			(cfg.AdminKey != "" && tokensMatch(hdrTok, cfg.AdminKey)) {
+			next(w, r)
+			return
+		}
+		if cfg.APIToken != "" {
+			if qTok := strings.TrimSpace(r.URL.Query().Get("token")); tokensMatch(qTok, cfg.APIToken) {
+				next(w, r)
+				return
+			}
 		}
 		writeError(w, http.StatusUnauthorized, "unauthorized")
 	}
@@ -369,15 +415,15 @@ func (s *Server) withAPIAuth(next http.HandlerFunc) http.HandlerFunc {
 func (s *Server) withAdminAuth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		cfg := s.getConfig()
-		required := cfg.AdminKey
-		if required == "" {
-			required = cfg.APIToken
-		}
-		if required == "" {
+		if cfg.AdminKey == "" && cfg.APIToken == "" {
 			next(w, r)
 			return
 		}
-		if !tokensMatch(extractToken(r), required) {
+		if cfg.AdminKey == "" {
+			writeError(w, http.StatusForbidden, "admin API is disabled because KOMABOX_ADMIN_KEY is unset")
+			return
+		}
+		if !tokensMatch(extractHeaderToken(r), cfg.AdminKey) {
 			writeError(w, http.StatusUnauthorized, "unauthorized")
 			return
 		}
@@ -386,10 +432,15 @@ func (s *Server) withAdminAuth(next http.HandlerFunc) http.HandlerFunc {
 }
 
 func tokensMatch(provided, expected string) bool {
-	return len(provided) > 0 && len(expected) > 0 && subtle.ConstantTimeCompare([]byte(provided), []byte(expected)) == 1
+	if len(provided) == 0 || len(expected) == 0 {
+		return false
+	}
+	sumA := sha256.Sum256([]byte(provided))
+	sumB := sha256.Sum256([]byte(expected))
+	return subtle.ConstantTimeCompare(sumA[:], sumB[:]) == 1
 }
 
-func extractToken(r *http.Request) string {
+func extractHeaderToken(r *http.Request) string {
 	auth := strings.TrimSpace(r.Header.Get("Authorization"))
 	if strings.HasPrefix(strings.ToLower(auth), "bearer ") {
 		return strings.TrimSpace(auth[7:])
@@ -397,7 +448,20 @@ func extractToken(r *http.Request) string {
 	if h := strings.TrimSpace(r.Header.Get("X-API-Token")); h != "" {
 		return h
 	}
-	return strings.TrimSpace(r.URL.Query().Get("token"))
+	return ""
+}
+
+func withSecurityHeaders(next http.Handler) http.Handler {
+	const csp = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data: blob:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+		h.Set("Content-Security-Policy", csp)
+		next.ServeHTTP(w, r)
+	})
 }
 
 func parsePositiveInt(raw string, fallback int) int {

@@ -368,6 +368,32 @@ func NormalizeUncachedPolicy(raw string) string {
 	}
 }
 
+// ClampUncachedPolicy ensures a client-supplied policy override can only make the server's
+// effective policy stricter (p2p -> debrid -> hide), never more permissive.
+func ClampUncachedPolicy(serverPolicy, requested string) string {
+	srv := NormalizeUncachedPolicy(serverPolicy)
+	trimmed := strings.TrimSpace(requested)
+	if trimmed == "" || strings.EqualFold(trimmed, "default") {
+		return srv
+	}
+	req := NormalizeUncachedPolicy(trimmed)
+	if uncachedPolicyRank(req) > uncachedPolicyRank(srv) {
+		return req
+	}
+	return srv
+}
+
+func uncachedPolicyRank(policy string) int {
+	switch policy {
+	case UncachedPolicyHide:
+		return 2
+	case UncachedPolicyDebrid:
+		return 1
+	default:
+		return 0
+	}
+}
+
 // NormalizeSort canonicalizes the default browse/search sort order, defaulting invalid values to "seeders".
 func NormalizeSort(raw string) string {
 	switch strings.ToLower(strings.TrimSpace(raw)) {

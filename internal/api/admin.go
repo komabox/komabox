@@ -205,8 +205,8 @@ func (s *Server) startLocalDownloadByPolicy(ctx context.Context, params localDow
 		return "", p2p.TransferStatus{}, errors.New("p2p engine unavailable")
 	}
 	infoHash := strings.ToLower(strings.TrimSpace(params.InfoHash))
-	if infoHash == "" {
-		return "", p2p.TransferStatus{}, errors.New("infoHash is required")
+	if !nyaa.IsValidInfoHash(infoHash) {
+		return "", p2p.TransferStatus{}, errors.New("valid 40-char hex infoHash is required")
 	}
 
 	var (
@@ -372,7 +372,7 @@ func (s *Server) handleAdminStartDownload(w http.ResponseWriter, r *http.Request
 		AllFiles     bool   `json:"allFiles"`
 		Pinned       *bool  `json:"pinned"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+	if err := decodeJSONBody(w, r, &body); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json body")
 		return
 	}
@@ -488,7 +488,7 @@ func (s *Server) handleAdminPin(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Pinned bool `json:"pinned"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+	if err := decodeJSONBody(w, r, &body); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json body")
 		return
 	}
@@ -515,7 +515,7 @@ func (s *Server) handleAdminSetFiles(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		SelectedFiles []int `json:"selectedFiles"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+	if err := decodeJSONBody(w, r, &body); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json body")
 		return
 	}
@@ -608,7 +608,7 @@ func (s *Server) handleAdminCachePurge(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Scope string `json:"scope"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+	if err := decodeJSONBody(w, r, &body); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json body")
 		return
 	}
@@ -675,13 +675,20 @@ func (s *Server) handleAdminUpsertMapping(w http.ResponseWriter, r *http.Request
 		AniListID       int    `json:"anilistId"`
 		CustomCoverURL  string `json:"customCoverUrl"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+	if err := decodeJSONBody(w, r, &body); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json body")
 		return
 	}
 	if strings.TrimSpace(body.NormalizedTitle) == "" {
 		writeError(w, http.StatusBadRequest, "normalizedTitle is required")
 		return
+	}
+	customCover := strings.TrimSpace(body.CustomCoverURL)
+	if customCover != "" {
+		if err := validateHTTPURL(customCover); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid customCoverUrl: "+err.Error())
+			return
+		}
 	}
 	if body.AniListID > 0 && s.metadata != nil {
 		if meta, err := s.metadata.GetMangaByID(r.Context(), body.AniListID); err == nil {
@@ -701,7 +708,7 @@ func (s *Server) handleAdminUpsertMapping(w http.ResponseWriter, r *http.Request
 		NormalizedTitle: body.NormalizedTitle,
 		AniListID:       body.AniListID,
 		ManualOverride:  true,
-		CustomCoverURL:  strings.TrimSpace(body.CustomCoverURL),
+		CustomCoverURL:  customCover,
 		UpdatedAt:       time.Now().UTC().Unix(),
 	})
 	if err != nil {
@@ -770,7 +777,7 @@ func (s *Server) handleAdminGetSettings(w http.ResponseWriter, _ *http.Request) 
 
 func (s *Server) handleAdminUpdateSettings(w http.ResponseWriter, r *http.Request) {
 	var body config.RuntimeOverrides
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+	if err := decodeJSONBody(w, r, &body); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json body")
 		return
 	}
@@ -781,7 +788,14 @@ func (s *Server) handleAdminUpdateSettings(w http.ResponseWriter, r *http.Reques
 	}
 
 	if body.NyaaURL != nil {
-		if err := save("nyaa_url", strings.TrimRight(strings.TrimSpace(*body.NyaaURL), "/")); err != nil {
+		trimmed := strings.TrimRight(strings.TrimSpace(*body.NyaaURL), "/")
+		if trimmed != "" {
+			if err := validateHTTPURL(trimmed); err != nil {
+				writeError(w, http.StatusBadRequest, "invalid nyaaUrl: "+err.Error())
+				return
+			}
+		}
+		if err := save("nyaa_url", trimmed); err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
@@ -1154,7 +1168,7 @@ func (s *Server) handleAdminUpdateService(w http.ResponseWriter, r *http.Request
 		Enabled     *bool             `json:"enabled,omitempty"`
 		Credentials map[string]string `json:"credentials,omitempty"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+	if err := decodeJSONBody(w, r, &body); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json body")
 		return
 	}
@@ -1212,7 +1226,7 @@ func (s *Server) handleAdminTestService(w http.ResponseWriter, r *http.Request) 
 		Credentials map[string]string `json:"credentials,omitempty"`
 	}
 	if r.Body != nil {
-		if err := json.NewDecoder(r.Body).Decode(&body); err != nil && !errors.Is(err, io.EOF) {
+		if err := decodeJSONBody(w, r, &body); err != nil && !errors.Is(err, io.EOF) {
 			writeError(w, http.StatusBadRequest, "invalid json body")
 			return
 		}
@@ -1286,7 +1300,7 @@ func (s *Server) handleAdminReorderServices(w http.ResponseWriter, r *http.Reque
 	var body struct {
 		Order []string `json:"order"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+	if err := decodeJSONBody(w, r, &body); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json body")
 		return
 	}
@@ -1379,7 +1393,7 @@ func (s *Server) handleAdminIndexerImport(w http.ResponseWriter, r *http.Request
 		} `json:"torrent"`
 		Inspect *bool `json:"inspect"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+	if err := decodeJSONBody(w, r, &body); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json body")
 		return
 	}
@@ -1417,7 +1431,7 @@ func (s *Server) handleAdminTestIndexer(w http.ResponseWriter, r *http.Request) 
 	var body struct {
 		URL string `json:"url"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+	if err := decodeJSONBody(w, r, &body); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json body")
 		return
 	}
@@ -1483,13 +1497,25 @@ func (s *Server) handleAdminTestIndexer(w http.ResponseWriter, r *http.Request) 
 	})
 }
 
+func decodeJSONBody(w http.ResponseWriter, r *http.Request, dst any) error {
+	return json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSONBodyBytes)).Decode(dst)
+}
+
+func validateHTTPURL(raw string) error {
+	parsed, err := url.Parse(raw)
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || strings.TrimSpace(parsed.Host) == "" {
+		return errors.New("must be a valid http:// or https:// URL")
+	}
+	return nil
+}
+
 func maskSecret(s string) string {
 	s = strings.TrimSpace(s)
 	if s == "" {
 		return ""
 	}
-	if len(s) <= 6 {
-		return "******"
+	if len(s) <= 8 {
+		return "••••••"
 	}
-	return s[:3] + "..." + s[len(s)-3:]
+	return "••••••" + s[len(s)-3:]
 }

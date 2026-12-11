@@ -211,8 +211,11 @@ type ReleaseTokenPayload struct {
 // EncodeReleaseToken encodes a ReleaseTokenPayload into a URL-safe opaque token.
 func EncodeReleaseToken(p ReleaseTokenPayload) (string, error) {
 	p.InfoHash = strings.ToLower(strings.TrimSpace(p.InfoHash))
-	if p.InfoHash == "" {
-		return "", errors.New("infoHash is required")
+	if !nyaa.IsValidInfoHash(p.InfoHash) {
+		return "", errors.New("invalid infoHash")
+	}
+	if p.DirPrefix != "" && !IsSafeRelSubpath(p.DirPrefix) {
+		return "", errors.New("invalid dirPrefix")
 	}
 	raw, err := json.Marshal(p)
 	if err != nil {
@@ -231,10 +234,35 @@ func DecodeReleaseToken(token string) (ReleaseTokenPayload, error) {
 	if err := json.Unmarshal(raw, &out); err != nil {
 		return out, fmt.Errorf("unmarshal release token: %w", err)
 	}
-	if out.InfoHash == "" {
-		return out, errors.New("release token missing infoHash")
+	out.InfoHash = strings.ToLower(strings.TrimSpace(out.InfoHash))
+	if !nyaa.IsValidInfoHash(out.InfoHash) {
+		return out, errors.New("release token has invalid infoHash")
+	}
+	if out.DirPrefix != "" && !IsSafeRelSubpath(out.DirPrefix) {
+		return out, errors.New("release token has invalid dirPrefix")
 	}
 	return out, nil
+}
+
+// IsSafeRelSubpath reports whether raw is a relative subpath free of absolute prefixes,
+// backslashes, null bytes, or parent-directory ("..") traversal segments.
+func IsSafeRelSubpath(raw string) bool {
+	if raw == "" || strings.ContainsRune(raw, '\x00') || strings.ContainsRune(raw, '\\') {
+		return false
+	}
+	if strings.HasPrefix(raw, "/") || (len(raw) >= 2 && raw[1] == ':') {
+		return false
+	}
+	trimmed := strings.Trim(raw, "/")
+	if trimmed == "" {
+		return false
+	}
+	for _, seg := range strings.Split(trimmed, "/") {
+		if seg == "" || seg == "." || seg == ".." {
+			return false
+		}
+	}
+	return true
 }
 
 // FormatNyaaSeriesID creates a deterministic fallback series ID from a normalized title.

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { KeyRound, RefreshCw, Shield } from "lucide-react";
 import { SeriesDetailCard } from "../components/SeriesDetailCard";
 import { SeriesTorrentsCard, useSeriesViewMode } from "../components/SeriesTorrentsCard";
@@ -24,20 +24,57 @@ async function fetchPublicAPI<T>(path: string, token: string): Promise<T> {
   return data as T;
 }
 
+function extractUrlToken(searchParams: URLSearchParams): string {
+  const hash = window.location.hash.replace(/^#/, "");
+  if (hash) {
+    const hashParams = new URLSearchParams(hash);
+    const hashTok = hashParams.get("token")?.trim();
+    if (hashTok) return hashTok;
+  }
+  return searchParams.get("token")?.trim() || "";
+}
+
+function scrubTokenFromAddressBar(): void {
+  const url = new URL(window.location.href);
+  let changed = false;
+  if (url.searchParams.has("token")) {
+    url.searchParams.delete("token");
+    changed = true;
+  }
+  if (url.hash) {
+    const hashParams = new URLSearchParams(url.hash.replace(/^#/, ""));
+    if (hashParams.has("token")) {
+      hashParams.delete("token");
+      const nextHash = hashParams.toString();
+      url.hash = nextHash ? `#${nextHash}` : "";
+      changed = true;
+    }
+  }
+  if (changed) {
+    window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash);
+  }
+}
+
 export function MangaPage() {
   const { seriesId = "" } = useParams();
   const decodedId = decodeURIComponent(seriesId);
+  const location = useLocation();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
+  const navState = location.state as { token?: string } | null;
 
-  const urlToken = searchParams.get("token")?.trim() || "";
+  const [initialUrlToken] = useState<string>(() => navState?.token?.trim() || extractUrlToken(searchParams));
   const highlightedRelease = searchParams.get("release")?.trim() || "";
   const uncached = searchParams.get("uncached") || "";
   const category = searchParams.get("category") || "";
 
+  useEffect(() => {
+    scrubTokenFromAddressBar();
+  }, []);
+
   const [manualToken, setManualToken] = useState("");
   const [tokenDraft, setTokenDraft] = useState("");
-  const activeToken = manualToken || urlToken || getStoredToken();
+  const activeToken = manualToken || initialUrlToken || getStoredToken();
 
   const [detail, setDetail] = useState<SeriesDetail | null>(null);
   const [releases, setReleases] = useState<ReleaseItem[]>([]);
@@ -272,12 +309,16 @@ export function MangaReleaseRedirectPage() {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
 
-  const urlToken = searchParams.get("token")?.trim() || "";
+  const [initialUrlToken] = useState<string>(() => extractUrlToken(searchParams));
   const [manualToken, setManualToken] = useState("");
   const [tokenDraft, setTokenDraft] = useState("");
-  const activeToken = manualToken || urlToken || getStoredToken();
+  const activeToken = manualToken || initialUrlToken || getStoredToken();
   const [authNeeded, setAuthNeeded] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    scrubTokenFromAddressBar();
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -291,8 +332,10 @@ export function MangaReleaseRedirectPage() {
         if (cancelled) return;
         const qs = new URLSearchParams();
         qs.set("release", decodedToken);
-        if (activeToken) qs.set("token", activeToken);
-        navigate(`/manga/${encodeURIComponent(res.seriesId)}?${qs.toString()}`, { replace: true });
+        navigate(`/manga/${encodeURIComponent(res.seriesId)}?${qs.toString()}`, {
+          replace: true,
+          state: activeToken ? { token: activeToken } : undefined,
+        });
       })
       .catch((err) => {
         if (cancelled) return;

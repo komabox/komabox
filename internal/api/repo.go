@@ -5,6 +5,7 @@ package api
 
 import (
 	"bytes"
+	"encoding/json"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -53,7 +54,11 @@ func (s *Server) handleRepoFile(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		baseURL := s.resolveBaseURL(r)
-		rendered := bytes.ReplaceAll(raw, []byte("__BASE_URL__"), []byte(baseURL))
+		escapedBaseURL := baseURL
+		if rawJSON, encErr := json.Marshal(baseURL); encErr == nil && len(rawJSON) >= 2 {
+			escapedBaseURL = string(rawJSON[1 : len(rawJSON)-1])
+		}
+		rendered := bytes.ReplaceAll(raw, []byte("__BASE_URL__"), []byte(escapedBaseURL))
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write(rendered)

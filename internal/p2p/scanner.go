@@ -96,12 +96,18 @@ func (m *Manager) ScanStorage(ctx context.Context) (ScanResult, error) {
 
 		if _, already := trackedHashes[mi.InfoHash]; already {
 			if tRec, _ := m.store.GetTorrentByInfoHash(ctx, mi.InfoHash); tRec != nil && tRec.PublishedAt <= 0 {
-				payloadPath := filepath.Join(root, mi.Name)
 				var pubAt int64
-				if pInfo, statErr := os.Stat(payloadPath); statErr == nil {
-					pubAt = pInfo.ModTime().Unix()
-				} else if tInfo, statErr := ent.Info(); statErr == nil {
-					pubAt = tInfo.ModTime().Unix()
+				if mi.Name != "" {
+					if payloadPath, ok := resolveContainedPath(root, filepath.Join(root, mi.Name), false); ok {
+						if pInfo, statErr := os.Stat(payloadPath); statErr == nil {
+							pubAt = pInfo.ModTime().Unix()
+						}
+					}
+				}
+				if pubAt == 0 {
+					if tInfo, statErr := ent.Info(); statErr == nil {
+						pubAt = tInfo.ModTime().Unix()
+					}
 				}
 				if pubAt > 0 {
 					tRec.PublishedAt = pubAt
@@ -116,13 +122,22 @@ func (m *Manager) ScanStorage(ctx context.Context) (ScanResult, error) {
 		if title == "" {
 			title = strings.TrimSuffix(ent.Name(), filepath.Ext(ent.Name()))
 		}
-		payloadPath := filepath.Join(root, mi.Name)
+		var payloadPath string
+		var payloadContained bool
+		if mi.Name != "" {
+			payloadPath, payloadContained = resolveContainedPath(root, filepath.Join(root, mi.Name), false)
+		}
 		var pubAt int64
 		if existing, _ := m.store.GetTorrentByInfoHash(ctx, mi.InfoHash); existing == nil || existing.PublishedAt <= 0 {
-			if pInfo, statErr := os.Stat(payloadPath); statErr == nil {
-				pubAt = pInfo.ModTime().Unix()
-			} else if tInfo, statErr := ent.Info(); statErr == nil {
-				pubAt = tInfo.ModTime().Unix()
+			if payloadContained {
+				if pInfo, statErr := os.Stat(payloadPath); statErr == nil {
+					pubAt = pInfo.ModTime().Unix()
+				}
+			}
+			if pubAt == 0 {
+				if tInfo, statErr := ent.Info(); statErr == nil {
+					pubAt = tInfo.ModTime().Unix()
+				}
 			}
 		}
 		_ = m.store.UpsertTorrents(ctx, []store.TorrentRecord{{
@@ -152,7 +167,7 @@ func (m *Manager) ScanStorage(ctx context.Context) (ScanResult, error) {
 		}
 
 		// Attach to BitTorrent client for verification & seeding if its payload exists under root.
-		if mi.Name != "" && torrentRootExistsOnDisk(payloadPath) {
+		if payloadContained && torrentRootExistsOnDisk(payloadPath) {
 			allIndices := make([]int, len(mi.Files))
 			for i := range mi.Files {
 				allIndices[i] = i
@@ -359,7 +374,7 @@ func scanLocalEntryFiles(infoHash, fullPath string, isDir bool) ([]store.Torrent
 	var total int64
 	idx := 0
 	_ = filepath.WalkDir(fullPath, func(p string, d os.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
+		if err != nil || d.IsDir() || d.Type()&os.ModeSymlink != 0 {
 			return nil
 		}
 		rel, relErr := filepath.Rel(fullPath, p)

@@ -40,8 +40,8 @@ services:
 
 Copy [.env.example](.env.example) to `.env`. Then:
 
-- **Easiest**: Admin Dashboard – Set **`KOMABOX_ADMIN_KEY`** (e.g. `openssl rand -hex 16`) to enable the dashboard. Everything else can be configured in the setup wizard and dashboard, note that dashboard edits take precedence over `.env`.
-- **Headless**: `.env` only – Leave the admin key blank to keep the admin dashboard disabled, and set `KOMABOX_NYAA_URL` (plus any optional Debrid API keys or limits in `.env`).
+- **Recommended**: Admin Dashboard – Set `KOMABOX_ADMIN_KEY` (e.g. `openssl rand -hex 16`) to enable the dashboard. Everything else can be configured in the setup wizard and dashboard, note that dashboard edits take precedence over `.env`.
+- **Headless**: `.env` only – Leave the admin key blank to keep the admin dashboard disabled, and set `KOMABOX_NYAA_URL` (plus any optional Debrid API keys or limits).
 
 > [!TIP]
 > If exposing Komabox outside a trusted LAN, set `KOMABOX_ACCESS_TOKEN` to a separate secret for client extensions.

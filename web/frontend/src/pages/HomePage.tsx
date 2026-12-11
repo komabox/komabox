@@ -580,7 +580,7 @@ export function HomePage() {
                 key={item.id}
                 to={`/admin/series/${encodeURIComponent(item.id)}`}
                 state={{ from: "/admin" }}
-                className="group flex w-32 shrink-0 flex-col overflow-hidden rounded-lg border border-neutral-800 bg-neutral-950/70 transition hover:-translate-y-0.5 hover:border-brand-500/60 sm:w-36"
+                className="group flex w-32 shrink-0 flex-col overflow-hidden rounded-lg border border-neutral-800 bg-neutral-950/70 transition hover:border-brand-500/60 sm:w-36"
               >
                 <div className="relative aspect-[2/3] w-full overflow-hidden bg-neutral-950">
                   {item.coverUrl ? (
@@ -588,7 +588,7 @@ export function HomePage() {
                       src={item.coverUrl}
                       alt={item.title}
                       loading="lazy"
-                      className="h-full w-full object-cover transition duration-200 group-hover:scale-[1.03]"
+                      className="h-full w-full object-cover"
                       onError={(e) => {
                         (e.currentTarget as HTMLImageElement).style.display = "none";
                       }}

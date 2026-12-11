@@ -329,7 +329,7 @@ export function BrowsePage() {
                 key={item.id}
                 to={`/admin/series/${encodeURIComponent(item.id)}`}
                 state={{ from: currentRoute }}
-                className="group flex flex-col overflow-hidden rounded-xl border border-neutral-800 bg-neutral-900/80 transition hover:-translate-y-0.5 hover:border-brand-500/60"
+                className="group flex flex-col overflow-hidden rounded-xl border border-neutral-800 bg-neutral-900/80 transition hover:border-brand-500/60"
               >
                 <div className="relative aspect-[2/3] w-full overflow-hidden bg-neutral-950">
                   {item.coverUrl ? (
@@ -337,7 +337,7 @@ export function BrowsePage() {
                       src={item.coverUrl}
                       alt={item.title}
                       loading="lazy"
-                      className="h-full w-full object-cover transition duration-200 group-hover:scale-[1.03]"
+                      className="h-full w-full object-cover"
                       onError={(e) => {
                         (e.currentTarget as HTMLImageElement).style.display = "none";
                       }}

@@ -20,7 +20,7 @@ import {
   Square,
 } from "lucide-react";
 import { useApp } from "../context/AppContext";
-import { apiJSON, fetchHealthz } from "../lib/api";
+import { apiJSON, DEFAULT_PAGE_CACHE_TTL_MS, fetchHealthz, peekCachedJSON } from "../lib/api";
 import { ANILIST_LOGO_URL, fmtBytes, fmtCatalogSource, fmtCategory, fmtDate, isSafeHttpUrl } from "../lib/format";
 import type {
   HealthzResponse,
@@ -99,18 +99,29 @@ export function IndexerPage() {
     return `/admin/api/indexer/search?${params.toString()}`;
   }, [q, category, sort, page, checkDebrid]);
 
-  const fetchPage = useCallback(async () => {
+  const fetchPage = useCallback(async (forceRefresh = false) => {
     bulkCancelRef.current = true;
     setBulkProgress(null);
-    setLoading(true);
+    const cached = !forceRefresh ? peekCachedJSON<IndexerSearchResult>(apiEndpoint) : undefined;
+    if (cached) {
+      setResult(cached);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
     setError(null);
     try {
-      const res = await apiJSON<IndexerSearchResult>(apiEndpoint);
+      const res = await apiJSON<IndexerSearchResult>(apiEndpoint, {
+        cacheTtlMs: forceRefresh ? 0 : DEFAULT_PAGE_CACHE_TTL_MS,
+        bypassCache: forceRefresh,
+      });
       setResult(res);
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Failed to query indexer";
-      setError(msg);
-      notify(msg, "error");
+      if (!cached) {
+        setError(msg);
+        notify(msg, "error");
+      }
     } finally {
       setLoading(false);
     }

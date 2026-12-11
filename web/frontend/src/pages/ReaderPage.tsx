@@ -14,7 +14,7 @@ import {
   Terminal,
 } from "lucide-react";
 import { useApp } from "../context/AppContext";
-import { apiFetch, apiJSON } from "../lib/api";
+import { apiFetch, apiJSON, DEFAULT_PAGE_CACHE_TTL_MS, invalidateApiCache, peekCachedJSON } from "../lib/api";
 import { copyToClipboard } from "../lib/clipboard";
 import { fmtProviderName, fmtRate, fmtTransferState, streamPageUrl } from "../lib/format";
 import type { PageInfo, PagesResult } from "../types/api";
@@ -267,12 +267,23 @@ export function ReaderPage() {
 
   const fetchPages = useCallback(
     async (silent: boolean) => {
-      if (!silent) {
+      const cached = !silent ? peekCachedJSON<PagesResult>(pagesEndpoint) : undefined;
+      if (cached) {
+        setResult(cached);
+        setLoading(false);
+        setError(null);
+      } else if (!silent) {
         setLoading(true);
         setError(null);
       }
       try {
-        const res = await apiJSON<PagesResult>(pagesEndpoint);
+        const res = await apiJSON<PagesResult>(pagesEndpoint, {
+          cacheTtlMs: silent ? 0 : DEFAULT_PAGE_CACHE_TTL_MS,
+          bypassCache: silent,
+        });
+        if (res.isPlaceholder) {
+          invalidateApiCache(pagesEndpoint);
+        }
         const wasPlaceholder = wasPlaceholderRef.current;
         if (wasPlaceholder && res.ready) {
           notifyRef.current("Archive ready — loaded manga pages", "success");
@@ -285,8 +296,10 @@ export function ReaderPage() {
         }
       } catch (err) {
         const msg = err instanceof Error ? err.message : "Failed to load stream";
-        setError(msg);
-        if (!silent) notifyRef.current(msg, "error");
+        if (!cached) {
+          setError(msg);
+          if (!silent) notifyRef.current(msg, "error");
+        }
       } finally {
         setLoading(false);
       }
@@ -302,7 +315,9 @@ export function ReaderPage() {
   useEffect(() => {
     if (navState?.backTo || seriesParam || !decodedToken) return;
     let cancelled = false;
-    apiJSON<{ seriesId?: string }>(`/api/v1/release/${encodeURIComponent(decodedToken)}/series`)
+    apiJSON<{ seriesId?: string }>(`/api/v1/release/${encodeURIComponent(decodedToken)}/series`, {
+      cacheTtlMs: DEFAULT_PAGE_CACHE_TTL_MS,
+    })
       .then((res) => {
         if (!cancelled && res.seriesId) {
           setResolvedSeriesId(res.seriesId);

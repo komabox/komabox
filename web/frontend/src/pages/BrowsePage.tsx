@@ -5,7 +5,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { ChevronLeft, ChevronRight, Search, Terminal } from "lucide-react";
 import { useApp } from "../context/AppContext";
-import { apiJSON, fetchHealthz } from "../lib/api";
+import { apiJSON, DEFAULT_PAGE_CACHE_TTL_MS, fetchHealthz, peekCachedJSON } from "../lib/api";
 import { ANILIST_LOGO_URL, fmtCatalogSource, fmtCategory, fmtDate } from "../lib/format";
 import type { BrowseResult, HealthzResponse } from "../types/api";
 
@@ -70,16 +70,25 @@ export function BrowsePage() {
 
   useEffect(() => {
     let cancelled = false;
-    setLoading(true);
+    const cached = !nocache ? peekCachedJSON<BrowseResult>(apiEndpoint) : undefined;
+    if (cached) {
+      setResult(cached);
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
     setError(null);
 
-    apiJSON<BrowseResult>(apiEndpoint)
+    apiJSON<BrowseResult>(apiEndpoint, {
+      cacheTtlMs: nocache ? 0 : DEFAULT_PAGE_CACHE_TTL_MS,
+      bypassCache: nocache,
+    })
       .then((res) => {
         if (!cancelled) setResult(res);
       })
       .catch((err) => {
         const msg = err instanceof Error ? err.message : "Failed to load catalog";
-        if (!cancelled) {
+        if (!cancelled && !cached) {
           setError(msg);
           notify(msg, "error");
         }
@@ -91,7 +100,7 @@ export function BrowsePage() {
     return () => {
       cancelled = true;
     };
-  }, [apiEndpoint, notify]);
+  }, [apiEndpoint, nocache, notify]);
 
   const updateParams = (patch: Record<string, string>, scrollTop = false) => {
     const next = new URLSearchParams(searchParams);

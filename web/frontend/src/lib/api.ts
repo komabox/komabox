@@ -54,14 +54,63 @@ export class ApiError extends Error {
 
 export interface ApiFetchInit extends RequestInit {
   skipAuthPrompt?: boolean;
+  /** Cache GET responses in memory for this many milliseconds (default: 0 = disabled). */
+  cacheTtlMs?: number;
+  /** Bypass in-memory GET cache for this request. */
+  bypassCache?: boolean;
+}
+
+const MAX_JSON_CACHE_ENTRIES = 150;
+export const DEFAULT_PAGE_CACHE_TTL_MS = 2 * 60 * 1000;
+
+interface CachedEntry {
+  data: unknown;
+  fetchedAt: number;
+}
+
+const jsonCache = new Map<string, CachedEntry>();
+const inflightJsonGets = new Map<string, Promise<unknown>>();
+
+function resolveAuthToken(path: string, headers: Headers): string {
+  const existing = headers.get("Authorization") || "";
+  if (existing) return existing;
+  const isClientAPI = path.startsWith("/api/v1/");
+  return isClientAPI ? getStoredAccessToken() || getStoredToken() : getStoredToken();
+}
+
+function cacheKeyFor(path: string, authKey: string): string {
+  return `${path}::${authKey}`;
+}
+
+export function peekCachedJSON<T>(path: string, maxAgeMs = DEFAULT_PAGE_CACHE_TTL_MS, authToken?: string): T | undefined {
+  const authKey = authToken ? `Bearer ${authToken}` : resolveAuthToken(path, new Headers());
+  const key = cacheKeyFor(path, authKey);
+  const entry = jsonCache.get(key);
+  if (!entry) return undefined;
+  if (maxAgeMs > 0 && Date.now() - entry.fetchedAt > maxAgeMs) {
+    return undefined;
+  }
+  return entry.data as T;
+}
+
+export function invalidateApiCache(pathPrefix?: string): void {
+  if (!pathPrefix) {
+    jsonCache.clear();
+    return;
+  }
+  for (const key of jsonCache.keys()) {
+    if (key.startsWith(pathPrefix)) {
+      jsonCache.delete(key);
+    }
+  }
 }
 
 export async function apiFetch(path: string, init: ApiFetchInit = {}): Promise<Response> {
-  const { skipAuthPrompt, ...fetchInit } = init;
+  const { skipAuthPrompt, cacheTtlMs: _ttl, bypassCache: _bypass, ...fetchInit } = init;
   const headers = new Headers(fetchInit.headers);
   const isClientAPI = path.startsWith("/api/v1/");
-  const token = isClientAPI ? getStoredAccessToken() || getStoredToken() : getStoredToken();
-  if (token) {
+  const token = resolveAuthToken(path, headers);
+  if (token && !headers.has("Authorization")) {
     headers.set("Authorization", `Bearer ${token}`);
   }
   const resp = await fetch(path, { ...fetchInit, headers });
@@ -76,17 +125,63 @@ export async function apiFetch(path: string, init: ApiFetchInit = {}): Promise<R
 }
 
 export async function apiJSON<T>(path: string, init: ApiFetchInit = {}): Promise<T> {
+  const method = (init.method || "GET").toUpperCase();
   const headers = new Headers(init.headers);
   if (init.body && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
-  const resp = await apiFetch(path, { ...init, headers });
-  const data = await resp.json().catch(() => ({}));
-  if (!resp.ok) {
-    const msg = typeof data?.error === "string" ? data.error : `Request failed (${resp.status})`;
-    throw new ApiError(msg, resp.status);
+
+  const isGet = method === "GET";
+  const cacheTtlMs = init.cacheTtlMs ?? 0;
+  const bypassCache = Boolean(init.bypassCache) || init.cache === "no-store";
+  const authKey = resolveAuthToken(path, headers);
+  const key = cacheKeyFor(path, authKey);
+
+  if (isGet && cacheTtlMs > 0 && !bypassCache) {
+    const cached = jsonCache.get(key);
+    if (cached && Date.now() - cached.fetchedAt < cacheTtlMs) {
+      // Refresh LRU insertion order.
+      jsonCache.delete(key);
+      jsonCache.set(key, cached);
+      return cached.data as T;
+    }
+    const inflight = inflightJsonGets.get(key);
+    if (inflight) {
+      return inflight as Promise<T>;
+    }
   }
-  return data as T;
+
+  const run = async (): Promise<T> => {
+    const resp = await apiFetch(path, { ...init, headers });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      const msg = typeof data?.error === "string" ? data.error : `Request failed (${resp.status})`;
+      throw new ApiError(msg, resp.status);
+    }
+    if (isGet && init.cache !== "no-store") {
+      if (jsonCache.size >= MAX_JSON_CACHE_ENTRIES) {
+        const oldestKey = jsonCache.keys().next().value;
+        if (oldestKey !== undefined) {
+          jsonCache.delete(oldestKey);
+        }
+      }
+      jsonCache.delete(key);
+      jsonCache.set(key, { data, fetchedAt: Date.now() });
+    } else if (!isGet) {
+      invalidateApiCache();
+    }
+    return data as T;
+  };
+
+  if (isGet && !bypassCache) {
+    const promise = run().finally(() => {
+      inflightJsonGets.delete(key);
+    });
+    inflightJsonGets.set(key, promise);
+    return promise;
+  }
+
+  return run();
 }
 
 export interface RawResponseResult {

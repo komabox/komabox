@@ -17,7 +17,7 @@ import {
   Settings,
 } from "lucide-react";
 import { useApp } from "../context/AppContext";
-import { apiJSON } from "../lib/api";
+import { apiJSON, DEFAULT_PAGE_CACHE_TTL_MS, peekCachedJSON } from "../lib/api";
 import { copyToClipboard } from "../lib/clipboard";
 import { fmtBytes, fmtDate, fmtProviderName, fmtRate, fmtTransferState } from "../lib/format";
 import { formatRepoLabel, getRepoDirectAdd } from "../lib/repos";
@@ -61,8 +61,14 @@ export function HomePage() {
   }, []);
 
   const fetchRecent = useCallback(async () => {
+    const endpoint = "/api/v1/browse?sort=recent&page=1";
+    const cached = peekCachedJSON<BrowseResult>(endpoint);
+    if (cached) {
+      setRecentSeries(cached.items || []);
+      setLoadingRecent(false);
+    }
     try {
-      const res = await apiJSON<BrowseResult>("/api/v1/browse?sort=recent&page=1");
+      const res = await apiJSON<BrowseResult>(endpoint, { cacheTtlMs: DEFAULT_PAGE_CACHE_TTL_MS });
       setRecentSeries(res.items || []);
     } catch {
       // Avoid noisy toasts on home load.

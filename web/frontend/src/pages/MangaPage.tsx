@@ -7,21 +7,16 @@ import { KeyRound, RefreshCw, Shield } from "lucide-react";
 import { SeriesDetailCard } from "../components/SeriesDetailCard";
 import { SeriesTorrentsCard, useSeriesViewMode } from "../components/SeriesTorrentsCard";
 import { groupReleasesByTorrent, type TorrentSortBy } from "../components/TorrentGroupsList";
-import { ApiError, fetchHealthz, getStoredAccessToken, setStoredAccessToken } from "../lib/api";
+import { ApiError, apiJSON, DEFAULT_PAGE_CACHE_TTL_MS, fetchHealthz, getStoredAccessToken, peekCachedJSON, setStoredAccessToken } from "../lib/api";
 import type { ReleaseItem, ReleasesResponse, SeriesDetail } from "../types/api";
 
-async function fetchPublicAPI<T>(path: string, token: string): Promise<T> {
-  const headers = new Headers();
-  if (token) {
-    headers.set("Authorization", `Bearer ${token}`);
-  }
-  const resp = await fetch(path, { headers });
-  const data = await resp.json().catch(() => ({}));
-  if (!resp.ok) {
-    const msg = typeof data?.error === "string" ? data.error : `Request failed (${resp.status})`;
-    throw new ApiError(msg, resp.status);
-  }
-  return data as T;
+async function fetchPublicAPI<T>(path: string, token: string, bypassCache = false): Promise<T> {
+  return apiJSON<T>(path, {
+    headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+    skipAuthPrompt: true,
+    cacheTtlMs: bypassCache ? 0 : DEFAULT_PAGE_CACHE_TTL_MS,
+    bypassCache,
+  });
 }
 
 function extractUrlToken(searchParams: URLSearchParams): string {
@@ -117,12 +112,24 @@ export function MangaPage() {
     return `/api/v1/manga/${encodeURIComponent(decodedId)}/releases${s ? `?${s}` : ""}`;
   }, [decodedId, viewMode, showAllFiles, uncached, category]);
 
+  const detailEndpoint = useMemo(
+    () => `/api/v1/manga/${encodeURIComponent(decodedId)}`,
+    [decodedId],
+  );
+
   useEffect(() => {
     let cancelled = false;
-    setLoadingDetail(true);
+    const bypass = reloadNonce > 0;
+    const cached = !bypass ? peekCachedJSON<SeriesDetail>(detailEndpoint, DEFAULT_PAGE_CACHE_TTL_MS, activeToken || undefined) : undefined;
+    if (cached) {
+      setDetail(cached);
+      setLoadingDetail(false);
+    } else {
+      setLoadingDetail(true);
+    }
     setError(null);
 
-    fetchPublicAPI<SeriesDetail>(`/api/v1/manga/${encodeURIComponent(decodedId)}`, activeToken)
+    fetchPublicAPI<SeriesDetail>(detailEndpoint, activeToken, bypass)
       .then((res) => {
         if (cancelled) return;
         setDetail(res);
@@ -132,7 +139,7 @@ export function MangaPage() {
         if (cancelled) return;
         if (err instanceof ApiError && err.status === 401) {
           setAuthNeeded(true);
-        } else {
+        } else if (!cached) {
           setError(err instanceof Error ? err.message : "Failed to load manga details.");
         }
       })
@@ -143,26 +150,33 @@ export function MangaPage() {
     return () => {
       cancelled = true;
     };
-  }, [decodedId, activeToken, reloadNonce]);
+  }, [detailEndpoint, activeToken, reloadNonce]);
 
   const fetchReleases = useCallback(
     async (silent: boolean) => {
-      if (!silent) setLoadingReleases(true);
+      const bypass = silent || reloadNonce > 0;
+      const cached = !bypass ? peekCachedJSON<ReleasesResponse>(releasesEndpoint, DEFAULT_PAGE_CACHE_TTL_MS, activeToken || undefined) : undefined;
+      if (cached) {
+        setReleases(cached.releases || []);
+        setLoadingReleases(false);
+      } else if (!silent) {
+        setLoadingReleases(true);
+      }
       try {
-        const res = await fetchPublicAPI<ReleasesResponse>(releasesEndpoint, activeToken);
+        const res = await fetchPublicAPI<ReleasesResponse>(releasesEndpoint, activeToken, bypass);
         setReleases(res.releases || []);
         setAuthNeeded(false);
       } catch (err) {
         if (err instanceof ApiError && err.status === 401) {
           setAuthNeeded(true);
-        } else if (!silent) {
+        } else if (!silent && !cached) {
           setError(err instanceof Error ? err.message : "Failed to load releases.");
         }
       } finally {
         if (!silent) setLoadingReleases(false);
       }
     },
-    [releasesEndpoint, activeToken],
+    [releasesEndpoint, activeToken, reloadNonce],
   );
 
   useEffect(() => {

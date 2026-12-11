@@ -12,7 +12,7 @@ import {
 } from "../components/SeriesTorrentsCard";
 import { groupReleasesByTorrent, type TorrentSortBy } from "../components/TorrentGroupsList";
 import { useApp } from "../context/AppContext";
-import { apiJSON } from "../lib/api";
+import { apiJSON, DEFAULT_PAGE_CACHE_TTL_MS, peekCachedJSON } from "../lib/api";
 import type { ReleaseItem, ReleasesResponse, SeriesDetail } from "../types/api";
 
 export function SeriesPage() {
@@ -36,6 +36,11 @@ export function SeriesPage() {
   const [sortBy, setSortBy] = useState<TorrentSortBy>("published");
   const { viewMode, setViewMode, showAllFiles, setShowAllFiles } = useSeriesViewMode();
 
+  const detailEndpoint = useMemo(
+    () => `/api/v1/manga/${encodeURIComponent(decodedId)}`,
+    [decodedId],
+  );
+
   const releasesEndpoint = useMemo(() => {
     const qs = new URLSearchParams();
     if (viewMode === "torrents") {
@@ -51,13 +56,19 @@ export function SeriesPage() {
 
   useEffect(() => {
     let cancelled = false;
-    setLoadingDetail(true);
-    apiJSON<SeriesDetail>(`/api/v1/manga/${encodeURIComponent(decodedId)}`)
+    const cached = peekCachedJSON<SeriesDetail>(detailEndpoint);
+    if (cached) {
+      setDetail(cached);
+      setLoadingDetail(false);
+    } else {
+      setLoadingDetail(true);
+    }
+    apiJSON<SeriesDetail>(detailEndpoint, { cacheTtlMs: DEFAULT_PAGE_CACHE_TTL_MS })
       .then((res) => {
         if (!cancelled) setDetail(res);
       })
       .catch((err) => {
-        if (!cancelled) {
+        if (!cancelled && !cached) {
           notify(err instanceof Error ? err.message : "Failed to load series", "error");
         }
       })
@@ -67,11 +78,18 @@ export function SeriesPage() {
     return () => {
       cancelled = true;
     };
-  }, [decodedId, notify]);
+  }, [detailEndpoint, notify]);
 
   const fetchReleases = useCallback(
-    async (silent: boolean, discoverSort?: DiscoverSort) => {
-      if (!silent) setLoadingReleases(true);
+    async (silent: boolean, discoverSort?: DiscoverSort, forceRefresh = false) => {
+      const bypass = Boolean(discoverSort || forceRefresh || silent);
+      const cached = !bypass ? peekCachedJSON<ReleasesResponse>(releasesEndpoint) : undefined;
+      if (cached) {
+        setReleases(cached.releases || []);
+        setLoadingReleases(false);
+      } else if (!silent) {
+        setLoadingReleases(true);
+      }
       if (discoverSort) setDiscovering(true);
       try {
         let url = releasesEndpoint;
@@ -79,7 +97,10 @@ export function SeriesPage() {
           const sep = url.includes("?") ? "&" : "?";
           url = `${url}${sep}discover=${encodeURIComponent(discoverSort)}`;
         }
-        const res = await apiJSON<ReleasesResponse>(url);
+        const res = await apiJSON<ReleasesResponse>(url, {
+          cacheTtlMs: bypass ? 0 : DEFAULT_PAGE_CACHE_TTL_MS,
+          bypassCache: bypass,
+        });
         const nextReleases = res.releases || [];
         setReleases(nextReleases);
         if (discoverSort) {
@@ -89,7 +110,7 @@ export function SeriesPage() {
           );
         }
       } catch (err) {
-        if (!silent) {
+        if (!silent && !cached) {
           notify(err instanceof Error ? err.message : "Failed to load releases", "error");
         }
       } finally {
@@ -226,7 +247,7 @@ export function SeriesPage() {
         showAdminBadges
         discovering={discovering}
         discoverDisabled={loadingReleases}
-        onDiscover={(sort) => void fetchReleases(false, sort)}
+        onDiscover={(sort) => void fetchReleases(false, sort, true)}
       />
 
       <SeriesTorrentsCard
@@ -246,7 +267,7 @@ export function SeriesPage() {
         onUncachedChange={(value) => updateFilter("uncached", value)}
         category={category}
         onCategoryChange={(value) => updateFilter("category", value)}
-        onReload={() => void fetchReleases(false)}
+        onReload={() => void fetchReleases(false, undefined, true)}
         emptyMessage="No releases match the current filter/policy."
         renderTorrentActions={(g) => {
           if (!g.infoHash || (g.totalCount > 0 && g.localCount >= g.totalCount)) {

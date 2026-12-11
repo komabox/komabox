@@ -217,7 +217,7 @@ func TestAPIRoutesAndAuth(t *testing.T) {
 		t.Fatalf("expected 200 on /admin/api/overview with AdminKey, got %d body=%s", rec.Code, rec.Body.String())
 	}
 
-	// When both AdminKey and APIToken are set: keys are strictly isolated (AdminKey only for /admin/api/*, APIToken only for /api/v1/*).
+	// When both AdminKey and APIToken are set: APIToken cannot access /admin/api/*, while AdminKey is accepted via header on /api/v1/*.
 	cfg.APIToken = "client-token"
 	dualRouter := NewRouter(cfg, st, cat, nil)
 
@@ -233,8 +233,8 @@ func TestAPIRoutesAndAuth(t *testing.T) {
 	req.Header.Set("Authorization", "Bearer admin-only-key")
 	rec = httptest.NewRecorder()
 	dualRouter.ServeHTTP(rec, req)
-	if rec.Code != http.StatusUnauthorized {
-		t.Fatalf("expected AdminKey to be rejected on /api/v1/browse when APIToken is set, got %d", rec.Code)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected AdminKey header to be accepted on /api/v1/browse, got %d", rec.Code)
 	}
 
 	req = httptest.NewRequest(http.MethodGet, "/api/v1/browse", nil)
@@ -1547,6 +1547,14 @@ func TestSecurityPathTraversalAndSymlinks(t *testing.T) {
 	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/stream/"+legitTok+"/pages/0?token="+cfg.AdminKey, nil))
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("expected 401 when passing AdminKey in ?token= query param, got %d", rec.Code)
+	}
+
+	rec = httptest.NewRecorder()
+	adminPageReq := httptest.NewRequest(http.MethodGet, "/api/v1/stream/"+legitTok+"/pages/0", nil)
+	adminPageReq.Header.Set("Authorization", "Bearer "+cfg.AdminKey)
+	router.ServeHTTP(rec, adminPageReq)
+	if rec.Code != http.StatusOK || rec.Body.String() != "legit-page-bytes" {
+		t.Fatalf("expected 200 with AdminKey Authorization header on page stream, got %d body=%q", rec.Code, rec.Body.String())
 	}
 }
 

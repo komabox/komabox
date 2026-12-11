@@ -163,6 +163,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setTokenModalOpen(true);
     });
     setClientUnauthorizedHandler(() => {
+      const onPublicView =
+        window.location.pathname.startsWith("/admin/series/") ||
+        window.location.pathname.startsWith("/admin/reader/");
+      // On admin routes, defer to the admin key prompt until an admin key is stored.
+      if (!onPublicView && !getStoredToken()) {
+        return;
+      }
       setAccessTokenDraft(getStoredAccessToken());
       setAccessTokenModalOpen(true);
     });

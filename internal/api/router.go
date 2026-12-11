@@ -382,7 +382,8 @@ func (s *Server) withAPIAuth(next http.HandlerFunc) http.HandlerFunc {
 			next(w, r)
 			return
 		}
-		if tokensMatch(extractHeaderToken(r), cfg.APIToken) {
+		tok := extractHeaderToken(r)
+		if tokensMatch(tok, cfg.APIToken) || (cfg.AdminKey != "" && tokensMatch(tok, cfg.AdminKey)) {
 			next(w, r)
 			return
 		}
@@ -391,7 +392,8 @@ func (s *Server) withAPIAuth(next http.HandlerFunc) http.HandlerFunc {
 }
 
 // withPageStreamAuth protects page image streams. It accepts APIToken via standard auth headers
-// or ?token= for extension <img>/reader compatibility, and never accepts AdminKey.
+// or ?token= for extension <img>/reader compatibility, and accepts AdminKey via standard auth
+// headers only (never via ?token=).
 func (s *Server) withPageStreamAuth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		cfg := s.getConfig()
@@ -399,7 +401,8 @@ func (s *Server) withPageStreamAuth(next http.HandlerFunc) http.HandlerFunc {
 			next(w, r)
 			return
 		}
-		if tokensMatch(extractHeaderToken(r), cfg.APIToken) {
+		tok := extractHeaderToken(r)
+		if tokensMatch(tok, cfg.APIToken) || (cfg.AdminKey != "" && tokensMatch(tok, cfg.AdminKey)) {
 			next(w, r)
 			return
 		}

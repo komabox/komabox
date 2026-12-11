@@ -60,7 +60,7 @@ export async function apiFetch(path: string, init: ApiFetchInit = {}): Promise<R
   const { skipAuthPrompt, ...fetchInit } = init;
   const headers = new Headers(fetchInit.headers);
   const isClientAPI = path.startsWith("/api/v1/");
-  const token = isClientAPI ? getStoredAccessToken() : getStoredToken();
+  const token = isClientAPI ? getStoredAccessToken() || getStoredToken() : getStoredToken();
   if (token) {
     headers.set("Authorization", `Bearer ${token}`);
   }

@@ -167,12 +167,11 @@ CGO_ENABLED=0 go build ./...
 
 ## Responsible Use
 
-Komabox is a self-hosted tool. It does not host, bundle, or distribute any manga, torrents, or other copyrighted content — it only indexes and streams files that you point it at.
+Komabox is a self-hosted tool and ships with no content or indexer. It queries the mirror you configure, then downloads, caches, and streams what it finds there; BitTorrent seeding is on by default.
 
 - **You are responsible for the content you index and access.** Use Komabox only for material you have the right to download, stream, or archive.
 - Respect the terms of service of any indexer, tracker, or Debrid provider you configure.
-- Do not operate a public instance that indexes or serves content you do not have rights to.
-- You choose which indexer mirror to configure; no content source is bundled with this project.
+- Do not operate a public instance that serves content you do not have rights to.
 
 ## Support
 

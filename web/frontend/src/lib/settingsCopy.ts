@@ -20,7 +20,7 @@ export const UNCACHED_POLICY_OPTIONS = [
     label: "P2P Fallback",
     recommended: true,
     description:
-      "Streams from local storage or Debrid when cached; otherwise falls back to the embedded P2P BitTorrent engine.",
+      "Streams from local storage or Debrid when cached; otherwise stream and download directly using P2P.",
   },
   {
     value: "debrid",
@@ -93,7 +93,7 @@ export const SETTINGS_COPY = {
     deleteUncachedProbe: {
       label: "Delete uncached torrent",
       description:
-        "If the file is uncached in the debrid, delete the file from your Debrid account immediately as the file will be downloaded locally via P2P.",
+        "If the file is uncached in the debrid, it will be immediately deleted from your Debrid account to stop its download. The file will be downloaded locally via P2P.",
     },
   },
 } as const;

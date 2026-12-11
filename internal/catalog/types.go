@@ -167,7 +167,7 @@ type ReleasesOptions struct {
 	DiscoverSort   string
 	BypassCache    bool
 	HideUncached   bool
-	DedupVolumes   bool
+	DedupReleases  bool
 	HideChapters   bool
 }
 

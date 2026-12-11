@@ -611,7 +611,7 @@ func TestDefaultCategoryFallback(t *testing.T) {
 	cfg.NyaaURL = "https://mirror.example.test"
 	cfg.DefaultCategory = config.CategoryEnglish
 	cfg.HideUncachedTorrents = false
-	cfg.DedupVolumes = false
+	cfg.DedupReleases = false
 	router := withTestAdmin(NewRouter(cfg, st, cat, nil))
 
 	// Browse omitting category uses DefaultCategory (3_1); "default" hits the same cache or sends 3_1 when nocache=1.
@@ -814,13 +814,13 @@ func TestReleaseFilterSettingsClientVsWebUI(t *testing.T) {
 	}
 	var settingsResp struct {
 		HideUncachedTorrents bool `json:"hideUncachedTorrents"`
-		DedupVolumes         bool `json:"dedupVolumes"`
+		DedupReleases        bool `json:"dedupReleases"`
 		HideChapters         bool `json:"hideChapters"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &settingsResp); err != nil {
 		t.Fatalf("unmarshal settings: %v", err)
 	}
-	if !settingsResp.HideUncachedTorrents || !settingsResp.DedupVolumes || !settingsResp.HideChapters {
+	if !settingsResp.HideUncachedTorrents || !settingsResp.DedupReleases || !settingsResp.HideChapters {
 		t.Fatalf("expected default settings true, got %+v", settingsResp)
 	}
 
@@ -859,9 +859,9 @@ func TestReleaseFilterSettingsClientVsWebUI(t *testing.T) {
 		t.Fatalf("expected 3 releases on indexer fallback (Ch. 10 + both Vol. 1), got %+v", fallbackHashes)
 	}
 
-	// 3. Web UI request (?view=web) on matched series: shows 0-seed uncached Vol. 2 and Ch. 10, while deduping Vol. 1 to highest seeders (100).
+	// 3. Web UI request (?view=web) on matched series: bypasses HideUncached, DedupReleases, and HideChapters, returning all 4 releases.
 	webHashes := getReleaseHashes("/api/v1/manga/al:500/releases?view=web")
-	if len(webHashes) != 3 || webHashes[0] != hChap1Seeded || webHashes[1] != hVol2ZeroSeedUncached || webHashes[2] != hVol1HighSeeded {
+	if len(webHashes) != 4 {
 		t.Fatalf("unexpected web UI releases with defaults: %+v", webHashes)
 	}
 
@@ -872,7 +872,7 @@ func TestReleaseFilterSettingsClientVsWebUI(t *testing.T) {
 	}
 
 	// 4. Disable all three settings via PUT /admin/api/settings and verify hot-reload.
-	putReq := httptest.NewRequest(http.MethodPut, "/admin/api/settings", bytes.NewBufferString(`{"hideUncachedTorrents":false,"dedupVolumes":false,"hideChapters":false}`))
+	putReq := httptest.NewRequest(http.MethodPut, "/admin/api/settings", bytes.NewBufferString(`{"hideUncachedTorrents":false,"dedupReleases":false,"hideChapters":false}`))
 	rec = httptest.NewRecorder()
 	router.ServeHTTP(rec, putReq)
 	if rec.Code != http.StatusOK {

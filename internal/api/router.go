@@ -292,7 +292,7 @@ func (s *Server) handleGetReleases(w http.ResponseWriter, r *http.Request) {
 		DiscoverSort:   q.Get("discover"),
 		BypassCache:    s.requestCacheBypass(r),
 		HideUncached:   !isWebView && !isAllView && cfg.HideUncachedTorrents,
-		DedupVolumes:   !isAllView && cfg.DedupVolumes,
+		DedupReleases:  !isWebView && !isAllView && cfg.DedupReleases,
 		HideChapters:   !isWebView && !isAllView && cfg.HideChapters,
 	})
 	if err != nil {

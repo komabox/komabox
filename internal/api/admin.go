@@ -763,7 +763,7 @@ func (s *Server) handleAdminGetSettings(w http.ResponseWriter, _ *http.Request) 
 		"p2pMaxDownloadBps":     cfg.P2PMaxDownloadBps,
 		"cacheBypass":           cfg.CacheBypass,
 		"hideUncachedTorrents":  cfg.HideUncachedTorrents,
-		"dedupVolumes":          cfg.DedupVolumes,
+		"dedupReleases":         cfg.DedupReleases,
 		"hideChapters":          cfg.HideChapters,
 		"seriesAdminMode":       cfg.SeriesAdminMode,
 		"setupCompleted":        cfg.SetupCompleted,
@@ -888,8 +888,13 @@ func (s *Server) handleAdminUpdateSettings(w http.ResponseWriter, r *http.Reques
 			return
 		}
 	}
-	if body.DedupVolumes != nil {
-		if err := save("dedup_volumes", *body.DedupVolumes); err != nil {
+	if dedupVal := body.DedupReleases; dedupVal != nil {
+		if err := save("dedup_releases", *dedupVal); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	} else if body.DedupVolumes != nil {
+		if err := save("dedup_releases", *body.DedupVolumes); err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
@@ -993,7 +998,7 @@ func (s *Server) handleAdminUpdateSettings(w http.ResponseWriter, r *http.Reques
 		"debridEnabled", s.debrid != nil && s.debrid.Enabled(),
 		"cacheBypass", updatedCfg.CacheBypass,
 		"hideUncachedTorrents", updatedCfg.HideUncachedTorrents,
-		"dedupVolumes", updatedCfg.DedupVolumes,
+		"dedupReleases", updatedCfg.DedupReleases,
 		"hideChapters", updatedCfg.HideChapters,
 		"logLevel", updatedCfg.LogLevel,
 		"logFormat", updatedCfg.LogFormat,

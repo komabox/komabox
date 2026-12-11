@@ -56,9 +56,9 @@ func TestLoadDefaults(t *testing.T) {
 	if !cfg.TorBoxEnabled {
 		t.Fatalf("expected TorBoxEnabled default true")
 	}
-	if !cfg.HideUncachedTorrents || !cfg.DedupVolumes || !cfg.HideChapters {
-		t.Fatalf("expected release filtering defaults enabled: hideUncached=%v dedupVolumes=%v hideChapters=%v",
-			cfg.HideUncachedTorrents, cfg.DedupVolumes, cfg.HideChapters)
+	if !cfg.HideUncachedTorrents || !cfg.DedupReleases || !cfg.HideChapters {
+		t.Fatalf("expected release filtering defaults enabled: hideUncached=%v dedupReleases=%v hideChapters=%v",
+			cfg.HideUncachedTorrents, cfg.DedupReleases, cfg.HideChapters)
 	}
 	if cfg.LogLevel != "info" || cfg.LogFormat != "text" || cfg.LogSensitiveInfo || cfg.LogViewerMaxMB != 20 || cfg.LogBufferMaxEntries != 5000 {
 		t.Fatalf("unexpected logging defaults: level=%q format=%q sensitive=%v viewerMaxMB=%d buf=%d",
@@ -105,7 +105,7 @@ func TestLoadFromEnvAndApplySettings(t *testing.T) {
 		"p2p_max_upload_bps":        json.RawMessage(`1048576`),
 		"cache_bypass":              json.RawMessage(`true`),
 		"hide_uncached_torrents":    json.RawMessage(`false`),
-		"dedup_volumes":             json.RawMessage(`false`),
+		"dedup_releases":            json.RawMessage(`false`),
 		"hide_chapters":             json.RawMessage(`false`),
 		"series_admin_mode":         json.RawMessage(`"admin"`),
 		"torbox_api_key":            json.RawMessage(`"tb-secret-key"`),
@@ -147,9 +147,9 @@ func TestLoadFromEnvAndApplySettings(t *testing.T) {
 	if merged.SeriesAdminMode != SeriesAdminModeAdmin {
 		t.Fatalf("expected SeriesAdminMode %q after ApplySettings, got %q", SeriesAdminModeAdmin, merged.SeriesAdminMode)
 	}
-	if merged.HideUncachedTorrents || merged.DedupVolumes || merged.HideChapters {
-		t.Fatalf("expected release filtering settings disabled after ApplySettings: hideUncached=%v dedupVolumes=%v hideChapters=%v",
-			merged.HideUncachedTorrents, merged.DedupVolumes, merged.HideChapters)
+	if merged.HideUncachedTorrents || merged.DedupReleases || merged.HideChapters {
+		t.Fatalf("expected release filtering settings disabled after ApplySettings: hideUncached=%v dedupReleases=%v hideChapters=%v",
+			merged.HideUncachedTorrents, merged.DedupReleases, merged.HideChapters)
 	}
 	if merged.TorBoxEnabled || merged.TorBoxAPIKey != "tb-secret-key" || merged.ActiveTorBoxAPIKey() != "" {
 		t.Fatalf("expected disabled TorBox to preserve key while returning empty active key: enabled=%v key=%q active=%q",
@@ -243,7 +243,7 @@ func TestLoadHeadlessEnvSettingsAndDashboardPrecedence(t *testing.T) {
 	t.Setenv("KOMABOX_DEFAULT_SORT", "latest")
 	t.Setenv("KOMABOX_DEFAULT_CATEGORY", "3_3")
 	t.Setenv("KOMABOX_HIDE_UNCACHED_TORRENTS", "false")
-	t.Setenv("KOMABOX_DEDUP_VOLUMES", "false")
+	t.Setenv("KOMABOX_DEDUP_RELEASES", "false")
 	t.Setenv("KOMABOX_HIDE_CHAPTERS", "false")
 	t.Setenv("KOMABOX_DELETE_UNCACHED_PROBE", "false")
 	t.Setenv("KOMABOX_SERIES_ADMIN_MODE", "hide")
@@ -267,7 +267,7 @@ func TestLoadHeadlessEnvSettingsAndDashboardPrecedence(t *testing.T) {
 	if cfg.DefaultUncachedPolicy != UncachedPolicyDebrid || cfg.DefaultSort != SortLatest || cfg.DefaultCategory != CategoryRaw {
 		t.Fatalf("unexpected catalog defaults: %+v", cfg)
 	}
-	if cfg.HideUncachedTorrents || cfg.DedupVolumes || cfg.HideChapters || cfg.DeleteUncachedProbe {
+	if cfg.HideUncachedTorrents || cfg.DedupReleases || cfg.HideChapters || cfg.DeleteUncachedProbe {
 		t.Fatalf("expected bool env overrides to be false: %+v", cfg)
 	}
 	if cfg.SeriesAdminMode != SeriesAdminModeHide {

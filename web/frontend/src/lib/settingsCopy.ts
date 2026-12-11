@@ -71,10 +71,10 @@ export const SETTINGS_COPY = {
     description:
       "Only hides uncached torrents with 0 seeds in client apps.",
   },
-  dedupVolumes: {
-    label: "Deduplicate Volumes",
+  dedupReleases: {
+    label: "Deduplicate Releases",
     description:
-      "When multiple torrents contain the same volume, only show the best one (such as non-compilation, most seeds).",
+      "When multiple torrents contain the same volume or chapter, only show the best one (such as non-compilation, local, or most seeds).",
   },
   hideChapters: {
     label: "Hide Chapters",

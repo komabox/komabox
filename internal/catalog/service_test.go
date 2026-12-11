@@ -1232,10 +1232,10 @@ func TestGetReleasesFilteringAndVolumeDedup(t *testing.T) {
 		t.Fatalf("expected 6 releases without filters, got %d: %+v", len(all), all)
 	}
 
-	// 2. DedupVolumes only on matched series: Vol. 1 keeps highest seeders (100), Vol. 2, Vol. 3, and both chapters remain.
+	// 2. DedupReleases only on matched series: Vol. 1 keeps highest seeders (100), Vol. 2, Vol. 3, and both chapters remain.
 	deduped, err := svc.GetReleases(ctx, "al:500", ReleasesOptions{
 		UncachedPolicy: "p2p",
-		DedupVolumes:   true,
+		DedupReleases:  true,
 	})
 	if err != nil {
 		t.Fatalf("GetReleases(dedup) failed: %v", err)
@@ -1273,12 +1273,12 @@ func TestGetReleasesFilteringAndVolumeDedup(t *testing.T) {
 		}
 	}
 
-	// 4. All three enabled on matched series (HideUncached + DedupVolumes + HideChapters):
+	// 4. All three enabled on matched series (HideUncached + DedupReleases + HideChapters):
 	// Zero-seed uncached Vol. 3 is hidden; zero-seed Debrid-cached Vol. 2 and seeded Vol. 1 (100 seeds) remain; chapters are hidden.
 	combined, err := svc.GetReleases(ctx, "al:500", ReleasesOptions{
 		UncachedPolicy: "p2p",
 		HideUncached:   true,
-		DedupVolumes:   true,
+		DedupReleases:  true,
 		HideChapters:   true,
 	})
 	if err != nil {
@@ -1291,12 +1291,12 @@ func TestGetReleasesFilteringAndVolumeDedup(t *testing.T) {
 		t.Fatalf("unexpected combined releases order/selection: %+v", combined)
 	}
 
-	// 5. Indexer fallback (nyaa:sample-series) ignores HideChapters and DedupVolumes so everything is presented as-is,
+	// 5. Indexer fallback (nyaa:sample-series) ignores HideChapters and DedupReleases so everything is presented as-is,
 	// while still honoring HideUncached (hiding 0-seed uncached Vol. 3).
 	fallbackRes, err := svc.GetReleases(ctx, "nyaa:sample-series", ReleasesOptions{
 		UncachedPolicy: "p2p",
 		HideUncached:   true,
-		DedupVolumes:   true,
+		DedupReleases:  true,
 		HideChapters:   true,
 	})
 	if err != nil {
@@ -1637,7 +1637,7 @@ func TestDedupVolumeReleasesPrefersRegularOverCompilation(t *testing.T) {
 		},
 	}
 
-	deduped := dedupVolumeReleases(items)
+	deduped := dedupReleases(items)
 	if len(deduped) != 2 {
 		t.Fatalf("expected compilation to be removed and booklet kept, got %d: %+v", len(deduped), deduped)
 	}
@@ -1666,7 +1666,7 @@ func TestDedupVolumeReleasesKeepsCompilationWhenNoRegularRelease(t *testing.T) {
 			Availability:  AvailP2PSeeded,
 		},
 	}
-	deduped := dedupVolumeReleases(items)
+	deduped := dedupReleases(items)
 	if len(deduped) != 1 || !isCompilationRelease(deduped[0]) {
 		t.Fatalf("expected lone compilation release to be kept, got %+v", deduped)
 	}
@@ -1691,12 +1691,97 @@ func TestDedupVolumeReleasesPrefersLocalOverSeededDebrid(t *testing.T) {
 			Availability:  AvailLocal,
 		},
 	}
-	deduped := dedupVolumeReleases(items)
+	deduped := dedupReleases(items)
 	if len(deduped) != 1 {
 		t.Fatalf("expected 1 deduped volume, got %d", len(deduped))
 	}
 	if deduped[0].Availability != AvailLocal {
 		t.Fatalf("expected local volume to win over seeded debrid, got %+v", deduped[0])
+	}
+}
+
+func TestDedupReleasesDeduplicatesChaptersWithoutCollidingWithVolumes(t *testing.T) {
+	items := []ReleaseItem{
+		{
+			InfoHash:      "vol1000000000000000000000000000000000000",
+			SeriesTitle:   "Sample Series",
+			Volume:        "1",
+			VolumeNumber:  1,
+			ChapterNumber: -1,
+			Seeders:       10,
+			Availability:  AvailP2PSeeded,
+		},
+		{
+			InfoHash:      "ch1low0000000000000000000000000000000000",
+			SeriesTitle:   "Sample Series",
+			Chapter:       "1",
+			VolumeNumber:  -1,
+			ChapterNumber: 1,
+			Seeders:       5,
+			Availability:  AvailP2PSeeded,
+		},
+		{
+			InfoHash:      "ch1high000000000000000000000000000000000",
+			SeriesTitle:   "Sample Series",
+			Chapter:       "1",
+			VolumeNumber:  -1,
+			ChapterNumber: 1,
+			Seeders:       40,
+			Availability:  AvailP2PSeeded,
+		},
+		{
+			InfoHash:      "ch2local00000000000000000000000000000000",
+			SeriesTitle:   "Sample Series",
+			Chapter:       "2",
+			VolumeNumber:  -1,
+			ChapterNumber: 2,
+			Seeders:       0,
+			Availability:  AvailLocal,
+		},
+		{
+			InfoHash:      "ch2debrid0000000000000000000000000000000",
+			SeriesTitle:   "Sample Series",
+			Chapter:       "2",
+			VolumeNumber:  -1,
+			ChapterNumber: 2,
+			Seeders:       30,
+			Availability:  AvailDebridCached,
+		},
+		{
+			InfoHash:      "ch3debridlow0000000000000000000000000000",
+			SeriesTitle:   "Sample Series",
+			Chapter:       "3",
+			VolumeNumber:  -1,
+			ChapterNumber: 3,
+			Seeders:       8,
+			Availability:  AvailDebridCached,
+		},
+		{
+			InfoHash:      "ch3p2phigh000000000000000000000000000000",
+			SeriesTitle:   "Sample Series",
+			Chapter:       "3",
+			VolumeNumber:  -1,
+			ChapterNumber: 3,
+			Seeders:       24,
+			Availability:  AvailP2PSeeded,
+		},
+	}
+
+	deduped := dedupReleases(items)
+	if len(deduped) != 4 {
+		t.Fatalf("expected 4 deduped releases (Vol. 1, Ch. 1, Ch. 2, Ch. 3), got %d: %+v", len(deduped), deduped)
+	}
+	if deduped[0].InfoHash != "vol1000000000000000000000000000000000000" {
+		t.Fatalf("expected Vol. 1 to remain separate from Ch. 1, got %+v", deduped[0])
+	}
+	if deduped[1].InfoHash != "ch1high000000000000000000000000000000000" {
+		t.Fatalf("expected highest-seeded Ch. 1 to win, got %+v", deduped[1])
+	}
+	if deduped[2].InfoHash != "ch2local00000000000000000000000000000000" {
+		t.Fatalf("expected local Ch. 2 to win over seeded debrid, got %+v", deduped[2])
+	}
+	if deduped[3].InfoHash != "ch3debridlow0000000000000000000000000000" {
+		t.Fatalf("expected debrid-cached Ch. 3 to win over higher-seeded uncached P2P, got %+v", deduped[3])
 	}
 }
 

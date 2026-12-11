@@ -47,7 +47,7 @@ interface SetupForm {
   storageLimitGiB: string;
   defaultUncachedPolicy: string;
   hideUncachedTorrents: boolean;
-  dedupVolumes: boolean;
+  dedupReleases: boolean;
   hideChapters: boolean;
   deleteUncachedProbe: boolean;
 }
@@ -75,7 +75,7 @@ export function SetupPage() {
     storageLimitGiB: "0",
     defaultUncachedPolicy: "p2p",
     hideUncachedTorrents: true,
-    dedupVolumes: true,
+    dedupReleases: true,
     hideChapters: true,
     deleteUncachedProbe: true,
   });
@@ -110,7 +110,7 @@ export function SetupPage() {
         storageLimitGiB: storageGiB > 0 ? Number(storageGiB.toFixed(1)).toString() : "0",
         defaultUncachedPolicy: initialPolicy,
         hideUncachedTorrents: settings.hideUncachedTorrents ?? true,
-        dedupVolumes: settings.dedupVolumes ?? true,
+        dedupReleases: settings.dedupReleases ?? true,
         hideChapters: settings.hideChapters ?? true,
         deleteUncachedProbe: settings.deleteUncachedProbe ?? true,
       });
@@ -447,7 +447,7 @@ export function SetupPage() {
           storageLimitBytes: Math.round(storageGiB * 1024 * 1024 * 1024),
           defaultUncachedPolicy: form.defaultUncachedPolicy,
           hideUncachedTorrents: form.hideUncachedTorrents,
-          dedupVolumes: form.dedupVolumes,
+          dedupReleases: form.dedupReleases,
           hideChapters: form.hideChapters,
           deleteUncachedProbe: form.deleteUncachedProbe,
           setupCompleted: true,
@@ -727,16 +727,16 @@ export function SetupPage() {
                       <label className="flex cursor-pointer items-start justify-between gap-4 rounded-xl border border-neutral-800 bg-neutral-950/60 p-3.5 hover:border-neutral-700">
                         <div>
                           <div className="text-sm font-medium text-neutral-100">
-                            {SETTINGS_COPY.dedupVolumes.label}
+                            {SETTINGS_COPY.dedupReleases.label}
                           </div>
                           <p className="mt-0.5 text-xs text-neutral-400">
-                            {SETTINGS_COPY.dedupVolumes.description}
+                            {SETTINGS_COPY.dedupReleases.description}
                           </p>
                         </div>
                         <input
                           type="checkbox"
-                          checked={form.dedupVolumes}
-                          onChange={(e) => setForm({ ...form, dedupVolumes: e.target.checked })}
+                          checked={form.dedupReleases}
+                          onChange={(e) => setForm({ ...form, dedupReleases: e.target.checked })}
                           className="mt-1 h-4 w-4 shrink-0 rounded border-neutral-600 bg-neutral-900 accent-brand-500"
                         />
                       </label>

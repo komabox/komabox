@@ -78,7 +78,7 @@ type Config struct {
 	P2PMaxDownloadBps     int64
 	CacheBypass           bool
 	HideUncachedTorrents  bool
-	DedupVolumes          bool
+	DedupReleases         bool
 	HideChapters          bool
 	SeriesAdminMode       string
 	SetupCompleted        bool
@@ -107,6 +107,7 @@ type RuntimeOverrides struct {
 	P2PMaxDownloadBps     *int64   `json:"p2pMaxDownloadBps,omitempty"`
 	CacheBypass           *bool    `json:"cacheBypass,omitempty"`
 	HideUncachedTorrents  *bool    `json:"hideUncachedTorrents,omitempty"`
+	DedupReleases         *bool    `json:"dedupReleases,omitempty"`
 	DedupVolumes          *bool    `json:"dedupVolumes,omitempty"`
 	HideChapters          *bool    `json:"hideChapters,omitempty"`
 	SeriesAdminMode       *string  `json:"seriesAdminMode,omitempty"`
@@ -178,7 +179,7 @@ func Load() Config {
 		P2PMaxDownloadBps:     envByteSize("KOMABOX_P2P_MAX_DOWNLOAD_BPS", 0),
 		CacheBypass:           envBool("KOMABOX_CACHE_BYPASS", false),
 		HideUncachedTorrents:  envBool("KOMABOX_HIDE_UNCACHED_TORRENTS", true),
-		DedupVolumes:          envBool("KOMABOX_DEDUP_VOLUMES", true),
+		DedupReleases:         envBool("KOMABOX_DEDUP_RELEASES", envBool("KOMABOX_DEDUP_VOLUMES", true)),
 		HideChapters:          envBool("KOMABOX_HIDE_CHAPTERS", true),
 		SeriesAdminMode:       NormalizeSeriesAdminMode(envOrDefault("KOMABOX_SERIES_ADMIN_MODE", SeriesAdminModeShow)),
 		SetupCompleted:        nyaaURL != "",
@@ -401,7 +402,10 @@ func (c Config) ApplySettings(settings map[string]json.RawMessage) Config {
 		c.HideUncachedTorrents = v
 	}
 	if v, ok := decodeSetting[bool](settings, "dedup_volumes"); ok {
-		c.DedupVolumes = v
+		c.DedupReleases = v
+	}
+	if v, ok := decodeSetting[bool](settings, "dedup_releases"); ok {
+		c.DedupReleases = v
 	}
 	if v, ok := decodeSetting[bool](settings, "hide_chapters"); ok {
 		c.HideChapters = v

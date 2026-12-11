@@ -242,7 +242,7 @@ export interface AdminSettings {
   p2pMaxDownloadBps: number;
   cacheBypass: boolean;
   hideUncachedTorrents: boolean;
-  dedupVolumes: boolean;
+  dedupReleases: boolean;
   hideChapters: boolean;
   seriesAdminMode: string;
   setupCompleted?: boolean;

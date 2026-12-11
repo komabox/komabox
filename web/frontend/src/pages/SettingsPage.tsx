@@ -30,7 +30,7 @@ interface FormState {
   p2pMaxDownloadKiB: string;
   cacheBypass: boolean;
   hideUncachedTorrents: boolean;
-  dedupVolumes: boolean;
+  dedupReleases: boolean;
   hideChapters: boolean;
   seriesAdminMode: string;
 }
@@ -53,7 +53,7 @@ function buildFormState(s: AdminSettings): FormState {
     p2pMaxDownloadKiB: String(Math.round((s.p2pMaxDownloadBps || 0) / 1024)),
     cacheBypass: Boolean(s.cacheBypass),
     hideUncachedTorrents: s.hideUncachedTorrents ?? true,
-    dedupVolumes: s.dedupVolumes ?? true,
+    dedupReleases: s.dedupReleases ?? true,
     hideChapters: s.hideChapters ?? true,
     seriesAdminMode: s.seriesAdminMode || "show",
   };
@@ -76,7 +76,7 @@ export function SettingsPage() {
     p2pMaxDownloadKiB: "0",
     cacheBypass: false,
     hideUncachedTorrents: true,
-    dedupVolumes: true,
+    dedupReleases: true,
     hideChapters: true,
     seriesAdminMode: "show",
   });
@@ -133,7 +133,7 @@ export function SettingsPage() {
         p2pMaxDownloadBps: Math.round(Number(form.p2pMaxDownloadKiB || 0) * 1024),
         cacheBypass: form.cacheBypass,
         hideUncachedTorrents: form.hideUncachedTorrents,
-        dedupVolumes: form.dedupVolumes,
+        dedupReleases: form.dedupReleases,
         hideChapters: form.hideChapters,
         seriesAdminMode: form.seriesAdminMode,
       };
@@ -346,22 +346,22 @@ export function SettingsPage() {
             </label>
 
             <label className="flex flex-col gap-1 text-xs text-neutral-400">
-              {SETTINGS_COPY.dedupVolumes.label}
+              {SETTINGS_COPY.dedupReleases.label}
               <span className="flex items-center justify-between rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100">
                 <span>
-                  {form.dedupVolumes
-                    ? "Highest-seeded volume only"
-                    : "Show all duplicate volumes"}
+                  {form.dedupReleases
+                    ? "Best release only"
+                    : "Show all duplicate releases"}
                 </span>
                 <input
                   type="checkbox"
-                  checked={form.dedupVolumes}
-                  onChange={(e) => setForm({ ...form, dedupVolumes: e.target.checked })}
+                  checked={form.dedupReleases}
+                  onChange={(e) => setForm({ ...form, dedupReleases: e.target.checked })}
                   className="h-4 w-4 rounded border-neutral-600 bg-neutral-900 text-brand-500"
                 />
               </span>
               <span className="text-[11px] text-neutral-500">
-                {SETTINGS_COPY.dedupVolumes.description}
+                {SETTINGS_COPY.dedupReleases.description}
               </span>
             </label>
 

@@ -401,11 +401,11 @@ func (s *Service) GetReleases(ctx context.Context, seriesID string, opts Release
 
 	policy := config.NormalizeUncachedPolicy(opts.UncachedPolicy)
 	// Indexer fallback entries (nyaa:<slug>) have no matched canonical manga, so
-	// manga-level curation filters (HideChapters, DedupVolumes) are ignored to
+	// manga-level curation filters (HideChapters, DedupReleases) are ignored to
 	// present the torrent's releases as-is.
 	isIndexerFallback := anilistID == 0
 	hideChapters := opts.HideChapters && !isIndexerFallback
-	dedupVolumes := opts.DedupVolumes && !isIndexerFallback
+	dedupReleasesFlag := opts.DedupReleases && !isIndexerFallback
 
 	candidateHashes := make([]string, 0, len(torrents))
 	for _, t := range torrents {
@@ -470,8 +470,8 @@ func (s *Service) GetReleases(ctx context.Context, seriesID string, opts Release
 		}
 	}
 
-	if dedupVolumes {
-		items = dedupVolumeReleases(items)
+	if dedupReleasesFlag {
+		items = dedupReleases(items)
 	}
 
 	sortReleases(items)
@@ -1794,24 +1794,41 @@ func filterOutChapterReleases(items []ReleaseItem) []ReleaseItem {
 	return out
 }
 
-func dedupVolumeReleases(items []ReleaseItem) []ReleaseItem {
-	// Releases are scoped to one series, so key by volume only. SeriesTitle is
-	// empty for single-series torrents and would otherwise prevent matching.
-	bestIdx := make(map[float64]int)
+type releaseDedupKey struct {
+	isChapter bool
+	number    float64
+}
+
+func dedupReleases(items []ReleaseItem) []ReleaseItem {
+	// Releases are scoped to one series, so key by release type (volume vs chapter)
+	// and number only. SeriesTitle is empty for single-series torrents and would
+	// otherwise prevent matching.
+	bestIdx := make(map[releaseDedupKey]int)
 	out := make([]ReleaseItem, 0, len(items))
 
 	for _, item := range items {
-		if isChapterRelease(item) || item.VolumeNumber < 0 {
-			out = append(out, item)
-			continue
+		isChapter := isChapterRelease(item)
+		var key releaseDedupKey
+		if isChapter {
+			if item.ChapterNumber < 0 {
+				out = append(out, item)
+				continue
+			}
+			key = releaseDedupKey{isChapter: true, number: item.ChapterNumber}
+		} else {
+			if item.VolumeNumber < 0 {
+				out = append(out, item)
+				continue
+			}
+			key = releaseDedupKey{isChapter: false, number: item.VolumeNumber}
 		}
-		idx, exists := bestIdx[item.VolumeNumber]
+		idx, exists := bestIdx[key]
 		if !exists {
-			bestIdx[item.VolumeNumber] = len(out)
+			bestIdx[key] = len(out)
 			out = append(out, item)
 			continue
 		}
-		if prefersVolumeCandidate(item, out[idx]) {
+		if prefersReleaseCandidate(item, out[idx]) {
 			out[idx] = item
 		}
 	}
@@ -1822,19 +1839,16 @@ func isCompilationRelease(item ReleaseItem) bool {
 	return strings.EqualFold(strings.TrimSpace(item.Edition), "Compilation")
 }
 
-func prefersVolumeCandidate(candidate, current ReleaseItem) bool {
-	// Prefer a regular release over a Compilation edition for the same volume.
+func prefersReleaseCandidate(candidate, current ReleaseItem) bool {
+	// Prefer a regular release over a Compilation edition for the same volume/chapter.
 	if isCompilationRelease(candidate) != isCompilationRelease(current) {
 		return !isCompilationRelease(candidate)
 	}
-	if (candidate.Availability == AvailLocal) != (current.Availability == AvailLocal) {
-		return candidate.Availability == AvailLocal
+	if ra, rb := availabilityRank(candidate.Availability), availabilityRank(current.Availability); ra != rb {
+		return ra < rb
 	}
 	if candidate.Seeders != current.Seeders {
 		return candidate.Seeders > current.Seeders
-	}
-	if ra, rb := availabilityRank(candidate.Availability), availabilityRank(current.Availability); ra != rb {
-		return ra < rb
 	}
 	return candidate.PublishedAt > current.PublishedAt
 }

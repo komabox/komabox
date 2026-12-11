@@ -79,7 +79,7 @@ export const SETTINGS_COPY = {
   hideChapters: {
     label: "Hide Chapters",
     description:
-      "Hides individual chapter releases in client apps.",
+      "Hides individual chapter releases in client apps when volume releases are available.",
   },
   debridCacheCheckGroup: {
     title: "Debrid Providers",

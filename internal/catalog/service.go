@@ -415,6 +415,8 @@ func (s *Service) GetReleases(ctx context.Context, seriesID string, opts Release
 
 	var readyLocal []store.TorrentRecord
 	var uninspected []store.TorrentRecord
+	var chapterReadyLocal []store.TorrentRecord
+	var chapterUninspected []store.TorrentRecord
 	for _, t := range torrents {
 		if catFilter != "" && t.Category != "" && t.Category != catFilter {
 			continue
@@ -423,16 +425,76 @@ func (s *Service) GetReleases(ctx context.Context, seriesID string, opts Release
 		if isDisregardedRelease(pm) {
 			continue
 		}
-		// Skip single-chapter torrents before enforcing torrent caps so
-		// newer chapter uploads cannot crowd out volume/batch releases.
+		isReady := catalogStatus.Inspected[t.InfoHash] || catalogStatus.P2PStates[t.InfoHash] != ""
+		// Keep single-chapter torrents separate when hideChapters is enabled so
+		// newer chapter uploads cannot crowd out volume/batch releases, while
+		// still allowing fallback when no volume releases exist.
 		if hideChapters && pm.Chapter != "" && !pm.IsBatch {
+			if isReady {
+				chapterReadyLocal = append(chapterReadyLocal, t)
+			} else {
+				chapterUninspected = append(chapterUninspected, t)
+			}
 			continue
 		}
-		if catalogStatus.Inspected[t.InfoHash] || catalogStatus.P2PStates[t.InfoHash] != "" {
+		if isReady {
 			readyLocal = append(readyLocal, t)
 		} else {
 			uninspected = append(uninspected, t)
 		}
+	}
+
+	params := releaseFilterParams{
+		seriesID:       seriesID,
+		policy:         policy,
+		hideUncached:   opts.HideUncached,
+		maxUninspected: maxReleaseTorrents,
+		targetNorms:    targetNorms,
+		inspected:      catalogStatus.Inspected,
+	}
+	items, usedUninspected := s.expandCandidateTorrents(ctx, readyLocal, uninspected, params)
+
+	if hideChapters {
+		if !hasVolumeRelease(items) && (len(chapterReadyLocal) > 0 || len(chapterUninspected) > 0) {
+			remainingBudget := maxReleaseTorrents - usedUninspected
+			if remainingBudget < 0 {
+				remainingBudget = 0
+			}
+			chapterParams := params
+			chapterParams.maxUninspected = remainingBudget
+			chItems, _ := s.expandCandidateTorrents(ctx, chapterReadyLocal, chapterUninspected, chapterParams)
+			items = append(items, chItems...)
+		}
+		if hasVolumeRelease(items) {
+			items = filterOutChapterReleases(items)
+		}
+	}
+
+	if dedupVolumes {
+		items = dedupVolumeReleases(items)
+	}
+
+	sortReleases(items)
+	return items, nil
+}
+
+type releaseFilterParams struct {
+	seriesID       string
+	policy         string
+	hideUncached   bool
+	maxUninspected int
+	targetNorms    map[string]struct{}
+	inspected      map[string]bool
+}
+
+func (s *Service) expandCandidateTorrents(
+	ctx context.Context,
+	readyLocal []store.TorrentRecord,
+	uninspected []store.TorrentRecord,
+	params releaseFilterParams,
+) ([]ReleaseItem, int) {
+	if len(readyLocal) == 0 && len(uninspected) == 0 {
+		return nil, 0
 	}
 
 	// Check Debrid cache once across filtered candidates before selecting top-N uninspected torrents,
@@ -448,7 +510,7 @@ func (s *Service) GetReleases(ctx context.Context, seriesID string, opts Release
 	if s.debrid != nil && len(checkHashes) > 0 {
 		res, err := s.debrid.CheckCached(ctx, checkHashes)
 		if err != nil {
-			logger.WarnContext(ctx, "debrid cache check failed during release listing", "seriesId", seriesID, "hashes", len(checkHashes), "err", err)
+			logger.WarnContext(ctx, "debrid cache check failed during release listing", "seriesId", params.seriesID, "hashes", len(checkHashes), "err", err)
 		} else {
 			debridCached = res
 		}
@@ -457,24 +519,24 @@ func (s *Service) GetReleases(ctx context.Context, seriesID string, opts Release
 	eligibleUninspected := make([]store.TorrentRecord, 0, len(uninspected))
 	for _, t := range uninspected {
 		isDebrid := debridCached[t.InfoHash]
-		if policy == config.UncachedPolicyHide && !isDebrid {
+		if params.policy == config.UncachedPolicyHide && !isDebrid {
 			continue
 		}
-		if opts.HideUncached && !isDebrid && t.Seeders <= 0 {
+		if params.hideUncached && !isDebrid && t.Seeders <= 0 {
 			continue
 		}
 		eligibleUninspected = append(eligibleUninspected, t)
 	}
 
-	if len(eligibleUninspected) > maxReleaseTorrents {
-		eligibleUninspected = eligibleUninspected[:maxReleaseTorrents]
+	if len(eligibleUninspected) > params.maxUninspected {
+		eligibleUninspected = eligibleUninspected[:params.maxUninspected]
 	}
 
 	filtered := make([]store.TorrentRecord, 0, len(readyLocal)+len(eligibleUninspected))
 	filtered = append(filtered, readyLocal...)
 	filtered = append(filtered, eligibleUninspected...)
 
-	prefetchedFiles := s.prefetchTorrentFiles(ctx, filtered, catalogStatus.Inspected)
+	prefetchedFiles := s.prefetchTorrentFiles(ctx, filtered, params.inspected)
 
 	var items []ReleaseItem
 	for _, t := range filtered {
@@ -483,10 +545,10 @@ func (s *Service) GetReleases(ctx context.Context, seriesID string, opts Release
 		avail := classifyFallbackAvailability(t, isDebrid)
 		fileFallbackAvail := classifyFallbackAvailability(t, isDebrid)
 
-		if policy == config.UncachedPolicyHide && p2pState == nil && !isDebrid {
+		if params.policy == config.UncachedPolicyHide && p2pState == nil && !isDebrid {
 			continue
 		}
-		if opts.HideUncached && p2pState == nil && !isDebrid && t.Seeders <= 0 {
+		if params.hideUncached && p2pState == nil && !isDebrid && t.Seeders <= 0 {
 			continue
 		}
 
@@ -507,32 +569,24 @@ func (s *Service) GetReleases(ctx context.Context, seriesID string, opts Release
 			}
 		} else {
 			var filterNorms map[string]struct{}
-			if _, matchesTitle := targetNorms[parseNormalizedTorrent(t).norm]; !matchesTitle {
-				filterNorms = targetNorms
+			if _, matchesTitle := params.targetNorms[parseNormalizedTorrent(t).norm]; !matchesTitle {
+				filterNorms = params.targetNorms
 			}
 			expanded = s.expandFilesToReleases(ctx, t, files, fileFallbackAvail, filterNorms)
 		}
 
 		for _, item := range expanded {
-			if policy == config.UncachedPolicyHide && item.Availability != AvailLocal && item.Availability != AvailDebridCached {
+			if params.policy == config.UncachedPolicyHide && item.Availability != AvailLocal && item.Availability != AvailDebridCached {
 				continue
 			}
-			if opts.HideUncached && item.Availability == AvailUncached {
-				continue
-			}
-			if hideChapters && isChapterRelease(item) {
+			if params.hideUncached && item.Availability == AvailUncached {
 				continue
 			}
 			items = append(items, item)
 		}
 	}
 
-	if dedupVolumes {
-		items = dedupVolumeReleases(items)
-	}
-
-	sortReleases(items)
-	return items, nil
+	return items, len(eligibleUninspected)
 }
 
 // ResolveSeriesForRelease resolves the parent series ID ("al:<id>" or "nyaa:<slug>") for a release token.
@@ -1714,6 +1768,30 @@ func availabilityRank(avail string) int {
 
 func isChapterRelease(item ReleaseItem) bool {
 	return item.Chapter != "" || item.ChapterNumber >= 0
+}
+
+func isVolumeRelease(item ReleaseItem) bool {
+	return !isChapterRelease(item) && (item.Volume != "" || item.VolumeNumber >= 0)
+}
+
+func hasVolumeRelease(items []ReleaseItem) bool {
+	for _, item := range items {
+		if isVolumeRelease(item) {
+			return true
+		}
+	}
+	return false
+}
+
+func filterOutChapterReleases(items []ReleaseItem) []ReleaseItem {
+	out := make([]ReleaseItem, 0, len(items))
+	for _, item := range items {
+		if isChapterRelease(item) {
+			continue
+		}
+		out = append(out, item)
+	}
+	return out
 }
 
 func dedupVolumeReleases(items []ReleaseItem) []ReleaseItem {

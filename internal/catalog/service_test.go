@@ -1699,3 +1699,143 @@ func TestDedupVolumeReleasesPrefersLocalOverSeededDebrid(t *testing.T) {
 		t.Fatalf("expected local volume to win over seeded debrid, got %+v", deduped[0])
 	}
 }
+
+func TestGetReleasesHideChaptersShowsAllWhenNoVolumes(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "chapters-only.db"))
+	if err != nil {
+		t.Fatalf("Open store failed: %v", err)
+	}
+	defer st.Close()
+
+	ctx := context.Background()
+	if err := st.UpsertTitleMapping(ctx, store.TitleMappingRecord{
+		NormalizedTitle: "chapter only series",
+		AniListID:       901,
+		ManualOverride:  true,
+	}); err != nil {
+		t.Fatalf("UpsertTitleMapping failed: %v", err)
+	}
+
+	hCh1 := "d000000000000000000000000000000000000001"
+	hCh2 := "d000000000000000000000000000000000000002"
+	hVolCh3 := "d000000000000000000000000000000000000003"
+	hBatchCh := "d000000000000000000000000000000000000004"
+
+	if err := st.UpsertTorrents(ctx, []store.TorrentRecord{
+		{
+			InfoHash:    hCh1,
+			NyaaID:      3001,
+			Title:       "[Group] Chapter Only Series Ch. 01 (CBZ)",
+			Category:    nyaa.CategoryEnglish,
+			Seeders:     10,
+			PublishedAt: 1700000001,
+		},
+		{
+			InfoHash:    hCh2,
+			NyaaID:      3002,
+			Title:       "[Group] Chapter Only Series Ch. 02 (CBZ)",
+			Category:    nyaa.CategoryEnglish,
+			Seeders:     12,
+			PublishedAt: 1700000002,
+		},
+		{
+			InfoHash:    hVolCh3,
+			NyaaID:      3003,
+			Title:       "[Group] Chapter Only Series Vol. 01 Ch. 03 (CBZ)",
+			Category:    nyaa.CategoryEnglish,
+			Seeders:     15,
+			PublishedAt: 1700000003,
+		},
+	}); err != nil {
+		t.Fatalf("UpsertTorrents failed: %v", err)
+	}
+
+	svc := NewService(st, nil, nil)
+
+	// 1. Only single-chapter torrents exist (including Vol. 01 Ch. 03): no volume-only release exists,
+	// so HideChapters: true must show all 3 chapters.
+	releases, err := svc.GetReleases(ctx, "al:901", ReleasesOptions{
+		UncachedPolicy: "p2p",
+		HideChapters:   true,
+	})
+	if err != nil {
+		t.Fatalf("GetReleases failed: %v", err)
+	}
+	if len(releases) != 3 {
+		t.Fatalf("expected all 3 chapters when no volume releases exist, got %d: %+v", len(releases), releases)
+	}
+
+	// 2. Add an inspected batch torrent whose files are also only chapters (Ch. 04, Ch. 05).
+	// Still no volume releases exist, so all 5 chapters (batch + single-chapter torrents) must be shown.
+	if err := st.UpsertTorrents(ctx, []store.TorrentRecord{
+		{
+			InfoHash:    hBatchCh,
+			NyaaID:      3004,
+			Title:       "[Group] Chapter Only Series Ch. 04-05 (Batch)",
+			Category:    nyaa.CategoryEnglish,
+			Seeders:     20,
+			PublishedAt: 1700000004,
+		},
+	}); err != nil {
+		t.Fatalf("UpsertTorrents(batch) failed: %v", err)
+	}
+	if err := st.ReplaceTorrentFiles(ctx, hBatchCh, []store.TorrentFileRecord{
+		{
+			InfoHash:         hBatchCh,
+			FileIndex:        0,
+			Path:             "Chapter Only Series Ch. 04.cbz",
+			Size:             1024,
+			ParsedChapter:    "4",
+			NormalizedSeries: "chapter only series",
+			IsArchive:        true,
+		},
+		{
+			InfoHash:         hBatchCh,
+			FileIndex:        1,
+			Path:             "Chapter Only Series Ch. 05.cbz",
+			Size:             1024,
+			ParsedChapter:    "5",
+			NormalizedSeries: "chapter only series",
+			IsArchive:        true,
+		},
+	}); err != nil {
+		t.Fatalf("ReplaceTorrentFiles failed: %v", err)
+	}
+
+	releasesWithBatch, err := svc.GetReleases(ctx, "al:901", ReleasesOptions{
+		UncachedPolicy: "p2p",
+		HideChapters:   true,
+	})
+	if err != nil {
+		t.Fatalf("GetReleases(with batch) failed: %v", err)
+	}
+	if len(releasesWithBatch) != 5 {
+		t.Fatalf("expected all 5 chapters when batch only contains chapters, got %d: %+v", len(releasesWithBatch), releasesWithBatch)
+	}
+
+	// 3. Once a volume release is added, HideChapters: true hides all 5 chapters and shows only the volume.
+	hVol1 := "d000000000000000000000000000000000000005"
+	if err := st.UpsertTorrents(ctx, []store.TorrentRecord{
+		{
+			InfoHash:    hVol1,
+			NyaaID:      3005,
+			Title:       "[Group] Chapter Only Series Vol. 01 (CBZ)",
+			Category:    nyaa.CategoryEnglish,
+			Seeders:     25,
+			PublishedAt: 1700000005,
+		},
+	}); err != nil {
+		t.Fatalf("UpsertTorrents(vol1) failed: %v", err)
+	}
+
+	releasesWithVol, err := svc.GetReleases(ctx, "al:901", ReleasesOptions{
+		UncachedPolicy: "p2p",
+		HideChapters:   true,
+	})
+	if err != nil {
+		t.Fatalf("GetReleases(with vol) failed: %v", err)
+	}
+	if len(releasesWithVol) != 1 || releasesWithVol[0].InfoHash != hVol1 {
+		t.Fatalf("expected only Vol. 01 once a volume release exists, got %+v", releasesWithVol)
+	}
+}

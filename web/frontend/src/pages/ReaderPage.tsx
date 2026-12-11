@@ -156,7 +156,7 @@ function StripPage({
       className={
         loaded
           ? "flex w-full justify-center"
-          : `relative flex items-center justify-center rounded bg-neutral-900/80 ring-1 ring-neutral-800/60 ${placeholderSizeClass}`
+          : `relative flex items-center justify-center bg-neutral-900/80 ring-1 ring-neutral-800/60 ${placeholderSizeClass}`
       }
     >
       {shouldLoad && blobSrc && !errored && (
@@ -174,8 +174,8 @@ function StripPage({
           onError={() => setErrored(true)}
           className={
             loaded
-              ? `${fitClass} rounded bg-neutral-900`
-              : "absolute inset-0 h-full w-full rounded object-contain opacity-0"
+              ? `${fitClass} bg-neutral-900`
+              : "absolute inset-0 h-full w-full object-contain opacity-0"
           }
         />
       )}
@@ -708,7 +708,7 @@ export function ReaderPage() {
         ) : pages.length === 0 ? (
           <div className="text-sm text-neutral-400">No readable pages found in archive.</div>
         ) : mode === "strip" && !result?.isPlaceholder ? (
-          <div className="flex w-full flex-col items-center gap-3">
+          <div className="flex w-full flex-col items-center">
             {pages.map((p) => (
               <StripPage
                 key={p.index}

@@ -1605,6 +1605,73 @@ func TestSearchIndexerAndImport(t *testing.T) {
 	}
 }
 
+func TestDedupVolumeReleasesPrefersRegularOverCompilation(t *testing.T) {
+	items := []ReleaseItem{
+		{
+			InfoHash:      "compilation00000000000000000000000000000",
+			SeriesTitle:   "Sample Series",
+			Title:         "Sample Series — Vol. 11 (Compilation)",
+			Edition:       "Compilation",
+			VolumeNumber:  11,
+			ChapterNumber: -1,
+			Seeders:       99,
+			Availability:  AvailLocal,
+		},
+		{
+			// Single-series torrents have no per-file series title.
+			InfoHash:      "regular000000000000000000000000000000000",
+			Title:         "Vol. 11 [GroupA]",
+			VolumeNumber:  11,
+			ChapterNumber: -1,
+			Seeders:       10,
+			Availability:  AvailDebridCached,
+		},
+		{
+			InfoHash:      "booklet000000000000000000000000000000000",
+			SeriesTitle:   "Sample Series - Booklet",
+			Edition:       "Special Edition",
+			VolumeNumber:  11.5,
+			ChapterNumber: -1,
+			Seeders:       5,
+			Availability:  AvailP2PSeeded,
+		},
+	}
+
+	deduped := dedupVolumeReleases(items)
+	if len(deduped) != 2 {
+		t.Fatalf("expected compilation to be removed and booklet kept, got %d: %+v", len(deduped), deduped)
+	}
+	for _, r := range deduped {
+		if isCompilationRelease(r) {
+			t.Fatalf("expected compilation release to be deduplicated out, got %+v", r)
+		}
+	}
+	if deduped[0].InfoHash != "regular000000000000000000000000000000000" {
+		t.Fatalf("expected regular Vol. 11 to win over compilation, got %+v", deduped[0])
+	}
+	if deduped[1].VolumeNumber != 11.5 {
+		t.Fatalf("expected unique booklet volume to remain, got %+v", deduped[1])
+	}
+}
+
+func TestDedupVolumeReleasesKeepsCompilationWhenNoRegularRelease(t *testing.T) {
+	items := []ReleaseItem{
+		{
+			InfoHash:      "compilation00000000000000000000000000000",
+			SeriesTitle:   "Sample Series",
+			Edition:       "Compilation",
+			VolumeNumber:  12,
+			ChapterNumber: -1,
+			Seeders:       7,
+			Availability:  AvailP2PSeeded,
+		},
+	}
+	deduped := dedupVolumeReleases(items)
+	if len(deduped) != 1 || !isCompilationRelease(deduped[0]) {
+		t.Fatalf("expected lone compilation release to be kept, got %+v", deduped)
+	}
+}
+
 func TestDedupVolumeReleasesPrefersLocalOverSeededDebrid(t *testing.T) {
 	items := []ReleaseItem{
 		{

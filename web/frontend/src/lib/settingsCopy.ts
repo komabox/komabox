@@ -74,7 +74,7 @@ export const SETTINGS_COPY = {
   dedupVolumes: {
     label: "Deduplicate Volumes",
     description:
-      "When multiple torrents contain the same volume, only show the one with the highest seeds.",
+      "When multiple torrents contain the same volume, only show the best one (such as non-compilation, most seeds).",
   },
   hideChapters: {
     label: "Hide Chapters",

@@ -1717,11 +1717,9 @@ func isChapterRelease(item ReleaseItem) bool {
 }
 
 func dedupVolumeReleases(items []ReleaseItem) []ReleaseItem {
-	type volKey struct {
-		series string
-		volume float64
-	}
-	bestIdx := make(map[volKey]int)
+	// Releases are scoped to one series, so key by volume only. SeriesTitle is
+	// empty for single-series torrents and would otherwise prevent matching.
+	bestIdx := make(map[float64]int)
 	out := make([]ReleaseItem, 0, len(items))
 
 	for _, item := range items {
@@ -1729,13 +1727,9 @@ func dedupVolumeReleases(items []ReleaseItem) []ReleaseItem {
 			out = append(out, item)
 			continue
 		}
-		key := volKey{
-			series: strings.ToLower(item.SeriesTitle),
-			volume: item.VolumeNumber,
-		}
-		idx, exists := bestIdx[key]
+		idx, exists := bestIdx[item.VolumeNumber]
 		if !exists {
-			bestIdx[key] = len(out)
+			bestIdx[item.VolumeNumber] = len(out)
 			out = append(out, item)
 			continue
 		}
@@ -1746,7 +1740,15 @@ func dedupVolumeReleases(items []ReleaseItem) []ReleaseItem {
 	return out
 }
 
+func isCompilationRelease(item ReleaseItem) bool {
+	return strings.EqualFold(strings.TrimSpace(item.Edition), "Compilation")
+}
+
 func prefersVolumeCandidate(candidate, current ReleaseItem) bool {
+	// Prefer a regular release over a Compilation edition for the same volume.
+	if isCompilationRelease(candidate) != isCompilationRelease(current) {
+		return !isCompilationRelease(candidate)
+	}
 	if (candidate.Availability == AvailLocal) != (current.Availability == AvailLocal) {
 		return candidate.Availability == AvailLocal
 	}

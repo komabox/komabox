@@ -439,7 +439,8 @@ export function ServicesPage() {
             >
               <span
                 className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
-                  service.active ? "translate-x-5" : "translate-x-1"
+                  // 22px: 44px track - 2px borders - 16px knob - 4px gap (matches translate-x-1 off gap)
+                  service.active ? "translate-x-[22px]" : "translate-x-1"
                 }`}
               />
             </button>

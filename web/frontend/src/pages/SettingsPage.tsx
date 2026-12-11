@@ -164,7 +164,7 @@ export function SettingsPage() {
         </div>
         <Link
           to="/admin/setup"
-          className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-700 bg-neutral-800 px-3 py-1.5 text-xs font-medium text-neutral-200 hover:border-neutral-500"
+          className="ml-auto inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-neutral-700 bg-neutral-800 px-3 py-1.5 text-xs font-medium text-neutral-200 hover:border-neutral-500"
         >
           <Sparkles className="h-3.5 w-3.5 text-brand-400" />
           Setup Wizard
@@ -181,13 +181,13 @@ export function SettingsPage() {
             return (
               <div
                 key={name}
-                className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-neutral-800 bg-neutral-950/70 p-3"
+                className="flex flex-col gap-3 rounded-lg border border-neutral-800 bg-neutral-950/70 p-3 sm:flex-row sm:items-center sm:justify-between"
               >
-                <div className="min-w-0">
+                <div className="min-w-0 flex-1">
                   <div className="text-xs font-bold text-neutral-100">{label}</div>
                   <div className="break-all text-xs text-neutral-400">{url}</div>
                 </div>
-                <div className="flex flex-wrap items-center gap-1.5">
+                <div className="flex shrink-0 flex-wrap items-center gap-1.5">
                   {directAdd && (
                     <a
                       href={directAdd.href}
@@ -207,7 +207,7 @@ export function SettingsPage() {
                     }}
                     className="inline-flex items-center gap-1 rounded-md border border-neutral-700 bg-neutral-800 px-2.5 py-1 text-xs text-neutral-200 hover:border-neutral-500"
                   >
-                    <Copy className="h-3 w-3" /> Copy URL
+                    <Copy className="h-3 w-3" /> Copy
                   </button>
                 </div>
               </div>

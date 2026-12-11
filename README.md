@@ -108,13 +108,14 @@ The Go server embeds the compiled dashboard from `web/dist` (which is gitignored
 
 ### 1. Configure environment
 
-The local server reads environment variables directly and **does not load `.env` automatically**. Either export variables yourself or source the file:
+Copy `.env.example` to `.env` and set `KOMABOX_ADMIN_KEY` (for the Web Admin Dashboard) **or** `KOMABOX_NYAA_URL` (for headless `.env`-only mode with `/admin` disabled).
+
+The local server does not load `.env` automatically, so export variables yourself or source the file before running the server:
 
 ```sh
 cp .env.example .env
-
+# Edit .env to set KOMABOX_ADMIN_KEY or KOMABOX_NYAA_URL
 set -a; source .env; set +a
-CGO_ENABLED=0 go run ./cmd/server
 ```
 
 ### 2. Build the embedded dashboard
@@ -126,30 +127,25 @@ pnpm --dir web/frontend run build
 
 This writes `web/dist`, which is embedded into the Go binary. Re-run it after frontend changes.
 
-For active UI development, run Vite separately instead of rebuilding each time:
-
-```sh
-# Terminal 1: Go API server
-CGO_ENABLED=0 go run ./cmd/server
-
-# Terminal 2: Vite dev server (proxies /api, /admin, /healthz, /repo to :4511)
-pnpm --dir web/frontend run dev
-```
-
-Open the Vite URL (usually `http://localhost:5173`) for the live UI, or `http://localhost:4511` for the built dashboard served by Go.
-
 ### 3. Run the server
 
 ```sh
 CGO_ENABLED=0 go run ./cmd/server
 ```
 
+For active UI development, keep the Go server running and start Vite in a second terminal (proxies `/api`, `/admin`, `/healthz`, and `/repo` to `:4511`):
+
+```sh
+pnpm --dir web/frontend run dev
+```
+
+Open the Vite URL (usually `http://localhost:5173`) for the live UI, or `http://localhost:4511` for the built dashboard served by Go.
+
 Komabox creates `data/` and `torrents/` automatically. Then:
 
-1. Set `KOMABOX_ADMIN_KEY` in `.env` (for the Web Admin Dashboard) **or** set `KOMABOX_NYAA_URL` (for headless `.env`-only mode with `/admin` disabled).
-2. If using the dashboard, open `http://localhost:4511` and enter your `KOMABOX_ADMIN_KEY`.
-3. Configure Debrid providers under **Services**, and the Nyaa mirror, storage limit, and seeding/P2P settings under **Settings & Extensions** (or define any of them directly in `.env`).
-4. Add existing files to `torrents/` and use **Storage → Rescan & Adopt** to register them, or start reading from Browse to download on demand.
+1. If using the dashboard, open `http://localhost:4511` and enter your `KOMABOX_ADMIN_KEY`.
+2. Configure Debrid providers under **Services**, and the Nyaa mirror, storage limit, and seeding/P2P settings under **Settings & Extensions** (or define any of them directly in `.env`).
+3. Add existing files to `torrents/` and use **Storage → Rescan & Adopt** to register them, or start reading from Browse to download on demand.
 
 ### 4. Reset local state
 

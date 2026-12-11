@@ -548,7 +548,7 @@ export function SetupPage() {
                 onClick={() => {
                   if (canClick) setStep(s.id);
                 }}
-                className={`flex items-center gap-2 rounded-xl border px-3 py-2.5 text-left transition-colors ${
+                className={`flex flex-col items-center justify-center gap-1.5 rounded-xl border px-2 py-2 text-center transition-colors sm:flex-row sm:justify-start sm:gap-2 sm:px-3 sm:py-2.5 sm:text-left ${
                   isActive
                     ? "border-brand-500/60 bg-brand-500/15 text-white"
                     : isCompleted
@@ -567,7 +567,7 @@ export function SetupPage() {
                 >
                   {isCompleted ? <Check className="h-3.5 w-3.5" /> : <Icon className="h-3.5 w-3.5" />}
                 </span>
-                <span className="hidden text-xs font-medium leading-tight sm:inline">{s.label}</span>
+                <span className="text-[11px] font-medium leading-tight sm:text-xs">{s.label}</span>
               </button>
             );
           })}
@@ -902,13 +902,13 @@ export function SetupPage() {
                           return (
                             <div
                               key={name}
-                              className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-neutral-800 bg-neutral-950/70 p-3"
+                              className="flex flex-col gap-3 rounded-lg border border-neutral-800 bg-neutral-950/70 p-3 sm:flex-row sm:items-center sm:justify-between"
                             >
-                              <div className="min-w-0">
+                              <div className="min-w-0 flex-1">
                                 <div className="text-xs font-bold text-neutral-100">{label}</div>
                                 <div className="break-all text-xs text-neutral-400">{url}</div>
                               </div>
-                              <div className="flex flex-wrap items-center gap-1.5">
+                              <div className="flex shrink-0 flex-wrap items-center gap-1.5">
                                 {directAdd && (
                                   <a
                                     href={directAdd.href}
@@ -930,7 +930,7 @@ export function SetupPage() {
                                   }}
                                   className="inline-flex items-center gap-1 rounded-md border border-neutral-700 bg-neutral-800 px-2.5 py-1 text-xs text-neutral-200 hover:border-neutral-500"
                                 >
-                                  <Copy className="h-3 w-3" /> Copy URL
+                                  <Copy className="h-3 w-3" /> Copy
                                 </button>
                               </div>
                             </div>

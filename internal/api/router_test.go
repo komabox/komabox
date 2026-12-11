@@ -1690,6 +1690,217 @@ func TestHeadlessModeDisablesAdminDashboardWhenAdminKeyBlank(t *testing.T) {
 	}
 }
 
+func TestIndexerSSRFProtection(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "ssrf.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	var outboundCalls int
+	mockHTTP := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			outboundCalls++
+			if strings.Contains(r.URL.String(), "redirect-to-loopback") {
+				return &http.Response{
+					StatusCode: http.StatusFound,
+					Header:     http.Header{"Location": []string{"http://127.0.0.1:8080/internal"}},
+					Body:       io.NopCloser(strings.NewReader("")),
+				}, nil
+			}
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Body:       io.NopCloser(strings.NewReader("<html></html>")),
+			}, nil
+		}),
+	}
+
+	cfg := config.Load()
+	cfg.AdminKey = testAdminKey
+	cfg.AllowPrivateIndexer = false
+	router := withTestAdmin(NewRouterWithDeps(Dependencies{
+		Config:     cfg,
+		Store:      st,
+		Catalog:    catalog.NewService(st, nyaa.NewClient("https://mirror.example.test", "test/1", mockHTTP), nil),
+		HTTPClient: mockHTTP,
+	}))
+
+	// Private/loopback/metadata indexer URLs are rejected on PUT /admin/api/settings.
+	for _, blocked := range []string{
+		"http://127.0.0.1:8080",
+		"http://localhost:9000",
+		"http://169.254.169.254/latest/meta-data/",
+		"http://10.0.0.5:8080",
+	} {
+		req := httptest.NewRequest(http.MethodPut, "/admin/api/settings", strings.NewReader(`{"nyaaUrl":"`+blocked+`"}`))
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("expected 400 for blocked nyaaUrl %q, got %d body=%s", blocked, rec.Code, rec.Body.String())
+		}
+	}
+
+	// Private URLs and redirects to loopback are blocked on POST /admin/api/indexer/test without dialing.
+	req := httptest.NewRequest(http.MethodPost, "/admin/api/indexer/test", strings.NewReader(`{"url":"http://169.254.169.254/latest/meta-data/"}`))
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !bytes.Contains(rec.Body.Bytes(), []byte(`"ok":false`)) || outboundCalls != 0 {
+		t.Fatalf("expected ok=false with 0 outbound calls for metadata URL, got code=%d calls=%d body=%s", rec.Code, outboundCalls, rec.Body.String())
+	}
+
+	redirReq := httptest.NewRequest(http.MethodPost, "/admin/api/indexer/test", strings.NewReader(`{"url":"https://mirror.example.test/redirect-to-loopback"}`))
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, redirReq)
+	if rec.Code != http.StatusOK || !bytes.Contains(rec.Body.Bytes(), []byte(`"ok":false`)) {
+		t.Fatalf("expected ok=false when indexer test redirects to loopback, got code=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	// Opt-in KOMABOX_ALLOW_PRIVATE_INDEXER=true permits private indexer URLs.
+	cfg.AllowPrivateIndexer = true
+	allowRouter := withTestAdmin(NewRouterWithDeps(Dependencies{
+		Config:     cfg,
+		Store:      st,
+		Catalog:    catalog.NewService(st, nyaa.NewClient("https://mirror.example.test", "test/1", mockHTTP), nil),
+		HTTPClient: mockHTTP,
+	}))
+	allowReq := httptest.NewRequest(http.MethodPut, "/admin/api/settings", strings.NewReader(`{"nyaaUrl":"http://127.0.0.1:8080"}`))
+	rec = httptest.NewRecorder()
+	allowRouter.ServeHTTP(rec, allowReq)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 when AllowPrivateIndexer=true, got %d body=%s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestHealthzDetailsTrimmingAndClientErrorSanitization(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "healthz-trim.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	failingHTTP := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			return nil, io.ErrUnexpectedEOF
+		}),
+	}
+	cfg := config.Load()
+	cfg.AdminKey = testAdminKey
+	cfg.APIToken = "client-token-xyz"
+	cfg.NyaaURL = "https://mirror.example.test"
+	nyaaClient := nyaa.NewClient(cfg.NyaaURL, "test/1", failingHTTP)
+	router := NewRouter(cfg, st, catalog.NewService(st, nyaaClient, nil), nil)
+
+	// Unauthenticated /healthz omits non-essential operational metadata.
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on /healthz, got %d", rec.Code)
+	}
+	body := rec.Body.String()
+	for _, hidden := range []string{`"uptimeSec"`, `"storageLimitBytes"`, `"defaultSort"`, `"defaultCategory"`, `"nyaaUrl"`, `"version"`} {
+		if strings.Contains(body, hidden) {
+			t.Fatalf("expected unauthenticated /healthz to omit %s, got %s", hidden, body)
+		}
+	}
+
+	// Authenticated /healthz includes operational metadata.
+	authReq := httptest.NewRequest(http.MethodGet, "/healthz", nil)
+	authReq.Header.Set("Authorization", "Bearer client-token-xyz")
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, authReq)
+	body = rec.Body.String()
+	for _, shown := range []string{`"uptimeSec"`, `"storageLimitBytes"`, `"defaultSort"`, `"defaultCategory"`, `"nyaaUrl"`} {
+		if !strings.Contains(body, shown) {
+			t.Fatalf("expected authenticated /healthz to include %s, got %s", shown, body)
+		}
+	}
+
+	// Client-facing /api/v1/browse error does not leak internal upstream URLs.
+	browseReq := httptest.NewRequest(http.MethodGet, "/api/v1/browse", nil)
+	browseReq.Header.Set("Authorization", "Bearer client-token-xyz")
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, browseReq)
+	if rec.Code != http.StatusBadGateway {
+		t.Fatalf("expected 502 on upstream failure, got %d body=%s", rec.Code, rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), "mirror.example.test") {
+		t.Fatalf("expected sanitized client error without internal URL, got %s", rec.Body.String())
+	}
+}
+
+func TestP2PDisabledBlocksUncachedFallbackAndAdminDownload(t *testing.T) {
+	tmp := t.TempDir()
+	st, err := store.Open(filepath.Join(tmp, "p2p-disabled.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	cfg := config.Load()
+	cfg.TorrentDir = filepath.Join(tmp, "torrents")
+	cfg.DataDir = filepath.Join(tmp, "data")
+	cfg.AdminKey = testAdminKey
+	cfg.P2PDisabled = true
+
+	p2pMgr, err := p2p.NewManager(cfg, st, p2p.Options{DisableNetwork: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p2pMgr.Close()
+
+	eng := stream.NewEngine(cfg, st, debrid.NewManager(nil, st), p2pMgr, nil)
+	defer eng.Close()
+
+	router := withTestAdmin(NewRouterWithDeps(Dependencies{
+		Config:  cfg,
+		Store:   st,
+		Catalog: catalog.NewService(st, nyaa.NewClient("https://mirror.example.test", "test/1", nil), nil),
+		Stream:  eng,
+		Debrid:  debrid.NewManager(nil, st),
+		P2P:     p2pMgr,
+	}))
+
+	// Settings and overview report p2pDisabled=true and clamp defaultUncachedPolicy away from "p2p" to "debrid".
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/admin/api/settings", nil))
+	if rec.Code != http.StatusOK || !bytes.Contains(rec.Body.Bytes(), []byte(`"p2pDisabled":true`)) || !bytes.Contains(rec.Body.Bytes(), []byte(`"defaultUncachedPolicy":"debrid"`)) {
+		t.Fatalf("unexpected settings response when P2PDisabled=true: code=%d body=%s", rec.Code, rec.Body.String())
+	}
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/admin/api/overview", nil))
+	if rec.Code != http.StatusOK || !bytes.Contains(rec.Body.Bytes(), []byte(`"p2pDisabled":true`)) {
+		t.Fatalf("expected p2pDisabled=true on overview, got code=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	// Selecting "p2p" policy via settings update is rejected when P2PDisabled=true.
+	badPolicyReq := httptest.NewRequest(http.MethodPut, "/admin/api/settings", strings.NewReader(`{"defaultUncachedPolicy":"p2p"}`))
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, badPolicyReq)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 when setting defaultUncachedPolicy=p2p with P2PDisabled=true, got %d body=%s", rec.Code, rec.Body.String())
+	}
+
+	// Uncached P2P streaming fails cleanly instead of starting a BitTorrent download.
+	tokUncached, _ := catalog.EncodeReleaseToken(catalog.ReleaseTokenPayload{
+		InfoHash:  "4444444444444444444444444444444444444444",
+		FileIndex: 0,
+		Torrent:   "Sample Series Vol. 03",
+	})
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/stream/"+tokUncached+"/pages?uncached=p2p", nil))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 on uncached stream when P2PDisabled=true, got code=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	// Admin P2P download request is also rejected when P2P is disabled.
+	dlReq := httptest.NewRequest(http.MethodPost, "/admin/api/downloads", strings.NewReader(`{"infoHash":"4444444444444444444444444444444444444444","policy":"p2p","name":"Sample Series"}`))
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, dlReq)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 on admin P2P download when P2PDisabled=true, got code=%d body=%s", rec.Code, rec.Body.String())
+	}
+}
+
 func encodeBase64RawURL(b []byte) string {
 	const enc = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
 	var out strings.Builder

@@ -67,6 +67,7 @@ export function SetupPage() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [skipping, setSkipping] = useState(false);
+  const [p2pDisabled, setP2pDisabled] = useState(false);
 
   const [form, setForm] = useState<SetupForm>({
     nyaaUrl: "",
@@ -97,11 +98,17 @@ export function SetupPage() {
         apiJSON<ServicesResponse>("/admin/api/services"),
       ]);
       const storageGiB = (settings.storageLimitBytes || 0) / (1024 * 1024 * 1024);
+      const isP2PDisabled = Boolean(settings.p2pDisabled);
+      setP2pDisabled(isP2PDisabled);
+      const initialPolicy =
+        isP2PDisabled && (!settings.defaultUncachedPolicy || settings.defaultUncachedPolicy === "p2p")
+          ? "debrid"
+          : settings.defaultUncachedPolicy || "p2p";
       setForm({
         nyaaUrl: settings.nyaaUrl || "",
         defaultCategory: settings.defaultCategory || "3_1",
         storageLimitGiB: storageGiB > 0 ? Number(storageGiB.toFixed(1)).toString() : "0",
-        defaultUncachedPolicy: settings.defaultUncachedPolicy || "p2p",
+        defaultUncachedPolicy: initialPolicy,
         hideUncachedTorrents: settings.hideUncachedTorrents ?? true,
         dedupVolumes: settings.dedupVolumes ?? true,
         hideChapters: settings.hideChapters ?? true,
@@ -650,8 +657,12 @@ export function SetupPage() {
                       {SETTINGS_COPY.defaultUncachedPolicy.label}
                     </div>
                     <div className="space-y-2">
-                      {UNCACHED_POLICY_OPTIONS.map((opt) => {
+                      {(p2pDisabled
+                        ? UNCACHED_POLICY_OPTIONS.filter((opt) => opt.value !== "p2p")
+                        : UNCACHED_POLICY_OPTIONS
+                      ).map((opt) => {
                         const selected = form.defaultUncachedPolicy === opt.value;
+                        const isRecommended = p2pDisabled ? opt.value === "debrid" : opt.recommended;
                         return (
                           <label
                             key={opt.value}
@@ -676,7 +687,7 @@ export function SetupPage() {
                                 <span className="text-sm font-medium text-neutral-100">
                                   {opt.label}
                                 </span>
-                                {opt.recommended && (
+                                {isRecommended && (
                                   <span className="rounded-full border border-brand-500/40 bg-brand-500/15 px-2 py-0.5 text-[10px] font-medium text-brand-300">
                                     Recommended
                                   </span>
@@ -760,8 +771,9 @@ export function SetupPage() {
                       <span className="text-xs font-normal text-neutral-400">(Optional)</span>
                     </h2>
                     <p className="mt-0.5 text-xs text-neutral-400">
-                      Connect one or more Debrid providers for instant cached streaming, or finish
-                      now to use embedded BitTorrent only.
+                      {p2pDisabled
+                        ? "Connect one or more Debrid providers for streaming (embedded P2P BitTorrent is disabled)."
+                        : "Connect one or more Debrid providers for instant cached streaming, or finish now to use embedded BitTorrent only."}
                     </p>
                   </div>
 

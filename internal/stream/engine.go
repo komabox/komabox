@@ -296,7 +296,7 @@ func (e *Engine) resolveArchive(ctx context.Context, releaseToken, uncachedOverr
 	}
 
 	cfg := e.getConfig()
-	policy := config.ClampUncachedPolicy(cfg.DefaultUncachedPolicy, uncachedOverride)
+	policy := config.ClampUncachedPolicy(cfg.EffectiveUncachedPolicy(), uncachedOverride)
 
 	torrentTitle, displayTitle, filePath, rawMetainfo := e.resolveMeta(ctx, payload)
 
@@ -403,6 +403,9 @@ func (e *Engine) resolveArchive(ctx context.Context, releaseToken, uncachedOverr
 	}
 
 	// 3. P2P selective & piece-prioritized streaming.
+	if cfg.P2PDisabled {
+		return resolvedArchive{}, errors.New("p2p streaming is disabled (KOMABOX_P2P_DISABLED=true)")
+	}
 	if e.p2p == nil {
 		return resolvedArchive{}, errors.New("p2p engine is not available")
 	}
@@ -467,7 +470,7 @@ func (e *Engine) openDebridURL(ctx context.Context, infoHash, filePath, cdnURL s
 			return nil, errors.New("invalid debrid cache destination")
 		}
 		if _, err := os.Stat(dst); err != nil {
-			if dlErr := archive.DownloadToFile(ctx, e.http, cdnURL, dst); dlErr != nil {
+			if dlErr := archive.DownloadToFileWithLimit(ctx, e.http, cdnURL, dst, e.getConfig().DebridCacheLimitBytes); dlErr != nil {
 				return nil, fmt.Errorf("download debrid rar archive: %w", dlErr)
 			}
 			if e.p2p != nil {

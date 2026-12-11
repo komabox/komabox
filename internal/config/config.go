@@ -57,6 +57,8 @@ type Config struct {
 	ExtensionDefaultURL   string
 	AdminKey              string
 	APIToken              string
+	AllowPrivateIndexer   bool
+	P2PDisabled           bool
 	NyaaURL               string
 	AniListURL            string
 	TorBoxURL             string
@@ -155,6 +157,8 @@ func Load() Config {
 		ExtensionDefaultURL:   strings.TrimRight(strings.TrimSpace(os.Getenv("EXTENSION_DEFAULT_URL")), "/"),
 		AdminKey:              strings.TrimSpace(os.Getenv("KOMABOX_ADMIN_KEY")),
 		APIToken:              strings.TrimSpace(os.Getenv("KOMABOX_ACCESS_TOKEN")),
+		AllowPrivateIndexer:   envBool("KOMABOX_ALLOW_PRIVATE_INDEXER", false),
+		P2PDisabled:           envBool("KOMABOX_P2P_DISABLED", false),
 		NyaaURL:               nyaaURL,
 		AniListURL:            "https://graphql.anilist.co",
 		TorBoxURL:             "https://api.torbox.app",
@@ -257,6 +261,16 @@ func (c Config) DebridService(id string) (DebridServiceConfig, bool) {
 		}
 	}
 	return DebridServiceConfig{}, false
+}
+
+// EffectiveUncachedPolicy returns the active uncached policy, automatically clamping away
+// from "p2p" to "debrid" when KOMABOX_P2P_DISABLED=true.
+func (c Config) EffectiveUncachedPolicy() string {
+	policy := NormalizeUncachedPolicy(c.DefaultUncachedPolicy)
+	if c.P2PDisabled && policy == UncachedPolicyP2P {
+		return UncachedPolicyDebrid
+	}
+	return policy
 }
 
 // DebridCacheDir returns the internal directory under DataDir used for temporary Debrid archive caching.

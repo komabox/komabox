@@ -169,3 +169,58 @@ func TestDirArchiveAndCache(t *testing.T) {
 	}
 	cache.CloseAll()
 }
+
+func TestDownloadToFileWithLimit(t *testing.T) {
+	dir := t.TempDir()
+
+	// Rejects via Content-Length header before copying.
+	headerClient := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode:    http.StatusOK,
+				ContentLength: 1024,
+				Body:          io.NopCloser(bytes.NewReader(bytes.Repeat([]byte("x"), 1024))),
+			}, nil
+		}),
+	}
+	dest1 := filepath.Join(dir, "too-big-header.rar")
+	if err := DownloadToFileWithLimit(context.Background(), headerClient, "https://cdn.example.test/a.rar", dest1, 128); err == nil {
+		t.Fatalf("expected error when Content-Length exceeds limit")
+	}
+	if _, err := os.Stat(dest1); !os.IsNotExist(err) {
+		t.Fatalf("expected dest1 not to exist after rejected download")
+	}
+
+	// Rejects streaming body exceeding limit even when Content-Length is unknown (-1) and cleans up .tmp.
+	streamClient := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode:    http.StatusOK,
+				ContentLength: -1,
+				Body:          io.NopCloser(bytes.NewReader(bytes.Repeat([]byte("y"), 512))),
+			}, nil
+		}),
+	}
+	dest2 := filepath.Join(dir, "too-big-stream.rar")
+	if err := DownloadToFileWithLimit(context.Background(), streamClient, "https://cdn.example.test/b.rar", dest2, 128); err == nil {
+		t.Fatalf("expected error when streamed body exceeds limit")
+	}
+	if _, err := os.Stat(dest2 + ".tmp"); !os.IsNotExist(err) {
+		t.Fatalf("expected .tmp file to be cleaned up after oversized download")
+	}
+
+	// Accepts downloads within limit.
+	okClient := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode:    http.StatusOK,
+				ContentLength: 64,
+				Body:          io.NopCloser(bytes.NewReader(bytes.Repeat([]byte("z"), 64))),
+			}, nil
+		}),
+	}
+	dest3 := filepath.Join(dir, "ok.rar")
+	if err := DownloadToFileWithLimit(context.Background(), okClient, "https://cdn.example.test/c.rar", dest3, 128); err != nil {
+		t.Fatalf("expected download within limit to succeed, got %v", err)
+	}
+}

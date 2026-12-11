@@ -12,6 +12,7 @@ services:
     container_name: komabox
     restart: unless-stopped
     ports:
+      # Behind a local reverse proxy, bind to loopback instead (e.g. "127.0.0.1:4511:4511")
       - "${KOMABOX_PORT:-4511}:${KOMABOX_PORT:-4511}"
     env_file:
       - path: .env

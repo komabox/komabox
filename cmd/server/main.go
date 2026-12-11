@@ -108,12 +108,13 @@ func main() {
 		Timeout:   cfg.RequestTimeout,
 		Transport: logging.NewHTTPTransport(http.DefaultTransport),
 	}
-	nyaaClient := nyaa.NewClient(cfg.NyaaURL, cfg.UserAgent, httpClient)
+	nyaaHTTPClient := nyaa.NewSafeHTTPClient(httpClient, cfg.AllowPrivateIndexer)
+	nyaaClient := nyaa.NewClient(cfg.NyaaURL, cfg.UserAgent, nyaaHTTPClient)
 	anilistClient := metadata.NewAniListClient(cfg.AniListURL, cfg.UserAgent, httpClient)
 
 	debridMgr := debrid.NewMultiManager(debrid.BuildClients(cfg, httpClient), st)
 
-	p2pMgr, err := p2p.NewManager(cfg, st, p2p.Options{})
+	p2pMgr, err := p2p.NewManager(cfg, st, p2p.Options{DisableNetwork: cfg.P2PDisabled})
 	if err != nil {
 		logging.Fatal(ctx, logger, "failed to initialize p2p manager", "err", err)
 		os.Exit(1)
@@ -183,6 +184,7 @@ func main() {
 			"storageLimitBytes", cfg.StorageLimitBytes,
 			"torrentDir", cfg.TorrentDir,
 			"debridEnabled", debridMgr.Enabled(),
+			"p2pDisabled", cfg.P2PDisabled,
 			"apiAuthEnabled", cfg.APIToken != "" || cfg.AdminKey != "",
 			"adminDashboardEnabled", cfg.AdminKey != "",
 		)

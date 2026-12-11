@@ -307,7 +307,11 @@ export function HomePage() {
             <Cloud className="h-4 w-4 text-amber-400" />
           </div>
           <div className="mt-2 truncate text-lg font-bold text-neutral-100">
-            {activeProviders.length > 0 ? activeProviders.join(", ") : "P2P Only"}
+            {activeProviders.length > 0
+              ? activeProviders.join(", ")
+              : overview?.p2pDisabled
+                ? "Local Only"
+                : "P2P Only"}
           </div>
           <div className="mt-1.5 flex items-center justify-between text-[11px] text-neutral-400">
             <span>
@@ -328,7 +332,9 @@ export function HomePage() {
             <div>
               <h3 className="text-sm font-semibold text-neutral-100">Transfers</h3>
               <p className="text-[11px] text-neutral-400">
-                Active and recently accessed P2P downloads
+                {overview?.p2pDisabled
+                  ? "Local library and Debrid transfers"
+                  : "Active and recently accessed P2P downloads"}
               </p>
             </div>
             <Link
@@ -344,7 +350,9 @@ export function HomePage() {
             <p className="py-6 text-center text-xs text-neutral-500">Loading transfers...</p>
           ) : recentTransfers.length === 0 && activeDebrid.length === 0 ? (
             <div className="rounded-lg border border-dashed border-neutral-800 bg-neutral-950/50 px-4 py-8 text-center">
-              <p className="text-sm font-medium text-neutral-300">No P2P transfers yet</p>
+              <p className="text-sm font-medium text-neutral-300">
+                {overview?.p2pDisabled ? "No active transfers" : "No P2P transfers yet"}
+              </p>
               <p className="mt-1 text-xs text-neutral-500">
                 Browse the catalog to start streaming or rescan your torrent directory to adopt existing files.
               </p>

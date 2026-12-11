@@ -36,9 +36,13 @@ interface FormState {
 }
 
 function buildFormState(s: AdminSettings): FormState {
+  const defaultPolicy =
+    s.p2pDisabled && (!s.defaultUncachedPolicy || s.defaultUncachedPolicy === "p2p")
+      ? "debrid"
+      : s.defaultUncachedPolicy || "p2p";
   return {
     nyaaUrl: s.nyaaUrl || "",
-    defaultUncachedPolicy: s.defaultUncachedPolicy || "p2p",
+    defaultUncachedPolicy: defaultPolicy,
     defaultSort: s.defaultSort || "seeders",
     defaultCategory: s.defaultCategory || "3_1",
     storageLimitGiB: ((s.storageLimitBytes || 0) / (1024 * 1024 * 1024)).toFixed(1),
@@ -77,6 +81,15 @@ export function SettingsPage() {
     seriesAdminMode: "show",
   });
   const [saving, setSaving] = useState(false);
+
+  const p2pDisabled = Boolean(meta?.p2pDisabled);
+  const policyOptions = useMemo(
+    () =>
+      p2pDisabled
+        ? UNCACHED_POLICY_OPTIONS.filter((opt) => opt.value !== "p2p")
+        : UNCACHED_POLICY_OPTIONS,
+    [p2pDisabled],
+  );
 
   const hasUnsavedChanges = useMemo(() => {
     if (!initialForm) return false;
@@ -300,7 +313,7 @@ export function SettingsPage() {
                 onChange={(e) => setForm({ ...form, defaultUncachedPolicy: e.target.value })}
                 className="rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100 outline-none focus:border-brand-500"
               >
-                {UNCACHED_POLICY_OPTIONS.map((opt) => (
+                {policyOptions.map((opt) => (
                   <option key={opt.value} value={opt.value}>
                     {opt.label}
                   </option>
@@ -308,7 +321,7 @@ export function SettingsPage() {
               </select>
               <span className="text-[11px] text-neutral-500">
                 {UNCACHED_POLICY_DESCRIPTIONS[form.defaultUncachedPolicy] ??
-                  UNCACHED_POLICY_DESCRIPTIONS.p2p}
+                  UNCACHED_POLICY_DESCRIPTIONS[p2pDisabled ? "debrid" : "p2p"]}
               </span>
             </label>
 
@@ -456,55 +469,63 @@ export function SettingsPage() {
               Global BitTorrent seeding limits and bandwidth caps
             </p>
           </div>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <label className="flex flex-col gap-1 text-xs text-neutral-400">
-              Seed Ratio (0 = unlimited)
-              <input
-                type="number"
-                step="0.1"
-                min="0"
-                value={form.p2pSeedRatio}
-                onChange={(e) => setForm({ ...form, p2pSeedRatio: e.target.value })}
-                className="rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100 outline-none focus:border-brand-500"
-              />
-            </label>
+          {p2pDisabled ? (
+            <div className="rounded-lg border border-neutral-800 bg-neutral-950/70 px-3.5 py-2.5 text-xs text-neutral-400">
+              P2P BitTorrent networking is disabled via{" "}
+              <code className="text-neutral-200">KOMABOX_P2P_DISABLED=true</code>. Local library
+              files and Debrid streaming remain active.
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <label className="flex flex-col gap-1 text-xs text-neutral-400">
+                Seed Ratio (0 = unlimited)
+                <input
+                  type="number"
+                  step="0.1"
+                  min="0"
+                  value={form.p2pSeedRatio}
+                  onChange={(e) => setForm({ ...form, p2pSeedRatio: e.target.value })}
+                  className="rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100 outline-none focus:border-brand-500"
+                />
+              </label>
 
-            <label className="flex flex-col gap-1 text-xs text-neutral-400">
-              Max Seed Hours (0 = unlimited)
-              <input
-                type="number"
-                step="1"
-                min="0"
-                value={form.p2pSeedMaxHours}
-                onChange={(e) => setForm({ ...form, p2pSeedMaxHours: e.target.value })}
-                className="rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100 outline-none focus:border-brand-500"
-              />
-            </label>
+              <label className="flex flex-col gap-1 text-xs text-neutral-400">
+                Max Seed Hours (0 = unlimited)
+                <input
+                  type="number"
+                  step="1"
+                  min="0"
+                  value={form.p2pSeedMaxHours}
+                  onChange={(e) => setForm({ ...form, p2pSeedMaxHours: e.target.value })}
+                  className="rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100 outline-none focus:border-brand-500"
+                />
+              </label>
 
-            <label className="flex flex-col gap-1 text-xs text-neutral-400">
-              Max Upload Rate (KiB/s, 0 = unlimited)
-              <input
-                type="number"
-                step="64"
-                min="0"
-                value={form.p2pMaxUploadKiB}
-                onChange={(e) => setForm({ ...form, p2pMaxUploadKiB: e.target.value })}
-                className="rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100 outline-none focus:border-brand-500"
-              />
-            </label>
+              <label className="flex flex-col gap-1 text-xs text-neutral-400">
+                Max Upload Rate (KiB/s, 0 = unlimited)
+                <input
+                  type="number"
+                  step="64"
+                  min="0"
+                  value={form.p2pMaxUploadKiB}
+                  onChange={(e) => setForm({ ...form, p2pMaxUploadKiB: e.target.value })}
+                  className="rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100 outline-none focus:border-brand-500"
+                />
+              </label>
 
-            <label className="flex flex-col gap-1 text-xs text-neutral-400">
-              Max Download Rate (KiB/s, 0 = unlimited)
-              <input
-                type="number"
-                step="64"
-                min="0"
-                value={form.p2pMaxDownloadKiB}
-                onChange={(e) => setForm({ ...form, p2pMaxDownloadKiB: e.target.value })}
-                className="rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100 outline-none focus:border-brand-500"
-              />
-            </label>
-          </div>
+              <label className="flex flex-col gap-1 text-xs text-neutral-400">
+                Max Download Rate (KiB/s, 0 = unlimited)
+                <input
+                  type="number"
+                  step="64"
+                  min="0"
+                  value={form.p2pMaxDownloadKiB}
+                  onChange={(e) => setForm({ ...form, p2pMaxDownloadKiB: e.target.value })}
+                  className="rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100 outline-none focus:border-brand-500"
+                />
+              </label>
+            </div>
+          )}
         </section>
 
         {/* Authentication */}

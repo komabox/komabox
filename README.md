@@ -78,6 +78,9 @@ See [EXTENSION.md](EXTENSION.md) for individual builder commands, pre-filling `E
 - **On-demand probe providers** do not offer a bulk cache-check API. Komabox checks availability when you open a release and follows your **Uncached Policy** if uncached (deletes the probe and falls back to P2P by default, or keeps it queued on the provider in **Debrid-Only** mode).
 - **Untested providers** were implemented from their official API documentation but not yet tested on a live account. If you already have an account, please report whether a provider works (or any issues you encounter) on [GitHub Issues](https://github.com/komabox/komabox/issues), or give support via [Ko-fi](https://ko-fi.com/erid3) with a note mentioning the provider for me to test out the provider.
 
+> [!TIP]
+> Running a Debrid-only or local-library setup without BitTorrent? Set `KOMABOX_P2P_DISABLED=true` in `.env` to disable the embedded P2P client, listening port, DHT, and all torrent traffic completely.
+
 ## Adding Your Own Torrents
 
 Already have manga downloaded? Komabox can adopt it into its managed library so it shows up in Browse/Series and streams to your clients.

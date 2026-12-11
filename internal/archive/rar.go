@@ -9,9 +9,25 @@ import (
 	"fmt"
 	"io"
 	"path"
+	"sync"
 
 	"github.com/nwaples/rardecode/v2"
 )
+
+// solidRARSem bounds concurrent full-stream solid RAR decodes to prevent CPU saturation.
+var solidRARSem = make(chan struct{}, 2)
+
+type semReadCloser struct {
+	io.ReadCloser
+	once    sync.Once
+	release func()
+}
+
+func (s *semReadCloser) Close() error {
+	err := s.ReadCloser.Close()
+	s.once.Do(s.release)
+	return err
+}
 
 // RARArchive streams image pages from a local .cbr or .rar archive using pure-Go rardecode.
 type RARArchive struct {
@@ -59,7 +75,7 @@ func (r *RARArchive) PageName(index int) (string, error) {
 }
 
 // OpenPage opens an image stream for page index, supporting both non-solid and solid RAR entries.
-func (r *RARArchive) OpenPage(_ context.Context, index int) (io.ReadCloser, string, string, error) {
+func (r *RARArchive) OpenPage(ctx context.Context, index int) (io.ReadCloser, string, string, error) {
 	if index < 0 || index >= len(r.pages) {
 		return nil, "", "", fmt.Errorf("page index %d out of range [0, %d)", index, len(r.pages))
 	}
@@ -76,19 +92,31 @@ func (r *RARArchive) OpenPage(_ context.Context, index int) (io.ReadCloser, stri
 		}
 	}
 
-	// Solid archives require sequential decoding from the start of the stream.
+	// Solid archives require sequential decoding from the start of the stream; bound concurrency.
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	select {
+	case solidRARSem <- struct{}{}:
+	case <-ctx.Done():
+		return nil, "", "", ctx.Err()
+	}
+	release := func() { <-solidRARSem }
+
 	rc, err := rardecode.OpenReader(r.filePath)
 	if err != nil {
-		return nil, "", "", fmt.Errorf("open solid rar %q: %w", r.filePath, err)
+		release()
+		return nil, "", "", errors.New("open solid rar failed")
 	}
 	for {
 		hdr, err := rc.Next()
 		if err != nil {
 			_ = rc.Close()
+			release()
 			return nil, "", "", fmt.Errorf("seek solid rar entry %q: %w", target.Name, err)
 		}
 		if hdr.Name == target.Name {
-			return rc, name, ContentTypeForFilename(name), nil
+			return &semReadCloser{ReadCloser: rc, release: release}, name, ContentTypeForFilename(name), nil
 		}
 	}
 }

@@ -62,6 +62,7 @@ func (s *Server) handleAdminOverview(w http.ResponseWriter, r *http.Request) {
 		"storage":               usage,
 		"debridProvider":        s.debridProviderName(),
 		"debridProviders":       s.debridProviderNames(),
+		"p2pDisabled":           cfg.P2PDisabled,
 		"setupCompleted":        cfg.SetupCompleted,
 		"stats":                 stats,
 		"repos":                 repoURLs(cfg.RepoDir, baseURL),
@@ -256,7 +257,7 @@ func (s *Server) startLocalDownloadByPolicy(ctx context.Context, params localDow
 	}
 
 	magnet := nyaa.BuildMagnet(infoHash, torrentTitle)
-	policy := config.NormalizeUncachedPolicy(s.getConfig().DefaultUncachedPolicy)
+	policy := s.getConfig().EffectiveUncachedPolicy()
 
 	// Follow server policy: use Debrid directly when enabled and cached (or when policy is debrid).
 	if s.debrid != nil && s.debrid.Enabled() {
@@ -341,6 +342,9 @@ func (s *Server) startLocalDownloadByPolicy(ctx context.Context, params localDow
 
 	if policy == config.UncachedPolicyHide {
 		return "", p2p.TransferStatus{}, errors.New("torrent is uncached and server policy is set to hide")
+	}
+	if s.getConfig().P2PDisabled {
+		return "", p2p.TransferStatus{}, errors.New("p2p downloading is disabled (KOMABOX_P2P_DISABLED=true)")
 	}
 
 	st, err := s.p2p.StartP2PDownload(ctx, p2p.P2PDownloadRequest{
@@ -747,11 +751,12 @@ func (s *Server) handleAdminGetSettings(w http.ResponseWriter, _ *http.Request) 
 	cfg := s.getConfig()
 	writeJSON(w, http.StatusOK, map[string]any{
 		"nyaaUrl":               cfg.NyaaURL,
-		"defaultUncachedPolicy": cfg.DefaultUncachedPolicy,
+		"defaultUncachedPolicy": cfg.EffectiveUncachedPolicy(),
 		"defaultSort":           cfg.DefaultSort,
 		"defaultCategory":       cfg.DefaultCategory,
 		"storageLimitBytes":     cfg.StorageLimitBytes,
 		"debridCacheLimitBytes": cfg.DebridCacheLimitBytes,
+		"p2pDisabled":           cfg.P2PDisabled,
 		"p2pSeedRatio":          cfg.P2PSeedRatio,
 		"p2pSeedMaxDurationSec": int64(cfg.P2PSeedMaxDuration.Seconds()),
 		"p2pMaxUploadBps":       cfg.P2PMaxUploadBps,
@@ -790,7 +795,7 @@ func (s *Server) handleAdminUpdateSettings(w http.ResponseWriter, r *http.Reques
 	if body.NyaaURL != nil {
 		trimmed := strings.TrimRight(strings.TrimSpace(*body.NyaaURL), "/")
 		if trimmed != "" {
-			if err := validateHTTPURL(trimmed); err != nil {
+			if err := nyaa.ValidateIndexerURL(trimmed, s.getConfig().AllowPrivateIndexer); err != nil {
 				writeError(w, http.StatusBadRequest, "invalid nyaaUrl: "+err.Error())
 				return
 			}
@@ -801,7 +806,12 @@ func (s *Server) handleAdminUpdateSettings(w http.ResponseWriter, r *http.Reques
 		}
 	}
 	if body.DefaultUncachedPolicy != nil {
-		if err := save("default_uncached_policy", config.NormalizeUncachedPolicy(*body.DefaultUncachedPolicy)); err != nil {
+		normalizedPolicy := config.NormalizeUncachedPolicy(*body.DefaultUncachedPolicy)
+		if s.getConfig().P2PDisabled && normalizedPolicy == config.UncachedPolicyP2P {
+			writeError(w, http.StatusBadRequest, "p2p policy cannot be selected when KOMABOX_P2P_DISABLED=true")
+			return
+		}
+		if err := save("default_uncached_policy", normalizedPolicy); err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
@@ -937,6 +947,8 @@ func (s *Server) handleAdminUpdateSettings(w http.ResponseWriter, r *http.Reques
 	updatedCfg.ExtensionDefaultURL = current.ExtensionDefaultURL
 	updatedCfg.AdminKey = current.AdminKey
 	updatedCfg.APIToken = current.APIToken
+	updatedCfg.AllowPrivateIndexer = current.AllowPrivateIndexer
+	updatedCfg.P2PDisabled = current.P2PDisabled
 	updatedCfg.LogColor = current.LogColor
 	updatedCfg.LogSensitiveInfo = current.LogSensitiveInfo
 	updatedCfg.LogViewerMaxMB = current.LogViewerMaxMB
@@ -1130,6 +1142,8 @@ func (s *Server) persistAndReloadServices(ctx context.Context, services []config
 	updatedCfg.ExtensionDefaultURL = current.ExtensionDefaultURL
 	updatedCfg.AdminKey = current.AdminKey
 	updatedCfg.APIToken = current.APIToken
+	updatedCfg.AllowPrivateIndexer = current.AllowPrivateIndexer
+	updatedCfg.P2PDisabled = current.P2PDisabled
 	updatedCfg.LogColor = current.LogColor
 	updatedCfg.LogSensitiveInfo = current.LogSensitiveInfo
 	updatedCfg.LogViewerMaxMB = current.LogViewerMaxMB
@@ -1446,22 +1460,22 @@ func (s *Server) handleAdminTestIndexer(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	parsed, err := url.Parse(rawURL)
-	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || strings.TrimSpace(parsed.Host) == "" {
+	cfg := s.getConfig()
+	if err := nyaa.ValidateIndexerURL(rawURL, cfg.AllowPrivateIndexer); err != nil {
 		writeJSON(w, http.StatusOK, map[string]any{
 			"ok":    false,
 			"url":   rawURL,
-			"error": "enter a valid http:// or https:// URL",
+			"error": err.Error(),
 		})
 		return
 	}
 
-	cfg := s.getConfig()
 	testCtx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
 
 	start := time.Now()
-	client := nyaa.NewClient(rawURL, cfg.UserAgent, s.http)
+	safeHTTP := nyaa.NewSafeHTTPClient(s.http, cfg.AllowPrivateIndexer)
+	client := nyaa.NewClient(rawURL, cfg.UserAgent, safeHTTP)
 	res, searchErr := client.Search(testCtx, nyaa.SearchQuery{
 		Category: nyaa.CategoryAllLiterature,
 		Sort:     nyaa.SortSeeders,

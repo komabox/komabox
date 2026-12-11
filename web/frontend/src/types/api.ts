@@ -45,6 +45,7 @@ export interface AdminOverview {
   storage: StorageUsage;
   debridProvider: string;
   debridProviders?: string[];
+  p2pDisabled?: boolean;
   setupCompleted?: boolean;
   stats: CacheStats;
   repos: Record<string, string>;
@@ -234,6 +235,7 @@ export interface AdminSettings {
   defaultCategory: string;
   storageLimitBytes: number;
   debridCacheLimitBytes: number;
+  p2pDisabled?: boolean;
   p2pSeedRatio: number;
   p2pSeedMaxDurationSec: number;
   p2pMaxUploadBps: number;

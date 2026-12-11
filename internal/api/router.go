@@ -171,16 +171,16 @@ func (s *Server) handleHealthz(w http.ResponseWriter, r *http.Request) {
 		seriesAdminMode = config.SeriesAdminModeHide
 	}
 	payload := map[string]any{
-		"service":           "komabox",
-		"status":            dbState,
-		"uptimeSec":         int64(time.Since(s.startedAt).Seconds()),
-		"storageLimitBytes": cfg.StorageLimitBytes,
-		"defaultSort":       cfg.DefaultSort,
-		"defaultCategory":   cfg.DefaultCategory,
-		"seriesAdminMode":   seriesAdminMode,
-		"adminEnabled":      cfg.AdminKey != "",
+		"service":         "komabox",
+		"status":          dbState,
+		"seriesAdminMode": seriesAdminMode,
+		"adminEnabled":    cfg.AdminKey != "",
 	}
 	if isAuthorizedForHealthzDetails(cfg, r) {
+		payload["uptimeSec"] = int64(time.Since(s.startedAt).Seconds())
+		payload["storageLimitBytes"] = cfg.StorageLimitBytes
+		payload["defaultSort"] = cfg.DefaultSort
+		payload["defaultCategory"] = cfg.DefaultCategory
 		payload["nyaaUrl"] = cfg.NyaaURL
 		payload["version"] = version.Version
 		payload["commit"] = version.Commit
@@ -250,7 +250,8 @@ func (s *Server) serveBrowseOrSearch(w http.ResponseWriter, r *http.Request, que
 		BypassCache: s.requestCacheBypass(r),
 	})
 	if err != nil {
-		writeError(w, http.StatusBadGateway, err.Error())
+		httpLogger.WarnContext(r.Context(), "browse/search failed", "err", err)
+		writeError(w, http.StatusBadGateway, sanitizeClientError(err, "upstream indexer request failed"))
 		return
 	}
 	writeJSON(w, http.StatusOK, res)
@@ -264,7 +265,8 @@ func (s *Server) handleGetManga(w http.ResponseWriter, r *http.Request) {
 	}
 	detail, err := s.catalog.GetSeries(ctx, seriesID)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		httpLogger.WarnContext(r.Context(), "get series failed", "seriesId", seriesID, "err", err)
+		writeError(w, http.StatusBadRequest, sanitizeClientError(err, "series lookup failed"))
 		return
 	}
 	writeJSON(w, http.StatusOK, detail)
@@ -274,7 +276,7 @@ func (s *Server) handleGetReleases(w http.ResponseWriter, r *http.Request) {
 	cfg := s.getConfig()
 	seriesID := r.PathValue("seriesId")
 	q := r.URL.Query()
-	policy := config.ClampUncachedPolicy(cfg.DefaultUncachedPolicy, q.Get("uncached"))
+	policy := config.ClampUncachedPolicy(cfg.EffectiveUncachedPolicy(), q.Get("uncached"))
 	cat := strings.TrimSpace(q.Get("category"))
 	if cat == "" || strings.EqualFold(cat, "default") {
 		cat = cfg.DefaultCategory
@@ -294,7 +296,8 @@ func (s *Server) handleGetReleases(w http.ResponseWriter, r *http.Request) {
 		HideChapters:   !isWebView && !isAllView && cfg.HideChapters,
 	})
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		httpLogger.WarnContext(r.Context(), "get releases failed", "seriesId", seriesID, "err", err)
+		writeError(w, http.StatusBadRequest, sanitizeClientError(err, "release lookup failed"))
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -307,7 +310,8 @@ func (s *Server) handleResolveReleaseSeries(w http.ResponseWriter, r *http.Reque
 	tok := r.PathValue("releaseToken")
 	seriesID, err := s.catalog.ResolveSeriesForRelease(r.Context(), tok)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		httpLogger.WarnContext(r.Context(), "resolve release series failed", "err", err)
+		writeError(w, http.StatusBadRequest, sanitizeClientError(err, "release lookup failed"))
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -325,7 +329,8 @@ func (s *Server) handleStreamPages(w http.ResponseWriter, r *http.Request) {
 	uncached := r.URL.Query().Get("uncached")
 	res, err := s.stream.GetPages(r.Context(), tok, uncached)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		httpLogger.WarnContext(r.Context(), "stream get pages failed", "err", err)
+		writeError(w, http.StatusBadRequest, sanitizeClientError(err, "stream unavailable"))
 		return
 	}
 	if res.IsPlaceholder {
@@ -348,7 +353,8 @@ func (s *Server) handleStreamPage(w http.ResponseWriter, r *http.Request) {
 	uncached := r.URL.Query().Get("uncached")
 	rc, _, contentType, isPlaceholder, err := s.stream.OpenPage(r.Context(), tok, idx, uncached)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		httpLogger.WarnContext(r.Context(), "stream open page failed", "pageIndex", idx, "err", err)
+		writeError(w, http.StatusBadRequest, sanitizeClientError(err, "page unavailable"))
 		return
 	}
 	defer rc.Close()
@@ -509,6 +515,37 @@ func (lw *loggingResponseWriter) Flush() {
 
 func (lw *loggingResponseWriter) Unwrap() http.ResponseWriter {
 	return lw.ResponseWriter
+}
+
+func sanitizeClientError(err error, fallback string) string {
+	if err == nil {
+		return fallback
+	}
+	msg := strings.TrimSpace(err.Error())
+	if msg == "" || len(msg) > 200 {
+		return fallback
+	}
+	lower := strings.ToLower(msg)
+	for _, sensitive := range []string{
+		"://",
+		"/data/",
+		"/torrents/",
+		"no such file or directory",
+		"permission denied",
+		"dial tcp",
+		"lookup ",
+		"sql:",
+		"sqlite",
+		"tls:",
+		"x509:",
+		"connection refused",
+		"eof",
+	} {
+		if strings.Contains(lower, sensitive) {
+			return fallback
+		}
+	}
+	return msg
 }
 
 func withRequestLogging(next http.Handler) http.Handler {

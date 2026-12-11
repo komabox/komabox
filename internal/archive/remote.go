@@ -80,10 +80,22 @@ func OpenRemoteZIP(ctx context.Context, httpClient *http.Client, targetURL strin
 	return OpenZIPReaderAt(ra, size, nil)
 }
 
-// DownloadToFile streams a remote archive URL to dstPath atomically via a temporary sibling file.
+const defaultMaxDownloadBytes int64 = 2 << 30 // 2 GiB safety ceiling
+
+// DownloadToFile streams a remote archive URL to dstPath atomically via a temporary sibling file,
+// bounded by defaultMaxDownloadBytes.
 func DownloadToFile(ctx context.Context, httpClient *http.Client, targetURL, dstPath string) error {
+	return DownloadToFileWithLimit(ctx, httpClient, targetURL, dstPath, defaultMaxDownloadBytes)
+}
+
+// DownloadToFileWithLimit streams a remote archive URL to dstPath atomically via a temporary
+// sibling file, rejecting downloads that exceed maxBytes (defaults to 2 GiB when maxBytes <= 0).
+func DownloadToFileWithLimit(ctx context.Context, httpClient *http.Client, targetURL, dstPath string, maxBytes int64) error {
 	if httpClient == nil {
 		httpClient = &http.Client{Timeout: 60 * time.Second}
+	}
+	if maxBytes <= 0 {
+		maxBytes = defaultMaxDownloadBytes
 	}
 	if err := os.MkdirAll(filepath.Dir(dstPath), 0o755); err != nil {
 		return err
@@ -101,16 +113,25 @@ func DownloadToFile(ctx context.Context, httpClient *http.Client, targetURL, dst
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return fmt.Errorf("download failed with status %d", resp.StatusCode)
 	}
+	if resp.ContentLength > maxBytes {
+		return fmt.Errorf("remote archive size %d exceeds cache limit %d bytes", resp.ContentLength, maxBytes)
+	}
 
 	tmpPath := dstPath + ".tmp"
 	f, err := os.Create(tmpPath)
 	if err != nil {
 		return err
 	}
-	if _, err := io.Copy(f, resp.Body); err != nil {
+	written, err := io.Copy(f, io.LimitReader(resp.Body, maxBytes+1))
+	if err != nil {
 		_ = f.Close()
 		_ = os.Remove(tmpPath)
 		return err
+	}
+	if written > maxBytes {
+		_ = f.Close()
+		_ = os.Remove(tmpPath)
+		return fmt.Errorf("remote archive exceeded cache limit of %d bytes", maxBytes)
 	}
 	if err := f.Close(); err != nil {
 		_ = os.Remove(tmpPath)

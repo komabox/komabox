@@ -194,11 +194,11 @@ func main() {
 		if cfg.APIToken == "" {
 			logger.Warn("client API authentication is disabled (KOMABOX_ACCESS_TOKEN is unset); set KOMABOX_ACCESS_TOKEN before exposing Komabox outside a trusted network")
 		}
-		if cfg.AdminKey != "" && len(cfg.AdminKey) < 32 {
-			logger.Warn("KOMABOX_ADMIN_KEY is shorter than 32 characters; consider using a stronger secret (e.g. openssl rand -hex 16)")
+		if cfg.AdminKey != "" && len(cfg.AdminKey) < 12 {
+			logger.Warn("KOMABOX_ADMIN_KEY is shorter than 12 characters; consider using a stronger secret (e.g. openssl rand -hex 16)")
 		}
-		if cfg.APIToken != "" && len(cfg.APIToken) < 32 {
-			logger.Warn("KOMABOX_ACCESS_TOKEN is shorter than 32 characters; consider using a stronger secret (e.g. openssl rand -hex 16)")
+		if cfg.APIToken != "" && len(cfg.APIToken) < 12 {
+			logger.Warn("KOMABOX_ACCESS_TOKEN is shorter than 12 characters; consider using a stronger secret (e.g. openssl rand -hex 16)")
 		}
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- err

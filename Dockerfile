@@ -25,6 +25,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 
 FROM gcr.io/distroless/static-debian13:nonroot
 
+WORKDIR /
 COPY --from=builder /out/komabox /komabox
 COPY --from=builder --chown=65532:65532 /data /data
 COPY --from=builder --chown=65532:65532 /torrents /torrents

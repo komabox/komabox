@@ -185,16 +185,14 @@ func main() {
 			"torrentDir", cfg.TorrentDir,
 			"debridEnabled", debridMgr.Enabled(),
 			"p2pDisabled", cfg.P2PDisabled,
-			"apiAuthEnabled", cfg.APIToken != "" || cfg.AdminKey != "",
+			"apiAuthEnabled", cfg.APIToken != "",
 			"adminDashboardEnabled", cfg.AdminKey != "",
 		)
 		if cfg.AdminKey == "" {
 			logger.Info("admin dashboard is disabled (KOMABOX_ADMIN_KEY is unset); configure settings via .env or set KOMABOX_ADMIN_KEY to enable /admin")
 		}
-		if cfg.AdminKey == "" && cfg.APIToken == "" {
+		if cfg.APIToken == "" {
 			logger.Warn("client API authentication is disabled (KOMABOX_ACCESS_TOKEN is unset); set KOMABOX_ACCESS_TOKEN before exposing Komabox outside a trusted network")
-		} else if cfg.AdminKey != "" && cfg.APIToken == "" {
-			logger.Info("KOMABOX_ACCESS_TOKEN is unset; /api/v1/* requires KOMABOX_ADMIN_KEY")
 		}
 		if cfg.AdminKey != "" && len(cfg.AdminKey) < 32 {
 			logger.Warn("KOMABOX_ADMIN_KEY is shorter than 32 characters; consider using a stronger secret (e.g. openssl rand -hex 16)")

@@ -2,7 +2,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
-import { ApiError, apiJSON, getStoredToken, setStoredToken, setUnauthorizedHandler } from "../lib/api";
+import {
+  ApiError,
+  apiJSON,
+  getStoredAccessToken,
+  getStoredToken,
+  setClientUnauthorizedHandler,
+  setStoredAccessToken,
+  setStoredToken,
+  setUnauthorizedHandler,
+} from "../lib/api";
 import type { AdminOverview } from "../types/api";
 
 export interface ToastItem {
@@ -20,9 +29,12 @@ export interface ConfirmOptions {
 
 interface AppContextValue {
   token: string;
+  accessToken: string;
   authRevision: number;
   saveToken: (next: string) => Promise<boolean>;
+  saveAccessToken: (next: string) => Promise<boolean>;
   openTokenModal: () => void;
+  openAccessTokenModal: () => void;
   authRequired: boolean;
   adminDisabled: boolean;
   overview: AdminOverview | null;
@@ -37,9 +49,12 @@ const AppContext = createContext<AppContextValue | null>(null);
 
 export function AppProvider({ children }: { children: React.ReactNode }) {
   const [token, setToken] = useState<string>(() => getStoredToken());
+  const [accessToken, setAccessToken] = useState<string>(() => getStoredAccessToken());
   const [authRevision, setAuthRevision] = useState(0);
   const [tokenModalOpen, setTokenModalOpen] = useState(false);
   const [tokenDraft, setTokenDraft] = useState("");
+  const [accessTokenModalOpen, setAccessTokenModalOpen] = useState(false);
+  const [accessTokenDraft, setAccessTokenDraft] = useState("");
   const [authRequired, setAuthRequired] = useState(false);
   const [adminDisabled, setAdminDisabled] = useState(false);
   const [overview, setOverview] = useState<AdminOverview | null>(null);
@@ -112,6 +127,29 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setTokenModalOpen(true);
   }, []);
 
+  const saveAccessToken = useCallback(async (next: string): Promise<boolean> => {
+    const trimmed = next.trim();
+    setStoredAccessToken(trimmed);
+    setAccessToken(trimmed);
+    setAccessTokenModalOpen(false);
+    if (!trimmed) {
+      setAuthRevision((n) => n + 1);
+      return true;
+    }
+    try {
+      await apiJSON("/api/v1/browse?page=1", { skipAuthPrompt: true });
+      setAuthRevision((n) => n + 1);
+      return true;
+    } catch {
+      return false;
+    }
+  }, []);
+
+  const openAccessTokenModal = useCallback(() => {
+    setAccessTokenDraft(getStoredAccessToken());
+    setAccessTokenModalOpen(true);
+  }, []);
+
   const confirm = useCallback((opts: ConfirmOptions) => {
     return new Promise<boolean>((resolve) => {
       setConfirmState({ opts, resolve });
@@ -124,7 +162,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setTokenDraft(getStoredToken());
       setTokenModalOpen(true);
     });
-    return () => setUnauthorizedHandler(null);
+    setClientUnauthorizedHandler(() => {
+      setAccessTokenDraft(getStoredAccessToken());
+      setAccessTokenModalOpen(true);
+    });
+    return () => {
+      setUnauthorizedHandler(null);
+      setClientUnauthorizedHandler(null);
+    };
   }, []);
 
   useEffect(() => {
@@ -147,7 +192,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   );
 
   useEffect(() => {
-    if (!confirmState && !tokenModalOpen) return;
+    if (!confirmState && !tokenModalOpen && !accessTokenModalOpen) return;
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (confirmState) {
@@ -172,11 +217,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         e.stopPropagation();
         setTokenModalOpen(false);
       }
+      if (accessTokenModalOpen && e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        setAccessTokenModalOpen(false);
+      }
     };
 
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [confirmState, tokenModalOpen, closeConfirm]);
+  }, [confirmState, tokenModalOpen, accessTokenModalOpen, closeConfirm]);
 
   useEffect(() => {
     if (confirmState) {
@@ -188,9 +238,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     <AppContext.Provider
       value={{
         token,
+        accessToken,
         authRevision,
         saveToken,
+        saveAccessToken,
         openTokenModal,
+        openAccessTokenModal,
         authRequired,
         adminDisabled,
         overview,
@@ -260,6 +313,60 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
               <button
                 type="button"
                 onClick={() => setTokenModalOpen(false)}
+                className="rounded-lg border border-neutral-700 bg-neutral-800 px-3 py-1.5 text-sm text-neutral-200 hover:bg-neutral-700"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="rounded-lg bg-brand-600 px-3.5 py-1.5 text-sm font-medium text-white hover:bg-brand-500"
+              >
+                Save Token
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Client Access Token Modal */}
+      {accessTokenModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-[2px] motion-safe:animate-dialog-backdrop"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setAccessTokenModalOpen(false);
+          }}
+        >
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              const ok = await saveAccessToken(accessTokenDraft);
+              if (ok) {
+                notify("Client access token updated", "success");
+              } else {
+                notify("Invalid client access token", "error");
+              }
+            }}
+            className="w-full max-w-md rounded-xl border border-neutral-700 bg-neutral-900 p-5 shadow-2xl motion-safe:animate-dialog-panel"
+          >
+            <h3 className="text-base font-semibold text-neutral-100">
+              Client Access Token Required
+            </h3>
+            <p className="mt-1 text-xs text-neutral-400">
+              Enter your <code className="text-brand-300">KOMABOX_ACCESS_TOKEN</code> to access
+              browse, series, and reader endpoints (leave blank to clear).
+            </p>
+            <input
+              type="password"
+              autoFocus
+              value={accessTokenDraft}
+              onChange={(e) => setAccessTokenDraft(e.target.value)}
+              placeholder="Client access token..."
+              className="mt-3 w-full rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100 outline-none focus:border-brand-500"
+            />
+            <div className="mt-4 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setAccessTokenModalOpen(false)}
                 className="rounded-lg border border-neutral-700 bg-neutral-800 px-3 py-1.5 text-sm text-neutral-200 hover:bg-neutral-700"
               >
                 Cancel

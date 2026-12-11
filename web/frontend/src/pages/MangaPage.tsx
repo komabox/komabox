@@ -7,7 +7,7 @@ import { KeyRound, RefreshCw, Shield } from "lucide-react";
 import { SeriesDetailCard } from "../components/SeriesDetailCard";
 import { SeriesTorrentsCard, useSeriesViewMode } from "../components/SeriesTorrentsCard";
 import { groupReleasesByTorrent, type TorrentSortBy } from "../components/TorrentGroupsList";
-import { ApiError, fetchHealthz, getStoredToken } from "../lib/api";
+import { ApiError, fetchHealthz, getStoredAccessToken, setStoredAccessToken } from "../lib/api";
 import type { ReleaseItem, ReleasesResponse, SeriesDetail } from "../types/api";
 
 async function fetchPublicAPI<T>(path: string, token: string): Promise<T> {
@@ -74,7 +74,7 @@ export function MangaPage() {
 
   const [manualToken, setManualToken] = useState("");
   const [tokenDraft, setTokenDraft] = useState("");
-  const activeToken = manualToken || initialUrlToken || getStoredToken();
+  const activeToken = manualToken || initialUrlToken || getStoredAccessToken();
 
   const [detail, setDetail] = useState<SeriesDetail | null>(null);
   const [releases, setReleases] = useState<ReleaseItem[]>([]);
@@ -231,7 +231,9 @@ export function MangaPage() {
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              setManualToken(tokenDraft.trim());
+              const trimmed = tokenDraft.trim();
+              setStoredAccessToken(trimmed);
+              setManualToken(trimmed);
             }}
             className="rounded-xl border border-amber-500/40 bg-amber-950/20 p-4 space-y-3"
           >
@@ -312,7 +314,7 @@ export function MangaReleaseRedirectPage() {
   const [initialUrlToken] = useState<string>(() => extractUrlToken(searchParams));
   const [manualToken, setManualToken] = useState("");
   const [tokenDraft, setTokenDraft] = useState("");
-  const activeToken = manualToken || initialUrlToken || getStoredToken();
+  const activeToken = manualToken || initialUrlToken || getStoredAccessToken();
   const [authNeeded, setAuthNeeded] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -358,7 +360,9 @@ export function MangaReleaseRedirectPage() {
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              setManualToken(tokenDraft.trim());
+              const trimmed = tokenDraft.trim();
+              setStoredAccessToken(trimmed);
+              setManualToken(trimmed);
             }}
             className="space-y-3"
           >

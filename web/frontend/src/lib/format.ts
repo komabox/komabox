@@ -1,6 +1,8 @@
 // Copyright 2026 The Komabox Authors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import { getStoredAccessToken } from "./api";
+
 export function fmtBytes(n?: number): string {
   if (!n || n <= 0) return "0 B";
   const units = ["B", "KiB", "MiB", "GiB", "TiB"];
@@ -144,11 +146,13 @@ export function isSafeHttpUrl(raw?: string): boolean {
 export function streamPageUrl(
   releaseToken: string,
   pageIndex: number,
-  options?: { uncached?: string; cacheBust?: number },
+  options?: { uncached?: string; cacheBust?: number; token?: string },
 ): string {
   const params = new URLSearchParams();
   if (options?.uncached) params.set("uncached", options.uncached);
   if (options?.cacheBust) params.set("_ts", String(options.cacheBust));
+  const tok = options?.token !== undefined ? options.token : getStoredAccessToken();
+  if (tok) params.set("token", tok);
   const qs = params.toString();
   return `/api/v1/stream/${encodeURIComponent(releaseToken)}/pages/${pageIndex}${qs ? `?${qs}` : ""}`;
 }

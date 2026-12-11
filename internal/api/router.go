@@ -363,7 +363,7 @@ func (s *Server) handleStreamPage(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", contentType)
 	if isPlaceholder {
 		w.Header().Set("Cache-Control", "no-store")
-	} else if cfg.APIToken != "" || cfg.AdminKey != "" {
+	} else if cfg.APIToken != "" {
 		w.Header().Set("Cache-Control", "private, max-age=3600")
 	} else {
 		w.Header().Set("Cache-Control", "public, max-age=3600")
@@ -378,13 +378,11 @@ func (s *Server) handleStreamPage(w http.ResponseWriter, r *http.Request) {
 func (s *Server) withAPIAuth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		cfg := s.getConfig()
-		if cfg.APIToken == "" && cfg.AdminKey == "" {
+		if cfg.APIToken == "" {
 			next(w, r)
 			return
 		}
-		token := extractHeaderToken(r)
-		if (cfg.APIToken != "" && tokensMatch(token, cfg.APIToken)) ||
-			(cfg.AdminKey != "" && tokensMatch(token, cfg.AdminKey)) {
+		if tokensMatch(extractHeaderToken(r), cfg.APIToken) {
 			next(w, r)
 			return
 		}
@@ -392,26 +390,22 @@ func (s *Server) withAPIAuth(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
-// withPageStreamAuth protects page image streams. It accepts standard auth headers (APIToken or AdminKey),
-// and also accepts ?token= matching APIToken ONLY (never AdminKey) for extension <img>/reader compatibility.
+// withPageStreamAuth protects page image streams. It accepts APIToken via standard auth headers
+// or ?token= for extension <img>/reader compatibility, and never accepts AdminKey.
 func (s *Server) withPageStreamAuth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		cfg := s.getConfig()
-		if cfg.APIToken == "" && cfg.AdminKey == "" {
+		if cfg.APIToken == "" {
 			next(w, r)
 			return
 		}
-		hdrTok := extractHeaderToken(r)
-		if (cfg.APIToken != "" && tokensMatch(hdrTok, cfg.APIToken)) ||
-			(cfg.AdminKey != "" && tokensMatch(hdrTok, cfg.AdminKey)) {
+		if tokensMatch(extractHeaderToken(r), cfg.APIToken) {
 			next(w, r)
 			return
 		}
-		if cfg.APIToken != "" {
-			if qTok := strings.TrimSpace(r.URL.Query().Get("token")); tokensMatch(qTok, cfg.APIToken) {
-				next(w, r)
-				return
-			}
+		if qTok := strings.TrimSpace(r.URL.Query().Get("token")); tokensMatch(qTok, cfg.APIToken) {
+			next(w, r)
+			return
 		}
 		writeError(w, http.StatusUnauthorized, "unauthorized")
 	}

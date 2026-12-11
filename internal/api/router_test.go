@@ -192,24 +192,16 @@ func TestAPIRoutesAndAuth(t *testing.T) {
 		t.Fatalf("expected 403 on /admin/api/overview when only APIToken is set, got %d body=%s", rec.Code, rec.Body.String())
 	}
 
-	// AdminKey protects both /admin/api/* and /api/v1/* (fail-closed) when APIToken is unset.
+	// When only AdminKey is set and APIToken is unset: /admin/api/* requires AdminKey, while /api/v1/* is open.
 	cfg.AdminKey = "admin-only-key"
 	cfg.APIToken = ""
 	adminOnlyRouter := NewRouter(cfg, st, cat, nil)
 
-	// /api/v1/browse fails closed (401) without AdminKey.
+	// /api/v1/browse is open (200) without any token when APIToken is unset.
 	rec = httptest.NewRecorder()
 	adminOnlyRouter.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/browse", nil))
-	if rec.Code != http.StatusUnauthorized {
-		t.Fatalf("expected 401 on /api/v1/browse when only AdminKey is set and no token provided, got %d", rec.Code)
-	}
-	// /api/v1/browse succeeds with AdminKey header.
-	req = httptest.NewRequest(http.MethodGet, "/api/v1/browse", nil)
-	req.Header.Set("Authorization", "Bearer admin-only-key")
-	rec = httptest.NewRecorder()
-	adminOnlyRouter.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
-		t.Fatalf("expected 200 on /api/v1/browse with AdminKey header, got %d", rec.Code)
+		t.Fatalf("expected 200 on /api/v1/browse when only AdminKey is set and APIToken is unset, got %d", rec.Code)
 	}
 	// /admin/api/overview requires AdminKey (and rejects ?token=).
 	rec = httptest.NewRecorder()
@@ -225,7 +217,7 @@ func TestAPIRoutesAndAuth(t *testing.T) {
 		t.Fatalf("expected 200 on /admin/api/overview with AdminKey, got %d body=%s", rec.Code, rec.Body.String())
 	}
 
-	// When both AdminKey and APIToken are set: APIToken cannot access admin; AdminKey accesses both.
+	// When both AdminKey and APIToken are set: keys are strictly isolated (AdminKey only for /admin/api/*, APIToken only for /api/v1/*).
 	cfg.APIToken = "client-token"
 	dualRouter := NewRouter(cfg, st, cat, nil)
 
@@ -241,8 +233,16 @@ func TestAPIRoutesAndAuth(t *testing.T) {
 	req.Header.Set("Authorization", "Bearer admin-only-key")
 	rec = httptest.NewRecorder()
 	dualRouter.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected AdminKey to be rejected on /api/v1/browse when APIToken is set, got %d", rec.Code)
+	}
+
+	req = httptest.NewRequest(http.MethodGet, "/api/v1/browse", nil)
+	req.Header.Set("Authorization", "Bearer client-token")
+	rec = httptest.NewRecorder()
+	dualRouter.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
-		t.Fatalf("expected AdminKey to access /api/v1/browse for admin dashboard reader/browse, got %d", rec.Code)
+		t.Fatalf("expected APIToken to access /api/v1/browse, got %d", rec.Code)
 	}
 }
 
@@ -1598,23 +1598,28 @@ func TestSecurityPolicyClampNoCacheHeadersAndInputValidation(t *testing.T) {
 		t.Fatalf("missing expected security headers: %+v", rec.Header())
 	}
 
-	// 2. Client ?nocache=1 is ignored for APIToken, honored for AdminKey.
-	browseWith := func(tok, query string) {
+	// 2. Client ?nocache=1 is ignored for APIToken, honored for AdminKey (when APIToken is unset).
+	browseWith := func(rtr http.Handler, tok, query string) {
 		t.Helper()
 		req := httptest.NewRequest(http.MethodGet, "/api/v1/browse"+query, nil)
-		req.Header.Set("Authorization", "Bearer "+tok)
+		if tok != "" {
+			req.Header.Set("Authorization", "Bearer "+tok)
+		}
 		r := httptest.NewRecorder()
-		router.ServeHTTP(r, req)
+		rtr.ServeHTTP(r, req)
 		if r.Code != http.StatusOK {
 			t.Fatalf("expected 200 on browse, got %d body=%s", r.Code, r.Body.String())
 		}
 	}
-	browseWith(cfg.APIToken, "?page=1")
-	browseWith(cfg.APIToken, "?page=1&nocache=1")
+	browseWith(router, cfg.APIToken, "?page=1")
+	browseWith(router, cfg.APIToken, "?page=1&nocache=1")
 	if upstreamHits != 1 {
 		t.Fatalf("expected client ?nocache=1 to be ignored (upstreamHits=1), got %d", upstreamHits)
 	}
-	browseWith(cfg.AdminKey, "?page=1&nocache=1")
+	openAPICfg := cfg
+	openAPICfg.APIToken = ""
+	openAPIRouter := NewRouter(openAPICfg, st, cat, eng)
+	browseWith(openAPIRouter, cfg.AdminKey, "?page=1&nocache=1")
 	if upstreamHits != 2 {
 		t.Fatalf("expected admin ?nocache=1 to bypass cache (upstreamHits=2), got %d", upstreamHits)
 	}

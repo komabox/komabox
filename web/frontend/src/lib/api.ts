@@ -4,12 +4,18 @@
 import type { HealthzResponse } from "../types/api";
 
 const TOKEN_STORAGE_KEY = "komabox_token";
+const ACCESS_TOKEN_STORAGE_KEY = "komabox_access_token";
 
 type UnauthorizedListener = () => void;
 let onUnauthorized: UnauthorizedListener | null = null;
+let onClientUnauthorized: UnauthorizedListener | null = null;
 
 export function setUnauthorizedHandler(fn: UnauthorizedListener | null): void {
   onUnauthorized = fn;
+}
+
+export function setClientUnauthorizedHandler(fn: UnauthorizedListener | null): void {
+  onClientUnauthorized = fn;
 }
 
 export function getStoredToken(): string {
@@ -22,6 +28,19 @@ export function setStoredToken(token: string): void {
     localStorage.setItem(TOKEN_STORAGE_KEY, trimmed);
   } else {
     localStorage.removeItem(TOKEN_STORAGE_KEY);
+  }
+}
+
+export function getStoredAccessToken(): string {
+  return localStorage.getItem(ACCESS_TOKEN_STORAGE_KEY) || "";
+}
+
+export function setStoredAccessToken(token: string): void {
+  const trimmed = token.trim();
+  if (trimmed) {
+    localStorage.setItem(ACCESS_TOKEN_STORAGE_KEY, trimmed);
+  } else {
+    localStorage.removeItem(ACCESS_TOKEN_STORAGE_KEY);
   }
 }
 
@@ -40,13 +59,18 @@ export interface ApiFetchInit extends RequestInit {
 export async function apiFetch(path: string, init: ApiFetchInit = {}): Promise<Response> {
   const { skipAuthPrompt, ...fetchInit } = init;
   const headers = new Headers(fetchInit.headers);
-  const token = getStoredToken();
+  const isClientAPI = path.startsWith("/api/v1/");
+  const token = isClientAPI ? getStoredAccessToken() : getStoredToken();
   if (token) {
     headers.set("Authorization", `Bearer ${token}`);
   }
   const resp = await fetch(path, { ...fetchInit, headers });
-  if (resp.status === 401 && !skipAuthPrompt && onUnauthorized) {
-    onUnauthorized();
+  if (resp.status === 401 && !skipAuthPrompt) {
+    if (isClientAPI) {
+      onClientUnauthorized?.();
+    } else {
+      onUnauthorized?.();
+    }
   }
   return resp;
 }
@@ -117,7 +141,7 @@ export async function apiRaw(path: string, signal?: AbortSignal): Promise<RawRes
 export async function fetchHealthz(): Promise<HealthzResponse | null> {
   try {
     const headers = new Headers();
-    const token = getStoredToken();
+    const token = getStoredToken() || getStoredAccessToken();
     if (token) {
       headers.set("Authorization", `Bearer ${token}`);
     }

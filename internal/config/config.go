@@ -130,7 +130,8 @@ func CacheBypassFromContext(ctx context.Context) bool {
 	return v
 }
 
-// Load reads bootstrap configuration from environment variables and applies hardcoded defaults for admin-managed settings.
+// Load reads configuration from environment variables and applies defaults for any unset values.
+// Dashboard settings persisted in SQLite are overlaid afterward via ApplySettings (taking precedence).
 func Load() Config {
 	dataDir := envOrDefault("KOMABOX_DATA_DIR", "./data")
 	addr := ":4511"
@@ -141,6 +142,10 @@ func Load() Config {
 			addr = ":" + port
 		}
 	}
+
+	nyaaURL := strings.TrimRight(strings.TrimSpace(os.Getenv("KOMABOX_NYAA_URL")), "/")
+	debridServices, torboxKey := loadEnvDebridServices()
+
 	return Config{
 		Addr:                  addr,
 		DataDir:               dataDir,
@@ -150,24 +155,30 @@ func Load() Config {
 		ExtensionDefaultURL:   strings.TrimRight(strings.TrimSpace(os.Getenv("EXTENSION_DEFAULT_URL")), "/"),
 		AdminKey:              strings.TrimSpace(os.Getenv("KOMABOX_ADMIN_KEY")),
 		APIToken:              strings.TrimSpace(os.Getenv("KOMABOX_ACCESS_TOKEN")),
-		NyaaURL:               "",
+		NyaaURL:               nyaaURL,
 		AniListURL:            "https://graphql.anilist.co",
 		TorBoxURL:             "https://api.torbox.app",
+		TorBoxAPIKey:          torboxKey,
 		TorBoxEnabled:         true,
+		DebridServices:        debridServices,
 		UserAgent:             "komabox/0.1",
 		RequestTimeout:        30 * time.Second,
-		DefaultUncachedPolicy: UncachedPolicyP2P,
-		DefaultSort:           SortSeeders,
-		DefaultCategory:       CategoryEnglish,
-		StorageLimitBytes:     0,
-		DebridCacheLimitBytes: defaultDebridCacheLimitBytes,
-		P2PSeedRatio:          1.0,
-		P2PSeedMaxDuration:    24 * time.Hour,
-		HideUncachedTorrents:  true,
-		DedupVolumes:          true,
-		HideChapters:          true,
-		SeriesAdminMode:       SeriesAdminModeShow,
-		DeleteUncachedProbe:   true,
+		DefaultUncachedPolicy: NormalizeUncachedPolicy(envOrDefault("KOMABOX_DEFAULT_UNCACHED_POLICY", UncachedPolicyP2P)),
+		DefaultSort:           NormalizeSort(envOrDefault("KOMABOX_DEFAULT_SORT", SortSeeders)),
+		DefaultCategory:       NormalizeCategory(envOrDefault("KOMABOX_DEFAULT_CATEGORY", CategoryEnglish)),
+		StorageLimitBytes:     envByteSize("KOMABOX_STORAGE_LIMIT_BYTES", 0),
+		DebridCacheLimitBytes: envByteSize("KOMABOX_DEBRID_CACHE_LIMIT_BYTES", defaultDebridCacheLimitBytes),
+		P2PSeedRatio:          envNonNegativeFloat("KOMABOX_P2P_SEED_RATIO", 1.0),
+		P2PSeedMaxDuration:    time.Duration(envNonNegativeInt64("KOMABOX_P2P_SEED_MAX_DURATION_SEC", int64((24*time.Hour).Seconds()))) * time.Second,
+		P2PMaxUploadBps:       envByteSize("KOMABOX_P2P_MAX_UPLOAD_BPS", 0),
+		P2PMaxDownloadBps:     envByteSize("KOMABOX_P2P_MAX_DOWNLOAD_BPS", 0),
+		CacheBypass:           envBool("KOMABOX_CACHE_BYPASS", false),
+		HideUncachedTorrents:  envBool("KOMABOX_HIDE_UNCACHED_TORRENTS", true),
+		DedupVolumes:          envBool("KOMABOX_DEDUP_VOLUMES", true),
+		HideChapters:          envBool("KOMABOX_HIDE_CHAPTERS", true),
+		SeriesAdminMode:       NormalizeSeriesAdminMode(envOrDefault("KOMABOX_SERIES_ADMIN_MODE", SeriesAdminModeShow)),
+		SetupCompleted:        nyaaURL != "",
+		DeleteUncachedProbe:   envBool("KOMABOX_DELETE_UNCACHED_PROBE", true),
 		LogLevel:              logging.NormalizeLevel(os.Getenv("KOMABOX_LOG_LEVEL")),
 		LogFormat:             logging.NormalizeFormat(os.Getenv("KOMABOX_LOG_FORMAT")),
 		LogColor:              envOrDefault("KOMABOX_LOG_COLOR", "auto"),
@@ -175,6 +186,52 @@ func Load() Config {
 		LogViewerMaxMB:        envNonNegativeInt("KOMABOX_LOG_VIEWER_MAX_MB", defaultLogViewerMaxMB),
 		LogBufferMaxEntries:   envPositiveInt("KOMABOX_LOG_BUFFER_MAX_ENTRIES", defaultLogBufferMaxEntries),
 	}
+}
+
+var defaultDebridOrder = []string{"torbox", "premiumize", "realdebrid", "alldebrid", "debridlink"}
+
+func loadEnvDebridServices() ([]DebridServiceConfig, string) {
+	keys := map[string]string{
+		"torbox":     strings.TrimSpace(os.Getenv("KOMABOX_TORBOX_API_KEY")),
+		"premiumize": strings.TrimSpace(os.Getenv("KOMABOX_PREMIUMIZE_API_KEY")),
+		"realdebrid": strings.TrimSpace(os.Getenv("KOMABOX_REALDEBRID_API_KEY")),
+		"alldebrid":  strings.TrimSpace(os.Getenv("KOMABOX_ALLDEBRID_API_KEY")),
+		"debridlink": strings.TrimSpace(os.Getenv("KOMABOX_DEBRIDLINK_API_KEY")),
+	}
+
+	var order []string
+	seen := make(map[string]struct{}, len(defaultDebridOrder))
+	if rawOrder := strings.TrimSpace(os.Getenv("KOMABOX_DEBRID_ORDER")); rawOrder != "" {
+		for _, part := range strings.Split(rawOrder, ",") {
+			id := strings.ToLower(strings.TrimSpace(part))
+			if _, known := keys[id]; !known {
+				continue
+			}
+			if _, dup := seen[id]; dup {
+				continue
+			}
+			seen[id] = struct{}{}
+			order = append(order, id)
+		}
+	}
+	for _, id := range defaultDebridOrder {
+		if _, dup := seen[id]; !dup {
+			seen[id] = struct{}{}
+			order = append(order, id)
+		}
+	}
+
+	var services []DebridServiceConfig
+	for _, id := range order {
+		if key := keys[id]; key != "" {
+			services = append(services, DebridServiceConfig{
+				ID:          id,
+				Enabled:     true,
+				Credentials: map[string]string{"apiKey": key},
+			})
+		}
+	}
+	return services, keys["torbox"]
 }
 
 // ActiveTorBoxAPIKey returns the TorBox API key only when TorBox is enabled.
@@ -285,7 +342,7 @@ func (c Config) ApplySettings(settings map[string]json.RawMessage) Config {
 			c.TorBoxAPIKey = strings.TrimSpace(tb.Credentials["apiKey"])
 			c.TorBoxEnabled = tb.Enabled
 		}
-	} else if c.TorBoxAPIKey != "" || !c.TorBoxEnabled {
+	} else if len(c.DebridServices) == 0 && (c.TorBoxAPIKey != "" || !c.TorBoxEnabled) {
 		creds := map[string]string{}
 		if c.TorBoxAPIKey != "" {
 			creds["apiKey"] = c.TorBoxAPIKey
@@ -484,4 +541,69 @@ func envPositiveInt(key string, fallback int) int {
 		return fallback
 	}
 	return v
+}
+
+func envNonNegativeInt64(key string, fallback int64) int64 {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return fallback
+	}
+	v, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || v < 0 {
+		return fallback
+	}
+	return v
+}
+
+func envNonNegativeFloat(key string, fallback float64) float64 {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return fallback
+	}
+	v, err := strconv.ParseFloat(raw, 64)
+	if err != nil || v < 0 {
+		return fallback
+	}
+	return v
+}
+
+// envByteSize parses a non-negative byte count from an environment variable, supporting both raw
+// integer bytes (e.g. "5368709120") and human-readable units (e.g. "5GiB", "10GB", "500MiB", "2MB").
+func envByteSize(key string, fallback int64) int64 {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return fallback
+	}
+	if n, err := strconv.ParseInt(raw, 10, 64); err == nil {
+		if n < 0 {
+			return fallback
+		}
+		return n
+	}
+	lower := strings.ToLower(strings.ReplaceAll(raw, " ", ""))
+	suffixes := []struct {
+		unit string
+		mult float64
+	}{
+		{"tib", 1024 * 1024 * 1024 * 1024},
+		{"gib", 1024 * 1024 * 1024},
+		{"mib", 1024 * 1024},
+		{"kib", 1024},
+		{"tb", 1000 * 1000 * 1000 * 1000},
+		{"gb", 1000 * 1000 * 1000},
+		{"mb", 1000 * 1000},
+		{"kb", 1000},
+		{"b", 1},
+	}
+	for _, s := range suffixes {
+		if strings.HasSuffix(lower, s.unit) {
+			numStr := strings.TrimSpace(strings.TrimSuffix(lower, s.unit))
+			val, err := strconv.ParseFloat(numStr, 64)
+			if err != nil || val < 0 {
+				return fallback
+			}
+			return int64(val * s.mult)
+		}
+	}
+	return fallback
 }

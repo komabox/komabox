@@ -28,6 +28,17 @@ import (
 	"github.com/komabox/komabox/web"
 )
 
+const testAdminKey = "test-admin-key-at-least-32-characters"
+
+func withTestAdmin(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") == "" {
+			r.Header.Set("Authorization", "Bearer "+testAdminKey)
+		}
+		h.ServeHTTP(w, r)
+	})
+}
+
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -344,6 +355,7 @@ func TestAdminAPIRepoHostAndWebUI(t *testing.T) {
 	cfg.TorrentDir = filepath.Join(tmp, "cache")
 	cfg.DataDir = filepath.Join(tmp, "data")
 	cfg.RepoDir = filepath.Join(tmp, "repo")
+	cfg.AdminKey = testAdminKey
 
 	p2pMgr, err := p2p.NewManager(cfg, st, p2p.Options{DisableNetwork: true})
 	if err != nil {
@@ -356,7 +368,7 @@ func TestAdminAPIRepoHostAndWebUI(t *testing.T) {
 	eng := stream.NewEngine(cfg, st, debMgr, p2pMgr, nil)
 	defer eng.Close()
 
-	router := NewRouterWithDeps(Dependencies{
+	router := withTestAdmin(NewRouterWithDeps(Dependencies{
 		Config:     cfg,
 		Store:      st,
 		Catalog:    catalog.NewService(st, nyaaClient, stubEnricher{}),
@@ -366,7 +378,7 @@ func TestAdminAPIRepoHostAndWebUI(t *testing.T) {
 		Debrid:     debMgr,
 		P2P:        p2pMgr,
 		WebHandler: web.Handler(),
-	})
+	}))
 
 	// Embedded Web UI index.
 	rec := httptest.NewRecorder()
@@ -595,11 +607,12 @@ func TestDefaultCategoryFallback(t *testing.T) {
 	cat := catalog.NewService(st, nyaaClient, stubEnricher{})
 
 	cfg := config.Load()
+	cfg.AdminKey = testAdminKey
 	cfg.NyaaURL = "https://mirror.example.test"
 	cfg.DefaultCategory = config.CategoryEnglish
 	cfg.HideUncachedTorrents = false
 	cfg.DedupVolumes = false
-	router := NewRouter(cfg, st, cat, nil)
+	router := withTestAdmin(NewRouter(cfg, st, cat, nil))
 
 	// Browse omitting category uses DefaultCategory (3_1); "default" hits the same cache or sends 3_1 when nocache=1.
 	for _, path := range []string{"/api/v1/browse?page=1", "/api/v1/browse?category=default&page=1&nocache=1", "/api/v1/browse?category=3_0&page=1"} {
@@ -687,7 +700,9 @@ func TestBrowseRecentSortRoute(t *testing.T) {
 	}
 	nyaaClient := nyaa.NewClient("https://mirror.example.test", "komabox-test/0.1", httpClient)
 	cat := catalog.NewService(st, nyaaClient, nil)
-	router := NewRouter(config.Load(), st, cat, nil)
+	cfg := config.Load()
+	cfg.AdminKey = testAdminKey
+	router := withTestAdmin(NewRouter(cfg, st, cat, nil))
 
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/browse?sort=recent&page=1", nil))
@@ -787,7 +802,9 @@ func TestReleaseFilterSettingsClientVsWebUI(t *testing.T) {
 	cat := catalog.NewService(st, nil, nil)
 	cat.SetDebridChecker(stubDebridChecker{cached: map[string]bool{}})
 
-	router := NewRouter(config.Load(), st, cat, nil)
+	cfg := config.Load()
+	cfg.AdminKey = testAdminKey
+	router := withTestAdmin(NewRouter(cfg, st, cat, nil))
 
 	// 1. Admin GET settings returns all three defaults as true.
 	rec := httptest.NewRecorder()
@@ -875,12 +892,14 @@ func TestAdminServicesEndpoints(t *testing.T) {
 	}
 	defer st.Close()
 
+	cfg := config.Load()
+	cfg.AdminKey = testAdminKey
 	debMgr := debrid.NewMultiManager(nil, st)
-	router := NewRouterWithDeps(Dependencies{
-		Config: config.Load(),
+	router := withTestAdmin(NewRouterWithDeps(Dependencies{
+		Config: cfg,
 		Store:  st,
 		Debrid: debMgr,
-	})
+	}))
 
 	// 1. GET /admin/api/services lists registered TorBox provider as unconfigured.
 	rec := httptest.NewRecorder()
@@ -1024,11 +1043,13 @@ func TestAdminDownloadsFiltersDebridToInitiatedItems(t *testing.T) {
 		},
 	}
 
-	router := NewRouterWithDeps(Dependencies{
-		Config: config.Load(),
+	cfg := config.Load()
+	cfg.AdminKey = testAdminKey
+	router := withTestAdmin(NewRouterWithDeps(Dependencies{
+		Config: cfg,
 		Store:  st,
 		Debrid: debrid.NewManager(stubClient, st),
-	})
+	}))
 
 	// 1. With no server-initiated debrid downloads, returns empty list and avoids querying provider.
 	rec := httptest.NewRecorder()
@@ -1126,12 +1147,14 @@ func TestAdminIndexerSearchAndImport(t *testing.T) {
 	cat := catalog.NewService(st, nyaaClient, nil)
 	cat.SetDebridChecker(stubDebridChecker{cached: map[string]bool{hash: true}})
 
-	router := NewRouterWithDeps(Dependencies{
-		Config:  config.Load(),
+	cfg := config.Load()
+	cfg.AdminKey = testAdminKey
+	router := withTestAdmin(NewRouterWithDeps(Dependencies{
+		Config:  cfg,
 		Store:   st,
 		Catalog: cat,
 		Nyaa:    nyaaClient,
-	})
+	}))
 
 	// 1. GET /admin/api/indexer/search returns raw page with checkDebrid=1.
 	rec := httptest.NewRecorder()
@@ -1201,14 +1224,15 @@ func TestRepoURLPriority(t *testing.T) {
 
 	makeRouter := func(extDefaultURL string) http.Handler {
 		cfg := config.Load()
+		cfg.AdminKey = testAdminKey
 		cfg.DataDir = filepath.Join(tmp, "data")
 		cfg.TorrentDir = filepath.Join(tmp, "torrents")
 		cfg.RepoDir = filepath.Join(tmp, "repo")
 		cfg.ExtensionDefaultURL = extDefaultURL
-		return NewRouterWithDeps(Dependencies{
+		return withTestAdmin(NewRouterWithDeps(Dependencies{
 			Config: cfg,
 			Store:  st,
-		})
+		}))
 	}
 
 	// 1. EXTENSION_DEFAULT_URL takes precedence over incoming request host for local repos,
@@ -1300,10 +1324,12 @@ func TestAdminTestIndexerEndpoint(t *testing.T) {
 		}),
 	}
 
-	router := NewRouterWithDeps(Dependencies{
-		Config:     config.Load(),
+	cfg := config.Load()
+	cfg.AdminKey = testAdminKey
+	router := withTestAdmin(NewRouterWithDeps(Dependencies{
+		Config:     cfg,
 		HTTPClient: httpClient,
-	})
+	}))
 
 	callTest := func(rawURL string) struct {
 		OK          bool   `json:"ok"`
@@ -1370,10 +1396,12 @@ func TestAdminTestServiceEndpoint(t *testing.T) {
 		}),
 	}
 
-	router := NewRouterWithDeps(Dependencies{
-		Config:     config.Load(),
+	cfg := config.Load()
+	cfg.AdminKey = testAdminKey
+	router := withTestAdmin(NewRouterWithDeps(Dependencies{
+		Config:     cfg,
 		HTTPClient: httpClient,
-	})
+	}))
 
 	callTest := func(provider string, body string) struct {
 		OK       bool   `json:"ok"`
@@ -1629,6 +1657,36 @@ func TestSecurityPolicyClampNoCacheHeadersAndInputValidation(t *testing.T) {
 	router.ServeHTTP(rec, hugeReq)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 for >1MiB JSON body, got %d", rec.Code)
+	}
+}
+
+func TestHeadlessModeDisablesAdminDashboardWhenAdminKeyBlank(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "headless.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	cfg := config.Load()
+	cfg.AdminKey = ""
+	cfg.APIToken = ""
+	cfg.SeriesAdminMode = config.SeriesAdminModeShow
+	router := NewRouter(cfg, st, catalog.NewService(st, nil, nil), nil)
+
+	// /admin/api/* is disabled (403) even when both keys are blank.
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/admin/api/overview", nil))
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 on /admin/api/overview when KOMABOX_ADMIN_KEY is blank, got %d body=%s", rec.Code, rec.Body.String())
+	}
+
+	// /healthz reports adminEnabled=false and seriesAdminMode=hide.
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	if rec.Code != http.StatusOK ||
+		!bytes.Contains(rec.Body.Bytes(), []byte(`"adminEnabled":false`)) ||
+		!bytes.Contains(rec.Body.Bytes(), []byte(`"seriesAdminMode":"hide"`)) {
+		t.Fatalf("unexpected headless /healthz payload: code=%d body=%s", rec.Code, rec.Body.String())
 	}
 }
 

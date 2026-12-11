@@ -38,13 +38,21 @@ services:
       - ./torrents:/torrents
 ```
 
-Copy [.env.example](.env.example) to `.env` to configure environment variables (such as authentication or logging), then run:
+Copy [.env.example](.env.example) to `.env`. Then:
+
+- **Easiest**: Admin Dashboard – Set **`KOMABOX_ADMIN_KEY`** (e.g. `openssl rand -hex 16`) to enable the dashboard. Everything else can be configured in the setup wizard and dashboard, note that dashboard edits take precedence over `.env`.
+- **Headless**: `.env` only – Leave the admin key blank to keep the admin dashboard disabled, and set `KOMABOX_NYAA_URL` (plus any optional Debrid API keys or limits in `.env`).
+
+> [!TIP]
+> If exposing Komabox outside a trusted LAN, set `KOMABOX_ACCESS_TOKEN` to a separate secret for client extensions.
+
+Then run:
 
 ```sh
 docker compose up -d
 ```
 
-Open `http://localhost:4511` in your browser. A first-time setup wizard will guide you through configuring the indexer, preferences, and debrid providers. You can also configure these later in the dashboard.
+If `KOMABOX_ADMIN_KEY` is set, open `http://localhost:4511` in your browser and enter your admin key. A first-time setup wizard will guide you through configuring the indexer, preferences, and debrid providers.
 
 > [!NOTE]
 > The container runs as UID/GID `65532` by default. If you hit permission errors on `./data` or `./torrents`, either `chown` them to `65532:65532` or add `user: "<uid>:<gid>"` matching your host `id -u` / `id -g`.
@@ -135,9 +143,9 @@ CGO_ENABLED=0 go run ./cmd/server
 
 Komabox creates `data/` and `torrents/` automatically. Then:
 
-1. Open `http://localhost:4511`.
-2. Enter the admin key if you set one.
-3. Configure Debrid providers under **Services**, and the Nyaa mirror, storage limit, and seeding/P2P settings under **Settings & Extensions**.
+1. Set `KOMABOX_ADMIN_KEY` in `.env` (for the Web Admin Dashboard) **or** set `KOMABOX_NYAA_URL` (for headless `.env`-only mode with `/admin` disabled).
+2. If using the dashboard, open `http://localhost:4511` and enter your `KOMABOX_ADMIN_KEY`.
+3. Configure Debrid providers under **Services**, and the Nyaa mirror, storage limit, and seeding/P2P settings under **Settings & Extensions** (or define any of them directly in `.env`).
 4. Add existing files to `torrents/` and use **Storage → Rescan & Adopt** to register them, or start reading from Browse to download on demand.
 
 ### 4. Reset local state

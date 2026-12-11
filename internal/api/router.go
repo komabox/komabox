@@ -166,6 +166,10 @@ func (s *Server) handleHealthz(w http.ResponseWriter, r *http.Request) {
 		status = http.StatusServiceUnavailable
 		dbState = "error"
 	}
+	seriesAdminMode := cfg.SeriesAdminMode
+	if cfg.AdminKey == "" {
+		seriesAdminMode = config.SeriesAdminModeHide
+	}
 	payload := map[string]any{
 		"service":           "komabox",
 		"status":            dbState,
@@ -173,7 +177,8 @@ func (s *Server) handleHealthz(w http.ResponseWriter, r *http.Request) {
 		"storageLimitBytes": cfg.StorageLimitBytes,
 		"defaultSort":       cfg.DefaultSort,
 		"defaultCategory":   cfg.DefaultCategory,
-		"seriesAdminMode":   cfg.SeriesAdminMode,
+		"seriesAdminMode":   seriesAdminMode,
+		"adminEnabled":      cfg.AdminKey != "",
 	}
 	if isAuthorizedForHealthzDetails(cfg, r) {
 		payload["nyaaUrl"] = cfg.NyaaURL
@@ -193,13 +198,7 @@ func isAuthorizedForHealthzDetails(cfg config.Config, r *http.Request) bool {
 }
 
 func (s *Server) isAdminRequest(cfg config.Config, r *http.Request) bool {
-	if cfg.AdminKey == "" && cfg.APIToken == "" {
-		return true
-	}
-	if cfg.AdminKey == "" {
-		return false
-	}
-	return tokensMatch(extractHeaderToken(r), cfg.AdminKey)
+	return cfg.AdminKey != "" && tokensMatch(extractHeaderToken(r), cfg.AdminKey)
 }
 
 func (s *Server) handleBrowse(w http.ResponseWriter, r *http.Request) {
@@ -415,12 +414,8 @@ func (s *Server) withPageStreamAuth(next http.HandlerFunc) http.HandlerFunc {
 func (s *Server) withAdminAuth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		cfg := s.getConfig()
-		if cfg.AdminKey == "" && cfg.APIToken == "" {
-			next(w, r)
-			return
-		}
 		if cfg.AdminKey == "" {
-			writeError(w, http.StatusForbidden, "admin API is disabled because KOMABOX_ADMIN_KEY is unset")
+			writeError(w, http.StatusForbidden, "admin dashboard is disabled (set KOMABOX_ADMIN_KEY to enable)")
 			return
 		}
 		if !tokensMatch(extractHeaderToken(r), cfg.AdminKey) {

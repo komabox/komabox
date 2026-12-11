@@ -184,20 +184,21 @@ func main() {
 			"torrentDir", cfg.TorrentDir,
 			"debridEnabled", debridMgr.Enabled(),
 			"apiAuthEnabled", cfg.APIToken != "" || cfg.AdminKey != "",
-			"adminAuthEnabled", cfg.AdminKey != "",
+			"adminDashboardEnabled", cfg.AdminKey != "",
 		)
+		if cfg.AdminKey == "" {
+			logger.Info("admin dashboard is disabled (KOMABOX_ADMIN_KEY is unset); configure settings via .env or set KOMABOX_ADMIN_KEY to enable /admin")
+		}
 		if cfg.AdminKey == "" && cfg.APIToken == "" {
-			logger.Warn("authentication is disabled (KOMABOX_ADMIN_KEY and KOMABOX_ACCESS_TOKEN are unset); set both before exposing Komabox outside a trusted network")
-		} else if cfg.AdminKey == "" && cfg.APIToken != "" {
-			logger.Warn("KOMABOX_ADMIN_KEY is unset while KOMABOX_ACCESS_TOKEN is set; /admin/api/* is disabled until KOMABOX_ADMIN_KEY is configured")
+			logger.Warn("client API authentication is disabled (KOMABOX_ACCESS_TOKEN is unset); set KOMABOX_ACCESS_TOKEN before exposing Komabox outside a trusted network")
 		} else if cfg.AdminKey != "" && cfg.APIToken == "" {
 			logger.Info("KOMABOX_ACCESS_TOKEN is unset; /api/v1/* requires KOMABOX_ADMIN_KEY")
 		}
 		if cfg.AdminKey != "" && len(cfg.AdminKey) < 32 {
-			logger.Warn("KOMABOX_ADMIN_KEY is shorter than 32 characters; consider using a stronger secret (e.g. openssl rand -hex 32)")
+			logger.Warn("KOMABOX_ADMIN_KEY is shorter than 32 characters; consider using a stronger secret (e.g. openssl rand -hex 16)")
 		}
 		if cfg.APIToken != "" && len(cfg.APIToken) < 32 {
-			logger.Warn("KOMABOX_ACCESS_TOKEN is shorter than 32 characters; consider using a stronger secret (e.g. openssl rand -hex 32)")
+			logger.Warn("KOMABOX_ACCESS_TOKEN is shorter than 32 characters; consider using a stronger secret (e.g. openssl rand -hex 16)")
 		}
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- err

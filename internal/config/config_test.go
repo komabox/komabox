@@ -233,3 +233,67 @@ func TestSetupCompletedDefaultsAndMigration(t *testing.T) {
 		t.Fatalf("expected explicit setup_completed=false to override nyaa_url detection")
 	}
 }
+
+func TestLoadHeadlessEnvSettingsAndDashboardPrecedence(t *testing.T) {
+	t.Setenv("KOMABOX_NYAA_URL", "https://env-mirror.example.test/")
+	t.Setenv("KOMABOX_TORBOX_API_KEY", "env-tb-key")
+	t.Setenv("KOMABOX_REALDEBRID_API_KEY", "env-rd-key")
+	t.Setenv("KOMABOX_DEBRID_ORDER", "realdebrid,torbox")
+	t.Setenv("KOMABOX_DEFAULT_UNCACHED_POLICY", "debrid")
+	t.Setenv("KOMABOX_DEFAULT_SORT", "latest")
+	t.Setenv("KOMABOX_DEFAULT_CATEGORY", "3_3")
+	t.Setenv("KOMABOX_HIDE_UNCACHED_TORRENTS", "false")
+	t.Setenv("KOMABOX_DEDUP_VOLUMES", "false")
+	t.Setenv("KOMABOX_HIDE_CHAPTERS", "false")
+	t.Setenv("KOMABOX_DELETE_UNCACHED_PROBE", "false")
+	t.Setenv("KOMABOX_SERIES_ADMIN_MODE", "hide")
+	t.Setenv("KOMABOX_STORAGE_LIMIT_BYTES", "10GiB")
+	t.Setenv("KOMABOX_DEBRID_CACHE_LIMIT_BYTES", "2GB")
+	t.Setenv("KOMABOX_P2P_SEED_RATIO", "2.5")
+	t.Setenv("KOMABOX_P2P_SEED_MAX_DURATION_SEC", "7200")
+	t.Setenv("KOMABOX_P2P_MAX_UPLOAD_BPS", "5MB")
+	t.Setenv("KOMABOX_P2P_MAX_DOWNLOAD_BPS", "20MiB")
+
+	cfg := Load()
+	if cfg.NyaaURL != "https://env-mirror.example.test" || !cfg.SetupCompleted {
+		t.Fatalf("expected env NyaaURL & SetupCompleted=true, got nyaa=%q setup=%v", cfg.NyaaURL, cfg.SetupCompleted)
+	}
+	if len(cfg.DebridServices) != 2 || cfg.DebridServices[0].ID != "realdebrid" || cfg.DebridServices[1].ID != "torbox" {
+		t.Fatalf("unexpected env DebridServices order: %+v", cfg.DebridServices)
+	}
+	if cfg.DebridServices[0].Credentials["apiKey"] != "env-rd-key" || cfg.ActiveTorBoxAPIKey() != "env-tb-key" {
+		t.Fatalf("unexpected env debrid credentials: %+v", cfg.DebridServices)
+	}
+	if cfg.DefaultUncachedPolicy != UncachedPolicyDebrid || cfg.DefaultSort != SortLatest || cfg.DefaultCategory != CategoryRaw {
+		t.Fatalf("unexpected catalog defaults: %+v", cfg)
+	}
+	if cfg.HideUncachedTorrents || cfg.DedupVolumes || cfg.HideChapters || cfg.DeleteUncachedProbe {
+		t.Fatalf("expected bool env overrides to be false: %+v", cfg)
+	}
+	if cfg.SeriesAdminMode != SeriesAdminModeHide {
+		t.Fatalf("expected SeriesAdminMode hide, got %q", cfg.SeriesAdminMode)
+	}
+	if cfg.StorageLimitBytes != 10*1024*1024*1024 || cfg.DebridCacheLimitBytes != 2*1000*1000*1000 {
+		t.Fatalf("unexpected parsed byte sizes: storage=%d debrid=%d", cfg.StorageLimitBytes, cfg.DebridCacheLimitBytes)
+	}
+	if cfg.P2PSeedRatio != 2.5 || cfg.P2PSeedMaxDuration != 2*time.Hour ||
+		cfg.P2PMaxUploadBps != 5*1000*1000 || cfg.P2PMaxDownloadBps != 20*1024*1024 {
+		t.Fatalf("unexpected P2P env limits: %+v", cfg)
+	}
+
+	// Dashboard SQLite settings take precedence over .env values.
+	merged := cfg.ApplySettings(map[string]json.RawMessage{
+		"nyaa_url":                json.RawMessage(`"https://dashboard-mirror.example.test"`),
+		"default_uncached_policy": json.RawMessage(`"hide"`),
+		"storage_limit_bytes":     json.RawMessage(`123456`),
+	})
+	if merged.NyaaURL != "https://dashboard-mirror.example.test" ||
+		merged.DefaultUncachedPolicy != UncachedPolicyHide ||
+		merged.StorageLimitBytes != 123456 {
+		t.Fatalf("expected dashboard overrides to take precedence over .env, got %+v", merged)
+	}
+	// Unchanged .env settings remain intact.
+	if len(merged.DebridServices) != 2 || merged.P2PSeedRatio != 2.5 {
+		t.Fatalf("expected untouched .env settings to persist after partial ApplySettings: %+v", merged)
+	}
+}

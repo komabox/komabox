@@ -139,13 +139,14 @@ func TestAdminStartDownloadFollowsServerPolicy(t *testing.T) {
 		}),
 	}
 
-	router := NewRouterWithDeps(Dependencies{
+	cfg.AdminKey = testAdminKey
+	router := withTestAdmin(NewRouterWithDeps(Dependencies{
 		Config:     cfg,
 		Store:      st,
 		P2P:        p2pMgr,
 		Debrid:     debMgr,
 		HTTPClient: httpClient,
-	})
+	}))
 
 	// 1. Cached on Debrid -> downloads directly from Debrid via releaseToken.
 	tok, err := catalog.EncodeReleaseToken(catalog.ReleaseTokenPayload{
@@ -207,13 +208,13 @@ func TestAdminStartDownloadFollowsServerPolicy(t *testing.T) {
 	// 3. Uncached on Debrid with policy=hide -> rejected with 400.
 	cfgHide := cfg
 	cfgHide.DefaultUncachedPolicy = config.UncachedPolicyHide
-	routerHide := NewRouterWithDeps(Dependencies{
+	routerHide := withTestAdmin(NewRouterWithDeps(Dependencies{
 		Config:     cfgHide,
 		Store:      st,
 		P2P:        p2pMgr,
 		Debrid:     debMgr,
 		HTTPClient: httpClient,
-	})
+	}))
 	req3 := httptest.NewRequest(http.MethodPost, "/admin/api/downloads", bytes.NewBufferString(`{"infoHash":"`+uncachedHash+`","allFiles":true}`))
 	rec3 := httptest.NewRecorder()
 	routerHide.ServeHTTP(rec3, req3)

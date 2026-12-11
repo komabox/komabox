@@ -44,7 +44,7 @@ const navLinkClass = ({ isActive }: { isActive: boolean }) =>
   }`;
 
 export function Layout() {
-  const { overview, overviewUpdatedAt, overviewError, authRequired, authRevision, openTokenModal } = useApp();
+  const { overview, overviewUpdatedAt, overviewError, authRequired, adminDisabled, authRevision, openTokenModal } = useApp();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [buildInfo, setBuildInfo] = useState<{ version?: string; commit?: string } | null>(null);
@@ -201,6 +201,29 @@ export function Layout() {
       </div>
     </div>
   );
+
+  if (adminDisabled) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-neutral-950 p-4 text-neutral-100">
+        <div className="w-full max-w-md space-y-3 rounded-xl border border-neutral-800 bg-neutral-900/90 p-6 shadow-2xl">
+          <div className="flex items-center gap-3">
+            <img src="/favicon.svg" alt="Komabox" className="h-8 w-8 shrink-0" />
+            <div>
+              <h1 className="text-base font-semibold text-neutral-100">Admin Dashboard Disabled</h1>
+              <p className="text-xs text-neutral-400">Running in headless .env mode</p>
+            </div>
+          </div>
+          <p className="text-xs leading-relaxed text-neutral-300">
+            The Web Admin Dashboard and <code className="text-brand-300">/admin/api/*</code> are
+            disabled because <code className="text-brand-300">KOMABOX_ADMIN_KEY</code> is blank.
+            You can configure all settings directly in <code className="text-brand-300">.env</code>,
+            or set <code className="text-brand-300">KOMABOX_ADMIN_KEY</code> and restart Komabox
+            to enable the dashboard.
+          </p>
+        </div>
+      </div>
+    );
+  }
 
   if (overview && overview.setupCompleted === false && !isReaderRoute && !isSeriesRoute) {
     return <Navigate to="/admin/setup" replace />;

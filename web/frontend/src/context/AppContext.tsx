@@ -24,6 +24,7 @@ interface AppContextValue {
   saveToken: (next: string) => Promise<boolean>;
   openTokenModal: () => void;
   authRequired: boolean;
+  adminDisabled: boolean;
   overview: AdminOverview | null;
   overviewUpdatedAt: number;
   overviewError: string | null;
@@ -40,6 +41,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [tokenModalOpen, setTokenModalOpen] = useState(false);
   const [tokenDraft, setTokenDraft] = useState("");
   const [authRequired, setAuthRequired] = useState(false);
+  const [adminDisabled, setAdminDisabled] = useState(false);
   const [overview, setOverview] = useState<AdminOverview | null>(null);
   const [overviewUpdatedAt, setOverviewUpdatedAt] = useState<number>(() => Date.now());
   const [overviewError, setOverviewError] = useState<string | null>(null);
@@ -71,12 +73,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setOverviewUpdatedAt(Date.now());
       setOverviewError(null);
       setAuthRequired(false);
+      setAdminDisabled(false);
       return true;
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Failed to connect";
       setOverview(null);
       setOverviewError(msg);
-      if (err instanceof ApiError && err.status === 401) {
+      if (err instanceof ApiError && err.status === 403) {
+        setAdminDisabled(true);
+        setAuthRequired(false);
+        setTokenModalOpen(false);
+      } else if (err instanceof ApiError && err.status === 401) {
+        setAdminDisabled(false);
         setAuthRequired(true);
       }
       return false;
@@ -121,11 +129,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     void refreshOverview();
+    if (adminDisabled) return;
     const id = window.setInterval(() => {
       void refreshOverview();
     }, 15000);
     return () => window.clearInterval(id);
-  }, [refreshOverview]);
+  }, [refreshOverview, adminDisabled]);
 
   const closeConfirm = useCallback(
     (result: boolean) => {
@@ -183,6 +192,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         saveToken,
         openTokenModal,
         authRequired,
+        adminDisabled,
         overview,
         overviewUpdatedAt,
         overviewError,
@@ -232,12 +242,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             className="w-full max-w-md rounded-xl border border-neutral-700 bg-neutral-900 p-5 shadow-2xl motion-safe:animate-dialog-panel"
           >
             <h3 className="text-base font-semibold text-neutral-100">
-              {authRequired ? "Admin Authentication Required" : "Admin / Access Token"}
+              {authRequired ? "Admin Authentication Required" : "Admin Key"}
             </h3>
             <p className="mt-1 text-xs text-neutral-400">
-              Enter your <code className="text-brand-300">KOMABOX_ADMIN_KEY</code> (or{" "}
-              <code className="text-brand-300">KOMABOX_ACCESS_TOKEN</code> if no admin key is set;
-              leave blank to clear).
+              Enter your <code className="text-brand-300">KOMABOX_ADMIN_KEY</code> to unlock the
+              admin dashboard (leave blank to clear).
             </p>
             <input
               type="password"

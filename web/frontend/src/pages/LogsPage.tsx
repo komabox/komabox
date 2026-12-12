@@ -865,7 +865,7 @@ export function LogsPage() {
                             toggleRow(entry.id);
                           }
                         }}
-                        className="flex cursor-pointer items-start gap-2 px-3 py-1.5 hover:bg-neutral-900/75"
+                        className="flex cursor-pointer flex-wrap items-start gap-x-2 gap-y-1 px-3 py-1.5 hover:bg-neutral-900/75 sm:flex-nowrap"
                       >
                         <span className="mt-0.5 shrink-0 text-neutral-600">
                           {isExpanded ? (
@@ -917,7 +917,7 @@ export function LogsPage() {
                         )}
 
                         <div
-                          className={`min-w-0 flex-1 leading-5 ${
+                          className={`w-full min-w-0 pl-5 leading-5 sm:w-auto sm:flex-1 sm:pl-0 ${
                             showWrapped ? "whitespace-normal break-words" : "truncate"
                           }`}
                         >
@@ -956,7 +956,7 @@ export function LogsPage() {
                       </div>
 
                       {isExpanded && (
-                        <div className="border-t border-neutral-800/70 bg-neutral-900/60 px-9 py-3 space-y-2.5">
+                        <div className="border-t border-neutral-800/70 bg-neutral-900/60 px-4 py-3 space-y-2.5 sm:px-9">
                           <div className="flex flex-wrap items-center justify-between gap-2 font-sans text-[11px]">
                             <div className="flex flex-wrap items-center gap-2 text-neutral-400">
                               <span>

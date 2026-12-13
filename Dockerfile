@@ -2,7 +2,7 @@ FROM node:24-bookworm-slim AS web-builder
 
 WORKDIR /web/frontend
 RUN npm install -g pnpm
-COPY web/frontend/package.json web/frontend/pnpm-lock.yaml ./
+COPY web/frontend/package.json web/frontend/pnpm-lock.yaml web/frontend/pnpm-workspace.yaml ./
 RUN pnpm install --frozen-lockfile
 COPY web/frontend/ ./
 RUN pnpm run build

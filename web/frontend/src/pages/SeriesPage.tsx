@@ -13,6 +13,7 @@ import {
 import { groupReleasesByTorrent, type TorrentSortBy } from "../components/TorrentGroupsList";
 import { useApp } from "../context/AppContext";
 import { apiJSON, DEFAULT_PAGE_CACHE_TTL_MS, peekCachedJSON } from "../lib/api";
+import { fmtReleaseChapterLabel } from "../lib/format";
 import type { ReleaseItem, ReleasesResponse, SeriesDetail } from "../types/api";
 
 export function SeriesPage() {
@@ -185,9 +186,13 @@ export function SeriesPage() {
     const qs = new URLSearchParams();
     if (uncached) qs.set("uncached", uncached);
     if (decodedId) qs.set("series", decodedId);
+    if (category) qs.set("category", category);
+    // Match the file list the reader was opened from: the Files tab uses the
+    // filtered default, while "Show all files" and the torrents view use all.
+    if (viewMode === "torrents" || showAllFiles) qs.set("view", "all");
     const s = qs.toString();
     return s ? `?${s}` : "";
-  }, [uncached, decodedId]);
+  }, [uncached, decodedId, category, viewMode, showAllFiles]);
 
   return (
     <div className="space-y-5">
@@ -309,6 +314,8 @@ export function SeriesPage() {
                 state={{
                   backTo: `${location.pathname}${location.search}`,
                   browseFrom: backTo,
+                  chapterLabel: fmtReleaseChapterLabel(r),
+                  seriesTitle: detail?.title,
                 }}
                 className="inline-flex items-center gap-1.5 rounded-lg bg-brand-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-brand-500"
               >

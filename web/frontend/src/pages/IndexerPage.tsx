@@ -21,7 +21,7 @@ import {
 } from "lucide-react";
 import { useApp } from "../context/AppContext";
 import { apiJSON, DEFAULT_PAGE_CACHE_TTL_MS, fetchHealthz, peekCachedJSON } from "../lib/api";
-import { ANILIST_LOGO_URL, fmtBytes, fmtCatalogSource, fmtCategory, fmtDate, isSafeHttpUrl } from "../lib/format";
+import { ANILIST_LOGO_URL, fmtBytes, fmtCatalogSource, fmtCategory, fmtDate, fmtReleaseChapterLabel, isSafeHttpUrl } from "../lib/format";
 import type {
   HealthzResponse,
   IndexerImportResult,
@@ -661,6 +661,7 @@ export function IndexerPage() {
                   {firstRelease && (
                     <Link
                       to={`/admin/reader/${encodeURIComponent(firstRelease.releaseToken)}?series=${encodeURIComponent(item.seriesId)}`}
+                      state={{ chapterLabel: fmtReleaseChapterLabel(firstRelease) }}
                       className="inline-flex items-center gap-1.5 rounded-lg bg-brand-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-brand-500"
                     >
                       <BookOpen className="h-3.5 w-3.5" />

@@ -5,6 +5,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import "./index.css";
+import "@erid3/komabox-reader/styles.css";
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

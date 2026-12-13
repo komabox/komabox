@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { getStoredAccessToken } from "./api";
+import type { ReleaseItem } from "../types/api";
 
 export function fmtBytes(n?: number): string {
   if (!n || n <= 0) return "0 B";
@@ -17,6 +18,24 @@ export function fmtBytes(n?: number): string {
 
 export function fmtRate(bps?: number): string {
   return `${fmtBytes(bps)}/s`;
+}
+
+/**
+ * Reader-facing chapter label: "Vol. 2 · Ch. 5" from numeric metadata, falling
+ * back to the raw volume/chapter strings, then the release title. Client
+ * extensions show the title; the web reader needs a short label.
+ */
+export function fmtReleaseChapterLabel(
+  release: Pick<ReleaseItem, "title" | "volume" | "chapter" | "volumeNumber" | "chapterNumber">,
+): string {
+  const volume =
+    release.volumeNumber > 0 ? String(release.volumeNumber) : (release.volume || "").trim();
+  const chapter =
+    release.chapterNumber >= 0 ? String(release.chapterNumber) : (release.chapter || "").trim();
+  const parts: string[] = [];
+  if (volume) parts.push(`Vol. ${volume}`);
+  if (chapter) parts.push(`Ch. ${chapter}`);
+  return parts.join(" · ") || release.title || "Chapter";
 }
 
 export function fmtDate(unixSec?: number): string {

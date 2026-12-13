@@ -8,6 +8,9 @@ importers:
 
   .:
     dependencies:
+      '@erid3/komabox-reader':
+        specifier: ^0.2.0
+        version: 0.2.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       lucide-react:
         specifier: ^1.88.0
         version: 1.88.0(@types/react@19.3.3)(react@19.3.1)
@@ -44,6 +47,13 @@ importers:
         version: 8.4.1(jiti@2.7.0)
 
 packages:
+
+  '@erid3/komabox-reader@0.2.0':
+    resolution: {integrity: sha512-u7bbuQavQ7H/UeYKFuoHB0fDzzuPyopTsb2jM+DJvjZ/cIl4zY3jMq6GNzbj+E8ecvQAneF/89zjOWDdOTZYAQ==}
+    engines: {node: '>=22.18.0'}
+    peerDependencies:
+      react: '>=19'
+      react-dom: '>=19'
 
   '@jridgewell/gen-mapping@0.3.13':
     resolution: {integrity: sha512-2kkt/7niJ6MgEPxF0bYdQ6etZaA+fQvDcLKckhy1yIQOzaoKjBBjSj63/aLVjYE3qhRt5dvM+uUyfCg6UKCBbA==}
@@ -653,6 +663,11 @@ packages:
         optional: true
 
 snapshots:
+
+  '@erid3/komabox-reader@0.2.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
+    dependencies:
+      react: 19.3.1
+      react-dom: 19.3.1(react@19.3.1)
 
   '@jridgewell/gen-mapping@0.3.13':
     dependencies:

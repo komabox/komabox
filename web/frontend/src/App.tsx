@@ -1,7 +1,7 @@
 // Copyright 2026 The Komabox Authors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
+import { BrowserRouter, Navigate, Route, Routes, useParams } from "react-router-dom";
 import { Layout } from "./components/Layout";
 import { AppProvider } from "./context/AppContext";
 import { BrowsePage } from "./pages/BrowsePage";
@@ -19,6 +19,11 @@ import { SettingsPage } from "./pages/SettingsPage";
 import { SetupPage } from "./pages/SetupPage";
 import { StoragePage } from "./pages/StoragePage";
 
+function ReaderRoute() {
+  const { releaseToken = "" } = useParams<{ releaseToken: string }>();
+  return <ReaderPage key={releaseToken} />;
+}
+
 function AdminRoutes() {
   return (
     <AppProvider>
@@ -30,7 +35,7 @@ function AdminRoutes() {
           <Route path="browse" element={<BrowsePage />} />
           <Route path="indexer" element={<IndexerPage />} />
           <Route path="series/:seriesId" element={<SeriesPage />} />
-          <Route path="reader/:releaseToken" element={<ReaderPage />} />
+          <Route path="reader/:releaseToken" element={<ReaderRoute />} />
           <Route path="explorer" element={<ExplorerPage />} />
           <Route path="logs" element={<LogsPage />} />
           <Route path="mappings" element={<MappingsPage />} />

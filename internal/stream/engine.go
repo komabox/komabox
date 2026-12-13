@@ -379,18 +379,21 @@ func (e *Engine) resolveArchive(ctx context.Context, releaseToken, uncachedOverr
 					arc, openErr := e.openDebridURL(ctx, payload.InfoHash, filePath, res.URL)
 					if openErr != nil {
 						logger.WarnContext(ctx, "failed to open debrid archive", "title", displayTitle, "provider", providerName, "infoHash", payload.InfoHash, "err", openErr)
-						return resolvedArchive{}, openErr
+						if policy == config.UncachedPolicyDebrid {
+							return resolvedArchive{}, openErr
+						}
+					} else {
+						logger.InfoContext(ctx, "stream resolved via debrid", "title", displayTitle, "provider", providerName, "infoHash", payload.InfoHash, "fileIndex", payload.FileIndex)
+						e.archives.Put(canonicalToken, arc)
+						return resolvedArchive{
+							arc:            arc,
+							canonicalToken: canonicalToken,
+							payload:        payload,
+							hasNonce:       hasNonce,
+							provider:       providerName,
+							displayTitle:   displayTitle,
+						}, nil
 					}
-					logger.InfoContext(ctx, "stream resolved via debrid", "title", displayTitle, "provider", providerName, "infoHash", payload.InfoHash, "fileIndex", payload.FileIndex)
-					e.archives.Put(canonicalToken, arc)
-					return resolvedArchive{
-						arc:            arc,
-						canonicalToken: canonicalToken,
-						payload:        payload,
-						hasNonce:       hasNonce,
-						provider:       providerName,
-						displayTitle:   displayTitle,
-					}, nil
 				}
 			}
 		}
@@ -479,5 +482,7 @@ func (e *Engine) openDebridURL(ctx context.Context, infoHash, filePath, cdnURL s
 		}
 		return archive.OpenRAR(dst)
 	}
-	return archive.OpenRemoteZIP(context.Background(), e.http, cdnURL)
+	// The range reader keeps its context for every later page read, so this must not be
+	// tied to the current request's lifetime.
+	return archive.OpenRemoteArchive(context.Background(), e.http, cdnURL, path.Base(strings.ReplaceAll(filePath, "\\", "/")))
 }

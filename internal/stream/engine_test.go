@@ -50,6 +50,173 @@ func buildZIPBytes(t *testing.T, entries map[string][]byte) []byte {
 	return buf.Bytes()
 }
 
+func buildStoredZIPBytes(t *testing.T, entries map[string][]byte) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for name, data := range entries {
+		w, err := zw.CreateHeader(&zip.FileHeader{Name: name, Method: zip.Store})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write(data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+// rangeCDNClient serves raw archive bytes over HTTP Range requests.
+func rangeCDNClient(raw []byte) *http.Client {
+	return &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			if r.Method == http.MethodHead {
+				return &http.Response{
+					StatusCode:    http.StatusOK,
+					ContentLength: int64(len(raw)),
+					Header:        http.Header{"Accept-Ranges": []string{"bytes"}},
+					Body:          io.NopCloser(bytes.NewReader(nil)),
+				}, nil
+			}
+			rng := strings.TrimPrefix(r.Header.Get("Range"), "bytes=")
+			parts := strings.SplitN(rng, "-", 2)
+			if len(parts) != 2 {
+				return &http.Response{StatusCode: http.StatusBadRequest, Body: io.NopCloser(bytes.NewReader(nil))}, nil
+			}
+			start, _ := strconv.Atoi(parts[0])
+			end, _ := strconv.Atoi(parts[1])
+			if end >= len(raw) {
+				end = len(raw) - 1
+			}
+			slice := raw[start : end+1]
+			return &http.Response{
+				StatusCode:    http.StatusPartialContent,
+				ContentLength: int64(len(slice)),
+				Header: http.Header{
+					"Content-Range": []string{fmt.Sprintf("bytes %d-%d/%d", start, end, len(raw))},
+				},
+				Body: io.NopCloser(bytes.NewReader(slice)),
+			}, nil
+		}),
+	}
+}
+
+func TestStreamEngineDebridNestedBundleServesRequestedChapter(t *testing.T) {
+	tmp := t.TempDir()
+	st, err := store.Open(filepath.Join(tmp, "nested.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	chapterOne := buildZIPBytes(t, map[string][]byte{"001.jpg": []byte("c001-page")})
+	chapterTwo := buildZIPBytes(t, map[string][]byte{"001.jpg": []byte("c002-page")})
+	bundle := buildStoredZIPBytes(t, map[string][]byte{
+		"Sample Series (2026) (Digital)/Sample Series c001 (2026) (Digital).cbz": chapterOne,
+		"Sample Series (2026) (Digital)/Sample Series c002 (2026) (Digital).cbz": chapterTwo,
+	})
+
+	cfg := config.Load()
+	cfg.DataDir = filepath.Join(tmp, "data")
+	cfg.TorrentDir = filepath.Join(tmp, "torrents")
+
+	hash := "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	if err := st.UpsertTorrents(context.Background(), []store.TorrentRecord{{
+		InfoHash: hash,
+		NyaaID:   902,
+		Title:    "Sample Series (2026) (Digital)",
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ReplaceTorrentFiles(context.Background(), hash, []store.TorrentFileRecord{
+		{InfoHash: hash, FileIndex: 0, Path: "Sample Series (2026) (Digital)/Sample Series c001 (2026) (Digital).cbz", Size: int64(len(chapterOne)), IsArchive: true},
+		{InfoHash: hash, FileIndex: 1, Path: "Sample Series (2026) (Digital)/Sample Series c002 (2026) (Digital).cbz", Size: int64(len(chapterTwo)), IsArchive: true},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	debClient := &stubStreamDebridClient{
+		cached: map[string]debrid.CachedTorrent{hash: {Hash: hash, Name: "Sample Series (2026) (Digital)"}},
+		cdnURL: "https://cdn.example.test/bundle.zip",
+	}
+
+	eng := NewEngine(cfg, st, debrid.NewManager(debClient, st), nil, rangeCDNClient(bundle))
+	eng.graceWindow = 100 * time.Millisecond
+	defer eng.Close()
+
+	tok, _ := catalog.EncodeReleaseToken(catalog.ReleaseTokenPayload{
+		InfoHash:  hash,
+		FileIndex: 1,
+		Torrent:   "Sample Series {2026} {Digital}",
+	})
+	res, err := eng.GetPages(context.Background(), tok, "p2p")
+	if err != nil || !res.Ready || res.PageCount != 1 {
+		t.Fatalf("expected nested chapter to resolve, got %+v err=%v", res, err)
+	}
+	rc, _, _, isPlaceholder, err := eng.OpenPage(context.Background(), tok, 0, "p2p")
+	if err != nil || isPlaceholder {
+		t.Fatalf("unexpected OpenPage result: placeholder=%v err=%v", isPlaceholder, err)
+	}
+	body, _ := io.ReadAll(rc)
+	_ = rc.Close()
+	if string(body) != "c002-page" {
+		t.Fatalf("expected c002 page body, got %q", body)
+	}
+}
+
+func TestStreamEngineFallsBackToP2PWhenDebridArchiveIsUnreadable(t *testing.T) {
+	tmp := t.TempDir()
+	st, err := store.Open(filepath.Join(tmp, "unreadable.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	cfg := config.Load()
+	cfg.DataDir = filepath.Join(tmp, "data")
+	cfg.TorrentDir = filepath.Join(tmp, "torrents")
+	cfg.DefaultUncachedPolicy = config.UncachedPolicyP2P
+
+	bundle := buildZIPBytes(t, map[string][]byte{"readme.txt": []byte("no pages here")})
+	hash := "cccccccccccccccccccccccccccccccccccccccc"
+	debClient := &stubStreamDebridClient{
+		cached: map[string]debrid.CachedTorrent{hash: {Hash: hash, Name: "Sample Series"}},
+		cdnURL: "https://cdn.example.test/bundle.zip",
+	}
+
+	p2pMgr, err := p2p.NewManager(cfg, st, p2p.Options{DisableNetwork: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p2pMgr.Close()
+
+	eng := NewEngine(cfg, st, debrid.NewManager(debClient, st), p2pMgr, rangeCDNClient(bundle))
+	eng.graceWindow = 50 * time.Millisecond
+	defer eng.Close()
+
+	tok, _ := catalog.EncodeReleaseToken(catalog.ReleaseTokenPayload{
+		InfoHash:  hash,
+		FileIndex: 0,
+		Torrent:   "Sample Series c001.cbz",
+	})
+
+	res, err := eng.GetPages(context.Background(), tok, "p2p")
+	if err != nil {
+		t.Fatalf("expected P2P placeholder fallback instead of a debrid error, got %v", err)
+	}
+	if !res.IsPlaceholder || res.Ready {
+		t.Fatalf("expected placeholder pages after unreadable debrid archive, got %+v", res)
+	}
+
+	// A debrid-only policy has no P2P escape hatch, so the archive error must surface.
+	if _, err := eng.GetPages(context.Background(), tok, "debrid"); err == nil || !strings.Contains(err.Error(), "no readable image pages") {
+		t.Fatalf("expected debrid-only policy to surface the archive error, got %v", err)
+	}
+}
+
 func TestStreamEngineDebridRangeAndP2PPlaceholder(t *testing.T) {
 	tmp := t.TempDir()
 	st, err := store.Open(filepath.Join(tmp, "stream.db"))

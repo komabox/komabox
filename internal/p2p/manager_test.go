@@ -568,6 +568,106 @@ func TestCheckReleaseAvailabilityRejectsWrongSize(t *testing.T) {
 	}
 }
 
+func TestCheckReleaseAvailabilityRecoversCompletedPartialDownload(t *testing.T) {
+	tmp := t.TempDir()
+	torrentDir := filepath.Join(tmp, "torrents")
+	st, err := store.Open(filepath.Join(tmp, "p2p-partial.db"))
+	if err != nil {
+		t.Fatalf("Open store failed: %v", err)
+	}
+	defer st.Close()
+
+	cfg := config.Load()
+	cfg.TorrentDir = torrentDir
+	cfg.DataDir = filepath.Join(tmp, "data")
+	mgr, err := NewManager(cfg, st, Options{DisableNetwork: true})
+	if err != nil {
+		t.Fatalf("NewManager failed: %v", err)
+	}
+	defer mgr.Close()
+
+	ctx := context.Background()
+	infoHash := "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+	batchDir := filepath.Join(torrentDir, "Sample Batch")
+	if err := os.MkdirAll(batchDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// Interrupted debrid downloads: every byte was written but the process died
+	// before the ".part" rename. Only chapter 0 was ever a selected file.
+	selected := filepath.Join(batchDir, "Sample Chapter c001.cbz")
+	selectedPart := selected + ".part"
+	writeSampleCBZ(t, selectedPart)
+	selectedInfo, err := os.Stat(selectedPart)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	unselected := filepath.Join(batchDir, "Sample Chapter c002.cbz")
+	unselectedPart := unselected + ".part"
+	writeSampleCBZ(t, unselectedPart)
+	unselectedInfo, err := os.Stat(unselectedPart)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// A truncated partial must never be promoted.
+	truncated := filepath.Join(batchDir, "Sample Chapter c003.cbz")
+	if err := os.WriteFile(truncated+".part", []byte("short"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	_ = st.UpsertTorrents(ctx, []store.TorrentRecord{{
+		InfoHash: infoHash,
+		NyaaID:   44,
+		Title:    "Sample Batch",
+		Size:     selectedInfo.Size() + unselectedInfo.Size() + 4096,
+	}})
+	_ = st.ReplaceTorrentFiles(ctx, infoHash, []store.TorrentFileRecord{
+		{InfoHash: infoHash, FileIndex: 0, Path: "Sample Batch/Sample Chapter c001.cbz", Size: selectedInfo.Size(), IsArchive: true},
+		{InfoHash: infoHash, FileIndex: 1, Path: "Sample Batch/Sample Chapter c002.cbz", Size: unselectedInfo.Size(), IsArchive: true},
+		{InfoHash: infoHash, FileIndex: 2, Path: "Sample Batch/Sample Chapter c003.cbz", Size: 4096, IsArchive: true},
+	})
+	_ = st.UpsertP2PTorrent(ctx, store.P2PTorrentRecord{
+		InfoHash:      infoHash,
+		State:         "completed",
+		StoragePath:   batchDir,
+		SelectedFiles: []int{0},
+		BytesDone:     selectedInfo.Size(),
+		LastAccessed:  10,
+	})
+
+	if state := mgr.CheckReleaseAvailability(ctx, infoHash, 1, ""); state.Availability != catalog.AvailLocal {
+		t.Fatalf("expected completed partial of an unselected chapter to report local, got %+v", state)
+	}
+	if _, err := os.Stat(unselected); err != nil {
+		t.Fatalf("expected completed partial to be finalized at %s: %v", unselected, err)
+	}
+	if _, err := os.Stat(unselectedPart); !os.IsNotExist(err) {
+		t.Fatalf("expected .part sidecar to be renamed away, err=%v", err)
+	}
+
+	arc, ok := mgr.TryOpenLocalRelease(ctx, infoHash, 1, "")
+	if !ok || arc == nil || arc.PageCount() != 1 {
+		t.Fatalf("expected recovered chapter to open from local storage, ok=%v arc=%v", ok, arc)
+	}
+	_ = arc.Close()
+
+	if state := mgr.CheckReleaseAvailability(ctx, infoHash, 0, ""); state.Availability != catalog.AvailLocal {
+		t.Fatalf("expected selected chapter partial to report local, got %+v", state)
+	}
+	if _, err := os.Stat(selected); err != nil {
+		t.Fatalf("expected selected chapter partial to be finalized too: %v", err)
+	}
+
+	if state := mgr.CheckReleaseAvailability(ctx, infoHash, 2, ""); state.Availability == catalog.AvailLocal {
+		t.Fatalf("expected truncated partial to stay unavailable, got %+v", state)
+	}
+	if _, err := os.Stat(truncated + ".part"); err != nil {
+		t.Fatalf("expected truncated partial to be left untouched: %v", err)
+	}
+}
+
 func TestRemovePinnedTorrentDeletesManagedFiles(t *testing.T) {
 	tmp := t.TempDir()
 	torrentDir := filepath.Join(tmp, "torrents")

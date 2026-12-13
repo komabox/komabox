@@ -1549,6 +1549,14 @@ func (m *Manager) CheckReleaseAvailability(ctx context.Context, infoHash string,
 					Progress:     prog,
 				}
 			}
+			// Not tracked as selected/complete, but the chapter may already be fully on
+			// disk from an earlier interrupted download: verify it before reporting nothing.
+			if rec != nil && isStoredReleaseLocal(ctx, m.store, baseDir, rec, fileIndex, dirPrefix) {
+				return catalog.LocalReleaseState{
+					Availability: catalog.AvailLocal,
+					Progress:     1,
+				}
+			}
 			return catalog.LocalReleaseState{}
 		}
 	}
@@ -1568,22 +1576,12 @@ func isStoredReleaseLocal(ctx context.Context, st *store.Store, baseDir string, 
 	if rec == nil || strings.TrimSpace(rec.StoragePath) == "" {
 		return false
 	}
-	if len(rec.SelectedFiles) > 0 && dirPrefix == "" && fileIndex >= 0 {
-		selected := false
-		for _, idx := range rec.SelectedFiles {
-			if idx == fileIndex {
-				selected = true
-				break
-			}
-		}
-		if !selected {
-			return false
-		}
-	}
 	if _, err := os.Stat(rec.StoragePath); err != nil {
 		return false
 	}
-	return localKnownPathExists(baseDir, rec.StoragePath, fileIndex, dirPrefix, st, ctx, rec.InfoHash)
+	// Promote completed ".part" leftovers unless this process is still writing them.
+	recoverPartials := !strings.EqualFold(strings.TrimSpace(rec.State), "downloading")
+	return localKnownPathExists(baseDir, rec.StoragePath, fileIndex, dirPrefix, st, ctx, rec.InfoHash, recoverPartials)
 }
 
 func targetFilesExistOnDisk(baseDir string, files []*torrent.File) bool {
@@ -1709,7 +1707,7 @@ func resolveContainedPath(baseDir, target string, allowEqual bool) (string, bool
 	return evalTarget, true
 }
 
-func localKnownPathExists(baseDir, storagePath string, fileIndex int, dirPrefix string, st *store.Store, ctx context.Context, hash string) bool {
+func localKnownPathExists(baseDir, storagePath string, fileIndex int, dirPrefix string, st *store.Store, ctx context.Context, hash string, recoverPartials bool) bool {
 	resolvedStorage, ok := resolveContainedPath(baseDir, storagePath, false)
 	if !ok {
 		return false
@@ -1752,8 +1750,14 @@ func localKnownPathExists(baseDir, storagePath string, fileIndex int, dirPrefix 
 				continue
 			}
 			matched++
+			if recoverPartials {
+				recoverCompletedPartialInRoot(resolvedStorage, rel, f.Size)
+			}
 			targetFile, fileOK := resolveContainedPath(resolvedStorage, filepath.Join(resolvedStorage, filepath.FromSlash(rel)), false)
-			if !fileOK || !fileMatchesSize(targetFile, f.Size) {
+			if !fileOK {
+				return false
+			}
+			if !fileMatchesSize(targetFile, f.Size) {
 				return false
 			}
 		}
@@ -1776,6 +1780,9 @@ func localKnownPathExists(baseDir, storagePath string, fileIndex int, dirPrefix 
 		return false
 	}
 	rel := stripRootPrefix(target.Path, rootName)
+	if recoverPartials {
+		recoverCompletedPartialInRoot(resolvedStorage, rel, target.Size)
+	}
 	targetPath, fileOK := resolveContainedPath(resolvedStorage, filepath.Join(resolvedStorage, filepath.FromSlash(rel)), false)
 	if !fileOK {
 		return false
@@ -1839,6 +1846,31 @@ func fileMatchesSize(p string, expected int64) bool {
 		return st.Size() > 0
 	}
 	return st.Size() == expected
+}
+
+// recoverCompletedPartialInRoot promotes a leftover "<root>/<rel>.part" to
+// "<root>/<rel>" when the partial already holds the complete file. Interrupted
+// debrid downloads leave these behind: every byte was written, but the process
+// exited before the final rename.
+func recoverCompletedPartialInRoot(root, rel string, expected int64) {
+	if root == "" || rel == "" || rel == "." || expected <= 0 {
+		return
+	}
+	final := filepath.Join(root, filepath.FromSlash(rel))
+	if _, err := os.Stat(final); err == nil {
+		return
+	}
+	parent, ok := resolveContainedPath(root, filepath.Dir(final), true)
+	if !ok {
+		return
+	}
+	final = filepath.Join(parent, filepath.Base(final))
+	part := final + ".part"
+	st, err := os.Stat(part)
+	if err != nil || st.IsDir() || st.Size() != expected {
+		return
+	}
+	_ = os.Rename(part, final)
 }
 
 func storageMissing(storagePath, state string, pinned bool) bool {
@@ -2403,7 +2435,7 @@ func waitForFileComplete(ctx context.Context, f *torrent.File) error {
 }
 
 func openFromKnownPath(baseDir, storagePath string, fileIndex int, dirPrefix string, st *store.Store, ctx context.Context, hash string) (archive.PageArchive, bool) {
-	if !localKnownPathExists(baseDir, storagePath, fileIndex, dirPrefix, st, ctx, hash) {
+	if !localKnownPathExists(baseDir, storagePath, fileIndex, dirPrefix, st, ctx, hash, false) {
 		return nil, false
 	}
 	resolvedStorage, ok := resolveContainedPath(baseDir, storagePath, false)

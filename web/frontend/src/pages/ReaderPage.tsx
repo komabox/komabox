@@ -310,6 +310,18 @@ export function ReaderPage() {
     navigate("/admin/browse");
   };
 
+  // Library "book details" action in the reader toolbar: open the manga/series
+  // page, keeping the current file filters.
+  const openBookDetails = useCallback(() => {
+    const seriesId = seriesParam || resolvedSeriesId;
+    if (!seriesId) return;
+    const qs = new URLSearchParams();
+    if (uncached) qs.set("uncached", uncached);
+    if (category) qs.set("category", category);
+    const query = qs.toString();
+    navigate(`/admin/series/${encodeURIComponent(seriesId)}${query ? `?${query}` : ""}`);
+  }, [navigate, seriesParam, resolvedSeriesId, uncached, category]);
+
   return (
     <div className="flex h-[calc(100dvh-1.5rem)] min-h-[520px] flex-col gap-3 sm:h-[calc(100dvh-2.5rem)]">
       {/* Top Bar */}
@@ -380,6 +392,7 @@ export function ReaderPage() {
             pollIntervalMs={2500}
             onPageChange={updatePageParam}
             onChapterRequest={requestChapter}
+            onBook={seriesParam || resolvedSeriesId ? openBookDetails : undefined}
             onNotify={(message, level) => notify(message, level)}
             onError={(error) => notify(error.message, "error")}
           />

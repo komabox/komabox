@@ -13,6 +13,7 @@ secrets/
 # Frontend build outputs & dependencies
 web/frontend/node_modules/
 web/frontend/*.tsbuildinfo
+web/frontend/.env.local
 web/dist/
 
 # Binaries & OS files

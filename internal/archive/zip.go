@@ -12,7 +12,13 @@ import (
 	"math"
 	"os"
 	"path"
+	"strings"
 )
+
+// maxNestedArchiveDepth bounds recursion into archives that contain archives.
+const maxNestedArchiveDepth = 3
+
+var errNoImagePages = errors.New("archive contains no readable image pages")
 
 // ZIPArchive streams image pages from a ZIP/CBZ archive backed by any io.ReaderAt.
 type ZIPArchive struct {
@@ -23,6 +29,13 @@ type ZIPArchive struct {
 
 // OpenZIPReaderAt opens a ZIP/CBZ archive from r of known byte size.
 func OpenZIPReaderAt(r io.ReaderAt, size int64, closer io.Closer) (*ZIPArchive, error) {
+	return openZIPReaderAt(r, size, "", closer, 0)
+}
+
+// openZIPReaderAt opens r as a page archive, descending into a nested stored
+// ZIP/CBZ entry when r holds no image pages of its own (e.g. a debrid provider
+// that bundles every chapter of a release into one server-side zip).
+func openZIPReaderAt(r io.ReaderAt, size int64, preferName string, closer io.Closer, depth int) (*ZIPArchive, error) {
 	if r == nil || size <= 0 {
 		return nil, errors.New("invalid zip reader or size")
 	}
@@ -30,25 +43,93 @@ func OpenZIPReaderAt(r io.ReaderAt, size int64, closer io.Closer) (*ZIPArchive, 
 	if err != nil {
 		return nil, fmt.Errorf("open zip central directory: %w", err)
 	}
+	pages := zipImagePages(zr)
+	if len(pages) > 0 {
+		return &ZIPArchive{
+			reader: zr,
+			pages:  pages,
+			closer: closer,
+		}, nil
+	}
+	if depth >= maxNestedArchiveDepth {
+		return nil, errNoImagePages
+	}
+	entry := nestedArchiveEntry(zr, preferName)
+	if entry == nil {
+		return nil, errNoImagePages
+	}
+	if entry.Method != zip.Store {
+		return nil, fmt.Errorf("nested archive %q is compressed; only stored archives can be streamed in place", entry.Name)
+	}
+	offset, err := entry.DataOffset()
+	if err != nil {
+		return nil, fmt.Errorf("locate nested archive %q: %w", entry.Name, err)
+	}
+	innerSize := int64(entry.UncompressedSize64)
+	return openZIPReaderAt(io.NewSectionReader(r, offset, innerSize), innerSize, preferName, closer, depth+1)
+}
+
+func zipImagePages(zr *zip.Reader) []*zip.File {
 	pages := make([]*zip.File, 0, len(zr.File))
 	for _, f := range zr.File {
-		if f.FileInfo().IsDir() {
-			continue
-		}
-		if !isUsableImageName(f.Name) {
+		if f.FileInfo().IsDir() || !isUsableImageName(f.Name) {
 			continue
 		}
 		pages = append(pages, f)
 	}
 	sortNaturally(pages, func(f *zip.File) string { return f.Name })
-	if len(pages) == 0 {
-		return nil, errors.New("archive contains no readable image pages")
+	return pages
+}
+
+// nestedArchiveEntry picks the nested ZIP/CBZ entry matching preferName, falling
+// back to the only nested archive entry when preferName has no match.
+func nestedArchiveEntry(zr *zip.Reader, preferName string) *zip.File {
+	candidates := make([]*zip.File, 0, 1)
+	for _, f := range zr.File {
+		if f.FileInfo().IsDir() || !isNestedArchiveName(f.Name) {
+			continue
+		}
+		candidates = append(candidates, f)
 	}
-	return &ZIPArchive{
-		reader: zr,
-		pages:  pages,
-		closer: closer,
-	}, nil
+	if len(candidates) == 0 {
+		return nil
+	}
+	if want := archiveBaseName(preferName); want != "" {
+		for _, f := range candidates {
+			if archiveBaseName(f.Name) == want {
+				return f
+			}
+		}
+	}
+	if len(candidates) == 1 {
+		return candidates[0]
+	}
+	return nil
+}
+
+func isNestedArchiveName(p string) bool {
+	norm := strings.ReplaceAll(strings.TrimSpace(p), "\\", "/")
+	if strings.HasPrefix(norm, "__MACOSX/") || strings.Contains(norm, "/__MACOSX/") {
+		return false
+	}
+	base := path.Base(norm)
+	if base == "" || base == "." || strings.HasPrefix(base, ".") {
+		return false
+	}
+	switch path.Ext(strings.ToLower(base)) {
+	case ".cbz", ".zip":
+		return true
+	default:
+		return false
+	}
+}
+
+func archiveBaseName(p string) string {
+	base := strings.ToLower(path.Base(strings.ReplaceAll(strings.TrimSpace(p), "\\", "/")))
+	if base == "." || base == "/" {
+		return ""
+	}
+	return base
 }
 
 // OpenLocalZIP opens a local .cbz or .zip file on disk.

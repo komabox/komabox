@@ -43,6 +43,166 @@ func buildTestZIP(t *testing.T, files map[string][]byte) []byte {
 	return buf.Bytes()
 }
 
+// rangeStubClient serves raw bytes over HTTP Range requests without binding a port.
+func rangeStubClient(raw []byte) *http.Client {
+	return &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			if r.Method == http.MethodHead {
+				return &http.Response{
+					StatusCode:    http.StatusOK,
+					ContentLength: int64(len(raw)),
+					Header:        http.Header{"Accept-Ranges": []string{"bytes"}},
+					Body:          io.NopCloser(bytes.NewReader(nil)),
+				}, nil
+			}
+			rng := strings.TrimPrefix(r.Header.Get("Range"), "bytes=")
+			parts := strings.SplitN(rng, "-", 2)
+			if len(parts) != 2 {
+				return &http.Response{StatusCode: http.StatusBadRequest, Body: io.NopCloser(bytes.NewReader(nil))}, nil
+			}
+			start, _ := strconv.Atoi(parts[0])
+			end, _ := strconv.Atoi(parts[1])
+			if end >= len(raw) {
+				end = len(raw) - 1
+			}
+			slice := raw[start : end+1]
+			return &http.Response{
+				StatusCode:    http.StatusPartialContent,
+				ContentLength: int64(len(slice)),
+				Header: http.Header{
+					"Content-Range": []string{fmt.Sprintf("bytes %d-%d/%d", start, end, len(raw))},
+				},
+				Body: io.NopCloser(bytes.NewReader(slice)),
+			}, nil
+		}),
+	}
+}
+
+// buildStoredZIP builds a ZIP whose entries are stored (uncompressed), mirroring
+// how debrid providers bundle whole chapter files into one server-side zip.
+func buildStoredZIP(t *testing.T, files map[string][]byte) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for name, data := range files {
+		w, err := zw.CreateHeader(&zip.FileHeader{Name: name, Method: zip.Store})
+		if err != nil {
+			t.Fatalf("create stored zip entry %s: %v", name, err)
+		}
+		if _, err := w.Write(data); err != nil {
+			t.Fatalf("write stored zip entry %s: %v", name, err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatalf("close stored zip: %v", err)
+	}
+	return buf.Bytes()
+}
+
+func TestRemoteNestedZIPOpensRequestedChapter(t *testing.T) {
+	chapterOne := buildTestZIP(t, map[string][]byte{
+		"001.jpg": []byte("c001-page-1"),
+	})
+	chapterTwo := buildTestZIP(t, map[string][]byte{
+		"001.jpg": []byte("c002-page-1"),
+		"002.png": []byte("c002-page-2"),
+	})
+	bundle := buildStoredZIP(t, map[string][]byte{
+		"Sample Series (2026) (Digital)/Sample Series c001 (2026) (Digital).cbz": chapterOne,
+		"Sample Series (2026) (Digital)/Sample Series c002 (2026) (Digital).cbz": chapterTwo,
+	})
+
+	arc, err := OpenRemoteArchive(context.Background(), rangeStubClient(bundle), "https://cdn.example.test/bundle.zip", "Sample Series c002 (2026) (Digital).cbz")
+	if err != nil {
+		t.Fatalf("OpenRemoteArchive failed: %v", err)
+	}
+	defer arc.Close()
+
+	if arc.PageCount() != 2 {
+		t.Fatalf("expected 2 pages from nested chapter, got %d", arc.PageCount())
+	}
+	rc, name, ct, err := arc.OpenPage(context.Background(), 1)
+	if err != nil {
+		t.Fatalf("OpenPage(1) failed: %v", err)
+	}
+	data, _ := io.ReadAll(rc)
+	_ = rc.Close()
+	if name != "002.png" || ct != "image/png" || string(data) != "c002-page-2" {
+		t.Fatalf("unexpected nested page: name=%q ct=%q body=%q", name, ct, data)
+	}
+}
+
+func TestRemoteNestedZIPFallsBackToOnlyCandidate(t *testing.T) {
+	chapter := buildTestZIP(t, map[string][]byte{
+		"001.jpg": []byte("only-page"),
+	})
+	bundle := buildStoredZIP(t, map[string][]byte{
+		"Bundle/Bundle.cbz": chapter,
+	})
+
+	arc, err := OpenRemoteArchive(context.Background(), rangeStubClient(bundle), "https://cdn.example.test/bundle.zip", "Some Other Chapter.cbz")
+	if err != nil {
+		t.Fatalf("OpenRemoteArchive failed: %v", err)
+	}
+	defer arc.Close()
+
+	if arc.PageCount() != 1 {
+		t.Fatalf("expected 1 page from the only nested chapter, got %d", arc.PageCount())
+	}
+}
+
+func TestRemoteNestedZIPRejectsUnmatchedBundle(t *testing.T) {
+	bundle := buildStoredZIP(t, map[string][]byte{
+		"Bundle/Bundle c001.cbz": buildTestZIP(t, map[string][]byte{"001.jpg": []byte("one")}),
+		"Bundle/Bundle c002.cbz": buildTestZIP(t, map[string][]byte{"001.jpg": []byte("two")}),
+	})
+
+	_, err := OpenRemoteArchive(context.Background(), rangeStubClient(bundle), "https://cdn.example.test/bundle.zip", "Bundle c009.cbz")
+	if err == nil || !strings.Contains(err.Error(), "no readable image pages") {
+		t.Fatalf("expected no-image-pages error for unmatched multi-chapter bundle, got %v", err)
+	}
+}
+
+func TestRemoteNestedZIPRejectsCompressedEntry(t *testing.T) {
+	bundle := buildTestZIP(t, map[string][]byte{
+		"Bundle/Bundle c001.cbz": buildTestZIP(t, map[string][]byte{"001.jpg": []byte("one")}),
+	})
+
+	_, err := OpenRemoteArchive(context.Background(), rangeStubClient(bundle), "https://cdn.example.test/bundle.zip", "Bundle c001.cbz")
+	if err == nil || !strings.Contains(err.Error(), "compressed") {
+		t.Fatalf("expected compressed-entry error, got %v", err)
+	}
+}
+
+func TestLocalZIPOpensNestedChapter(t *testing.T) {
+	bundle := buildStoredZIP(t, map[string][]byte{
+		"Bundle/Bundle c001.cbz": buildTestZIP(t, map[string][]byte{"001.jpg": []byte("local-nested")}),
+	})
+	p := filepath.Join(t.TempDir(), "bundle.zip")
+	if err := os.WriteFile(p, bundle, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	arc, err := OpenLocalZIP(p)
+	if err != nil {
+		t.Fatalf("OpenLocalZIP failed: %v", err)
+	}
+	defer arc.Close()
+
+	if arc.PageCount() != 1 {
+		t.Fatalf("expected 1 page from nested chapter, got %d", arc.PageCount())
+	}
+	rc, _, _, err := arc.OpenPage(context.Background(), 0)
+	if err != nil {
+		t.Fatalf("OpenPage(0) failed: %v", err)
+	}
+	data, _ := io.ReadAll(rc)
+	_ = rc.Close()
+	if string(data) != "local-nested" {
+		t.Fatalf("unexpected nested local page body: %q", data)
+	}
+}
+
 func TestLocalZIPNaturalSortAndIgnoreMacOSX(t *testing.T) {
 	raw := buildTestZIP(t, map[string][]byte{
 		"__MACOSX/._1.jpg":    []byte("junk"),

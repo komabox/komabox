@@ -80,6 +80,17 @@ func OpenRemoteZIP(ctx context.Context, httpClient *http.Client, targetURL strin
 	return OpenZIPReaderAt(ra, size, nil)
 }
 
+// OpenRemoteArchive opens a remote .cbz/.zip over HTTP Range requests, descending
+// into the nested chapter archive matching preferName when the outer archive holds
+// no image pages of its own.
+func OpenRemoteArchive(ctx context.Context, httpClient *http.Client, targetURL, preferName string) (PageArchive, error) {
+	ra, size, err := NewRangeReaderAt(ctx, httpClient, targetURL)
+	if err != nil {
+		return nil, err
+	}
+	return openZIPReaderAt(ra, size, preferName, nil, 0)
+}
+
 const defaultMaxDownloadBytes int64 = 2 << 30 // 2 GiB safety ceiling
 
 // DownloadToFile streams a remote archive URL to dstPath atomically via a temporary sibling file,

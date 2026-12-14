@@ -65,6 +65,19 @@ Prefer to build and self-host the extensions yourself via Docker Compose? Run `d
 
 See [EXTENSION.md](EXTENSION.md) for individual builder commands, pre-filling `EXTENSION_DEFAULT_URL`, signing keystores, and self-hosted `/repo/{client}` URLs.
 
+### Alternative: Standalone Binary
+
+Pre-built server binaries (with the web dashboard embedded) are available on the [Releases](https://github.com/komabox/komabox/releases) page for Linux and macOS on amd64/arm64.
+
+Download `komabox-<os>-<arch>` and `SHA256SUMS`, verify the checksum (`sha256sum -c` on Linux, `shasum -a 256` on macOS), then run it:
+
+```sh
+chmod +x komabox-<os>-<arch>
+KOMABOX_ADMIN_KEY="$(openssl rand -hex 16)" ./komabox-<os>-<arch>
+```
+
+Binaries read configuration from `KOMABOX_*` environment variables (See [.env.example](.env.example)). By default it listens on port `4511` and uses `./data`, `./torrents`, and `./repo` in the current working directory. Open `http://localhost:4511` to access the dashboard.
+
 ## Web Reader
 
 The dashboard's **Reader** page is powered by [`komabox-reader`](https://github.com/komabox/reader), a standalone React manga reader library (MIT-licensed) that Komabox also maintains. It provides paged and long-strip layouts, RTL progression, gestures, keyboard shortcuts, and settings/progress persistence, and talks to this server through its Komabox adapter (`komabox-reader/komabox`) plus the streaming `/api/v1` endpoints.

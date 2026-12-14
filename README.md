@@ -16,7 +16,7 @@ Read manga directly from **[Nyaa](https://en.wikipedia.org/wiki/Nyaa_Torrents)**
 - Nyaa mirror indexing with series matching and grouping enriched with AniList metadata
 - Reads `.cbz`, `.zip`, `.cbr`, `.rar`, and loose image folders out of the box
 - Managed local storage with disk limits, automatic cleanup, pinning, and existing file adoption
-- Built-in web dashboard and browser reader for downloads, storage, live logs, and runtime settings
+- Built-in web dashboard with a browser reader (built on the open-source [`@erid3/komabox-reader`](https://github.com/komabox/reader) library) for downloads, storage, live logs, and runtime settings
 
 ## Quick Start
 
@@ -64,6 +64,18 @@ You may add the pre-built repository by visiting https://komabox.github.io/komab
 Prefer to build and self-host the extensions yourself via Docker Compose? Run `docker compose --profile all up --build -d`.
 
 See [EXTENSION.md](EXTENSION.md) for individual builder commands, pre-filling `EXTENSION_DEFAULT_URL`, signing keystores, and self-hosted `/repo/{client}` URLs.
+
+## Web Reader
+
+The dashboard's **Reader** page is powered by [`@erid3/komabox-reader`](https://github.com/komabox/reader), a standalone React manga reader library (MIT-licensed) that Komabox also maintains. It provides paged and long-strip layouts, RTL progression, gestures, keyboard shortcuts, and settings/progress persistence, and talks to this server through its Komabox adapter (`@erid3/komabox-reader/komabox`) plus the streaming `/api/v1` endpoints.
+
+The reader lives in a separate repository, so reader UI and behavior changes belong upstream in [`komabox/reader`](https://github.com/komabox/reader). To iterate on it locally, point Vite at a source checkout in an untracked `web/frontend/.env.local`:
+
+```sh
+KOMABOX_READER_SRC=/path/to/reader-checkout
+```
+
+Then restart `pnpm --dir web/frontend run dev` to hot-reload the reader source. Production builds always use the published package version pinned in `web/frontend/package.json`.
 
 ## Supported Debrid Providers
 

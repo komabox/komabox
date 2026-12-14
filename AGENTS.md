@@ -20,7 +20,7 @@ Komabox is a self-hosted **manga torrent aggregation and streaming server** writ
   - `internal/placeholder` — Pure-Go `720x1080` PNG status page renderer for active transfers.
   - `internal/stream` — Coordinates local fast path, Debrid, P2P, `6s` async grace window, live PNG placeholder fallback, and per-request LRU touch.
   - `internal/api` — `net/http` router, optional `KOMABOX_ADMIN_KEY` (admin-only) and `KOMABOX_ACCESS_TOKEN` (client API) auth middlewares, `/api/v1/*`, `/admin/api/*` (with live runtime config hot-reload), and `/repo/{client}/{path...}` host with request-derived `__BASE_URL__` substitution (`Host` + `X-Forwarded-Proto`).
-  - `web` — Embedded (`//go:embed all:dist`) React SPA Web Admin Dashboard (`Home`, `Setup`, `Downloads`, `Browse`, `Indexer`, `Series`, `Reader`, `Services`, `Logs`, `Explorer`, `Mappings`, `Storage`, `Settings & Extensions`), built with `pnpm` from `web/frontend`; the Reader page renders the external [`@erid3/komabox-reader`](https://github.com/komabox/reader) library rather than in-repo reader code.
+  - `web` — Embedded (`//go:embed all:dist`) React SPA Web Admin Dashboard (`Home`, `Setup`, `Downloads`, `Browse`, `Indexer`, `Series`, `Reader`, `Services`, `Logs`, `Explorer`, `Mappings`, `Storage`, `Settings & Extensions`), built with `pnpm` from `web/frontend`; the Reader page renders the external [`komabox-reader`](https://github.com/komabox/reader) library rather than in-repo reader code.
 
 - **Client Extensions (`extensions/`) & Docker Builders (`deploy/`):**
   - `extensions/mihon` — Kotlin `HttpSource` + `ConfigurableSource` targeting `extensions-lib` `1.6` (`deploy/compose.mihon.yml`).
@@ -88,9 +88,9 @@ Komabox is a self-hosted **manga torrent aggregation and streaming server** writ
   - Uses `node:22-bookworm-slim` and `@paperback/types` / `@paperback/toolchain` `0.8.7` with `typescript` `^5.7.0`. Keep `http://localhost:4511` in `src/Komabox/KomaboxSettings.ts` for `build-repo.sh` `sed` substitution.
 
 ### Web Frontend & Reader
-- **The browser reader is the external [`@erid3/komabox-reader`](https://github.com/komabox/reader) package (MIT, same org), not in-repo code.** `web/frontend/src/pages/ReaderPage.tsx` is only a host: it maps `/api/v1` releases to `ChapterRef`s and delegates rendering to `<Reader>` with `createKomaboxSource`. Fix reader UI/behavior upstream and bump the dependency; do not fork reader internals into this repo.
-- Keep `@erid3/komabox-reader` pinned in `web/frontend/package.json` and listed in `web/frontend/pnpm-workspace.yaml` `minimumReleaseAgeExclude` so pnpm installs the fresh release instead of blocking it.
-- Keep `import "@erid3/komabox-reader/styles.css"` in `web/frontend/src/main.tsx`; the `--kx-*` CSS tokens are the only supported reader theming surface.
+- **The browser reader is the external [`komabox-reader`](https://github.com/komabox/reader) package (MIT, same org), not in-repo code.** `web/frontend/src/pages/ReaderPage.tsx` is only a host: it maps `/api/v1` releases to `ChapterRef`s and delegates rendering to `<Reader>` with `createKomaboxSource`. Fix reader UI/behavior upstream and bump the dependency; do not fork reader internals into this repo.
+- Keep `komabox-reader` pinned in `web/frontend/package.json` and listed in `web/frontend/pnpm-workspace.yaml` `minimumReleaseAgeExclude` so pnpm installs the fresh release instead of blocking it.
+- Keep `import "komabox-reader/styles.css"` in `web/frontend/src/main.tsx`; the `--kx-*` CSS tokens are the only supported reader theming surface.
 - Local reader development: set `KOMABOX_READER_SRC=<path-to-reader-checkout>` in an untracked `web/frontend/.env.local`. `vite.config.ts` aliases the package to that checkout's `src/`, allows the extra fs root, and rewrites `__KOMABOX_VERSION__` itself because Vite's top-level `define` does not reach files outside the project root. Production builds always use the published package. Never commit `.env.local`.
 - Reader placeholders rely on the host polling `refreshChapter` while `ready: false` plus the server's `Cache-Control: no-store` on placeholder PNGs; keep both sides intact.
 

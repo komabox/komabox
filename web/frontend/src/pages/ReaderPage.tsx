@@ -4,9 +4,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { ArrowLeft, Files, Terminal } from "lucide-react";
-import { Reader } from "@erid3/komabox-reader";
-import type { ChapterRef, ReaderChapter, ReaderSource } from "@erid3/komabox-reader";
-import { createKomaboxSource } from "@erid3/komabox-reader/komabox";
+import { Reader } from "komabox-reader";
+import type { ChapterRef, ReaderChapter, ReaderSource } from "komabox-reader";
+import { createKomaboxSource } from "komabox-reader/komabox";
 import { useApp } from "../context/AppContext";
 import { apiJSON, DEFAULT_PAGE_CACHE_TTL_MS } from "../lib/api";
 import { fmtAvailability, fmtReleaseChapterLabel } from "../lib/format";

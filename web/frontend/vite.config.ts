@@ -12,7 +12,7 @@ const configDir = fileURLToPath(new URL(".", import.meta.url));
 
 export default defineConfig(({ command, mode }) => {
   const env = loadEnv(mode, configDir, "");
-  // Optional local override: serve @erid3/komabox-reader from a source checkout
+  // Optional local override: serve komabox-reader from a source checkout
   // so edits hot-reload without rebuilding dist or reinstalling. Set
   // KOMABOX_READER_SRC in an untracked .env.local; unset it to use the installed
   // package. Production builds always use the installed package.
@@ -57,9 +57,9 @@ export default defineConfig(({ command, mode }) => {
     resolve: useLocalReader
       ? {
           alias: [
-            { find: "@erid3/komabox-reader/komabox", replacement: readerSrc("komabox/index.ts") },
-            { find: "@erid3/komabox-reader/styles.css", replacement: readerSrc("styles.css") },
-            { find: "@erid3/komabox-reader", replacement: readerSrc("index.ts") },
+            { find: "komabox-reader/komabox", replacement: readerSrc("komabox/index.ts") },
+            { find: "komabox-reader/styles.css", replacement: readerSrc("styles.css") },
+            { find: "komabox-reader", replacement: readerSrc("index.ts") },
           ],
         }
       : {},

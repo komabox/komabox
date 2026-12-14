@@ -8,9 +8,9 @@ importers:
 
   .:
     dependencies:
-      '@erid3/komabox-reader':
-        specifier: ^0.3.2
-        version: 0.3.2(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      komabox-reader:
+        specifier: ^0.1.0
+        version: 0.1.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       lucide-react:
         specifier: ^1.88.0
         version: 1.88.0(@types/react@19.3.3)(react@19.3.1)
@@ -48,8 +48,8 @@ importers:
 
 packages:
 
-  '@erid3/komabox-reader@0.3.2':
-    resolution: {integrity: sha512-quOIB0AkYzFPP5ZpCtLHU85bfC0+ABwC1Ya2blDkBbX3GJVBM002xyvDRaxabXbonsAKv5tsJsqVtWkAvJFbxw==}
+  komabox-reader@0.1.0:
+    resolution: {integrity: sha512-dJrL7dyQqoZi3fsDu/htYLBNm8AVBn2Ot46+nuOkui6wFArQBM3T8sfhjkI9CYtq+L50iMzNctleydpPzxsf+w==}
     engines: {node: '>=22.18.0'}
     peerDependencies:
       react: '>=19'
@@ -664,7 +664,7 @@ packages:
 
 snapshots:
 
-  '@erid3/komabox-reader@0.3.2(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
+  komabox-reader@0.1.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1):
     dependencies:
       react: 19.3.1
       react-dom: 19.3.1(react@19.3.1)

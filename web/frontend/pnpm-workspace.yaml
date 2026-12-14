@@ -1,2 +1,2 @@
 minimumReleaseAgeExclude:
-  - '@erid3/komabox-reader@0.3.2'
+  - 'komabox-reader@0.1.0'

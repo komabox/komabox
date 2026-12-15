@@ -134,15 +134,17 @@ type LibraryEntry struct {
 
 // LibraryTorrent is one torrent row inside a Library series group.
 type LibraryTorrent struct {
-	InfoHash  string `json:"infoHash"`
-	Title     string `json:"title"`
-	Category  string `json:"category"`
-	Pinned    bool   `json:"pinned"`
-	State     string `json:"state"`
-	External  bool   `json:"external"`
-	Missing   bool   `json:"missing"`
-	Size      int64  `json:"size"`
-	BytesDone int64  `json:"bytesDone"`
+	InfoHash           string `json:"infoHash"`
+	Title              string `json:"title"`
+	Category           string `json:"category"`
+	Pinned             bool   `json:"pinned"`
+	State              string `json:"state"`
+	External           bool   `json:"external"`
+	Missing            bool   `json:"missing"`
+	Size               int64  `json:"size"`
+	BytesDone          int64  `json:"bytesDone"`
+	AniListID          int    `json:"anilistId,omitempty"`
+	HasTorrentOverride bool   `json:"hasTorrentOverride"`
 }
 
 // LibrarySeries is one series group in the organizer.
@@ -193,6 +195,10 @@ func librarySeriesIDForMapping(m store.TitleMappingRecord) (string, int) {
 // ListLibrary builds series-grouped organizer rows from local entries and, when
 // scope=all, mapping-only rows from title_mappings.
 func (s *Service) ListLibrary(ctx context.Context, entries []LibraryEntry, q LibraryQuery) (LibraryPage, error) {
+	torrentMappings, err := s.store.ListTorrentMappings(ctx)
+	if err != nil {
+		return LibraryPage{}, err
+	}
 	mappingCache := make(map[string]*store.TitleMappingRecord)
 	getMapping := func(norm string) *store.TitleMappingRecord {
 		norm = strings.TrimSpace(strings.ToLower(norm))
@@ -241,11 +247,17 @@ func (s *Service) ListLibrary(ctx context.Context, entries []LibraryEntry, q Lib
 		if norm == "" {
 			continue
 		}
+		hash := strings.ToLower(strings.TrimSpace(e.InfoHash))
 		mapping := getMapping(norm)
-		id := FormatNyaaSeriesID(norm)
+		torrentOverride, hasOverride := torrentMappings[hash]
 		anilistID := 0
-		if mapping != nil && mapping.AniListID > 0 {
+		if hasOverride {
+			anilistID = torrentOverride.AniListID
+		} else if mapping != nil && mapping.AniListID > 0 {
 			anilistID = mapping.AniListID
+		}
+		id := FormatNyaaSeriesID(norm)
+		if anilistID > 0 {
 			id = fmt.Sprintf("al:%d", anilistID)
 		}
 		g := ensureGroup(id, anilistID)
@@ -263,15 +275,17 @@ func (s *Service) ListLibrary(ctx context.Context, entries []LibraryEntry, q Lib
 			g.fallbackTitle = title
 		}
 		g.torrents = append(g.torrents, LibraryTorrent{
-			InfoHash:  strings.ToLower(strings.TrimSpace(e.InfoHash)),
-			Title:     e.Title,
-			Category:  e.Category,
-			Pinned:    e.Pinned,
-			State:     e.State,
-			External:  e.External,
-			Missing:   e.Missing,
-			Size:      e.Size,
-			BytesDone: e.BytesDone,
+			InfoHash:           hash,
+			Title:              e.Title,
+			Category:           e.Category,
+			Pinned:             e.Pinned,
+			State:              e.State,
+			External:           e.External,
+			Missing:            e.Missing,
+			Size:               e.Size,
+			BytesDone:          e.BytesDone,
+			AniListID:          anilistID,
+			HasTorrentOverride: hasOverride,
 		})
 		g.totalBytes += e.Size
 	}
@@ -363,6 +377,12 @@ func (s *Service) finalizeLibraryGroup(
 	for _, key := range keys {
 		m := getMapping(key)
 		if m == nil {
+			continue
+		}
+		if g.anilistID > 0 && m.AniListID != g.anilistID {
+			continue
+		}
+		if g.anilistID == 0 && m.AniListID > 0 {
 			continue
 		}
 		hasMapping = true

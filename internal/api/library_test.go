@@ -200,6 +200,107 @@ func TestAdminLibraryReleaseOverrides(t *testing.T) {
 	}
 }
 
+func TestAdminLibraryTorrentMatchOverride(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "library-api-torrent-match.db"))
+	if err != nil {
+		t.Fatalf("Open store failed: %v", err)
+	}
+	defer st.Close()
+
+	ctx := context.Background()
+	h1 := "8181818181818181818181818181818181818181"
+	if err := st.UpsertTorrents(ctx, []store.TorrentRecord{{
+		InfoHash: h1,
+		Title:    "[GroupA] Sample Series Vol. 01 (CBZ)",
+		Category: "3_1",
+	}}); err != nil {
+		t.Fatalf("UpsertTorrents failed: %v", err)
+	}
+	if err := st.UpsertP2PTorrent(ctx, store.P2PTorrentRecord{
+		InfoHash: h1, State: "completed", External: true, Pinned: true, BytesDone: 100, LastAccessed: 100,
+	}); err != nil {
+		t.Fatalf("UpsertP2PTorrent failed: %v", err)
+	}
+	router := newLibraryTestRouter(t, st)
+
+	putReq := httptest.NewRequest(http.MethodPut, "/admin/api/library/torrents/"+h1+"/match", bytes.NewBufferString(`{"anilistId":777}`))
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, putReq)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 saving torrent match, got %d body=%s", rec.Code, rec.Body.String())
+	}
+	mapping, err := st.GetTorrentMapping(ctx, h1)
+	if err != nil || mapping == nil || mapping.AniListID != 777 {
+		t.Fatalf("expected stored torrent mapping, got %+v err=%v", mapping, err)
+	}
+
+	getReq := httptest.NewRequest(http.MethodGet, "/admin/api/library?scope=local", nil)
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, getReq)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 listing library, got %d body=%s", rec.Code, rec.Body.String())
+	}
+	var page catalog.LibraryPage
+	if err := json.Unmarshal(rec.Body.Bytes(), &page); err != nil {
+		t.Fatalf("unmarshal library page: %v", err)
+	}
+	if page.Total != 1 || len(page.Items) != 1 || page.Items[0].ID != "al:777" || len(page.Items[0].Torrents) != 1 {
+		t.Fatalf("unexpected library page: %+v", page)
+	}
+	torrent := page.Items[0].Torrents[0]
+	if torrent.AniListID != 777 || !torrent.HasTorrentOverride {
+		t.Fatalf("expected torrent override fields, got %+v", torrent)
+	}
+
+	unmatchReq := httptest.NewRequest(http.MethodPut, "/admin/api/library/torrents/"+h1+"/match", bytes.NewBufferString(`{"anilistId":0}`))
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, unmatchReq)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 unmatching torrent, got %d body=%s", rec.Code, rec.Body.String())
+	}
+	if mapping, err := st.GetTorrentMapping(ctx, h1); err != nil || mapping == nil || mapping.AniListID != 0 {
+		t.Fatalf("expected explicit unmatched mapping, got %+v err=%v", mapping, err)
+	}
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, getReq)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 relisting library, got %d body=%s", rec.Code, rec.Body.String())
+	}
+	var unmatchedPage catalog.LibraryPage
+	if err := json.Unmarshal(rec.Body.Bytes(), &unmatchedPage); err != nil {
+		t.Fatalf("unmarshal unmatched library page: %v", err)
+	}
+	if unmatchedPage.Total != 1 || len(unmatchedPage.Items) != 1 || unmatchedPage.Items[0].ID == "al:777" || len(unmatchedPage.Items[0].Torrents) != 1 {
+		t.Fatalf("unexpected unmatched library page: %+v", unmatchedPage)
+	}
+	if torrent := unmatchedPage.Items[0].Torrents[0]; torrent.AniListID != 0 || !torrent.HasTorrentOverride {
+		t.Fatalf("expected explicit unmatched torrent fields, got %+v", torrent)
+	}
+
+	badReq := httptest.NewRequest(http.MethodPut, "/admin/api/library/torrents/"+h1+"/match", bytes.NewBufferString(`{"anilistId":-1}`))
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, badReq)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for negative anilistId, got %d body=%s", rec.Code, rec.Body.String())
+	}
+	missingReq := httptest.NewRequest(http.MethodPut, "/admin/api/library/torrents/ffffffffffffffffffffffffffffffffffffffff/match", bytes.NewBufferString(`{"anilistId":777}`))
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, missingReq)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 for unknown torrent, got %d body=%s", rec.Code, rec.Body.String())
+	}
+
+	resetReq := httptest.NewRequest(http.MethodDelete, "/admin/api/library/torrents/"+h1+"/match", nil)
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, resetReq)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 resetting torrent match, got %d body=%s", rec.Code, rec.Body.String())
+	}
+	if gone, err := st.GetTorrentMapping(ctx, h1); err != nil || gone != nil {
+		t.Fatalf("expected torrent mapping deleted, got %+v err=%v", gone, err)
+	}
+}
+
 func TestAdminLibraryAllScopeMappingOnly(t *testing.T) {
 	st, err := store.Open(filepath.Join(t.TempDir(), "library-api-all.db"))
 	if err != nil {

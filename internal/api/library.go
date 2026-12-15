@@ -213,6 +213,67 @@ func (s *Server) handleAdminLibraryResetMapping(w http.ResponseWriter, r *http.R
 	writeJSON(w, http.StatusOK, map[string]string{"status": "reset"})
 }
 
+func (s *Server) handleAdminLibraryUpdateTorrentMatch(w http.ResponseWriter, r *http.Request) {
+	if s.catalog == nil {
+		writeError(w, http.StatusServiceUnavailable, "catalog service unavailable")
+		return
+	}
+	var body struct {
+		AniListID int `json:"anilistId"`
+	}
+	if err := decodeJSONBody(w, r, &body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json body")
+		return
+	}
+	if body.AniListID < 0 {
+		writeError(w, http.StatusBadRequest, "anilistId must be non-negative")
+		return
+	}
+	if body.AniListID > 0 && s.metadata != nil {
+		if meta, err := s.metadata.GetMangaByID(r.Context(), body.AniListID); err == nil {
+			_ = s.store.UpsertMetadata(r.Context(), store.MetadataRecord{
+				AniListID:   meta.AniListID,
+				Title:       meta.Title,
+				AltTitles:   meta.AltTitles,
+				CoverURL:    meta.CoverURL,
+				Description: meta.Description,
+				Genres:      meta.Genres,
+				Status:      meta.Status,
+				ExpiresAt:   time.Now().UTC().Add(24 * time.Hour).Unix(),
+			})
+		}
+	}
+	hash := strings.ToLower(strings.TrimSpace(r.PathValue("infoHash")))
+	if err := s.catalog.UpdateTorrentMatch(r.Context(), hash, body.AniListID); err != nil {
+		if errors.Is(err, catalog.ErrTorrentNotFound) {
+			writeError(w, http.StatusNotFound, err.Error())
+			return
+		}
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	adminLogger.InfoContext(r.Context(), "admin saved torrent match", "infoHash", hash, "anilistId", body.AniListID)
+	writeJSON(w, http.StatusOK, map[string]string{"status": "saved"})
+}
+
+func (s *Server) handleAdminLibraryResetTorrentMatch(w http.ResponseWriter, r *http.Request) {
+	if s.catalog == nil {
+		writeError(w, http.StatusServiceUnavailable, "catalog service unavailable")
+		return
+	}
+	hash := strings.ToLower(strings.TrimSpace(r.PathValue("infoHash")))
+	if err := s.catalog.ResetTorrentMatch(r.Context(), hash); err != nil {
+		if errors.Is(err, catalog.ErrTorrentNotFound) {
+			writeError(w, http.StatusNotFound, err.Error())
+			return
+		}
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	adminLogger.InfoContext(r.Context(), "admin reset torrent match", "infoHash", hash)
+	writeJSON(w, http.StatusOK, map[string]string{"status": "reset"})
+}
+
 func (s *Server) handleAdminLibraryListReleases(w http.ResponseWriter, r *http.Request) {
 	if s.catalog == nil {
 		writeError(w, http.StatusServiceUnavailable, "catalog service unavailable")

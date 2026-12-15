@@ -3,12 +3,13 @@
 
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { ChevronDown, Pencil, Pin, PinOff, Trash2 } from "lucide-react";
+import { Minus, Pencil, Pin, PinOff, Plus, Search, Trash2 } from "lucide-react";
 import { useApp } from "../context/AppContext";
 import { apiJSON } from "../lib/api";
 import { ANILIST_LOGO_URL, fmtBytes, fmtTorrentTransferState, isPartialTransfer } from "../lib/format";
 import type { LibrarySeries, LibraryTorrent } from "../types/api";
 import { LibrarySeriesEditor } from "./LibrarySeriesEditor";
+import { LibraryTorrentMatchEditor } from "./LibraryTorrentMatchEditor";
 import { LibraryTorrentReleases } from "./LibraryTorrentReleases";
 import { SeriesCover } from "./SeriesCover";
 
@@ -29,6 +30,7 @@ export function LibrarySeriesCard({ series, onChanged }: LibrarySeriesCardProps)
   const [editing, setEditing] = useState(false);
   const [busyHash, setBusyHash] = useState<string | null>(null);
   const [expandedHash, setExpandedHash] = useState<string | null>(null);
+  const [matchingHash, setMatchingHash] = useState<string | null>(null);
 
   const saveCategory = async (t: LibraryTorrent, category: string) => {
     setBusyHash(t.infoHash);
@@ -90,6 +92,11 @@ export function LibrarySeriesCard({ series, onChanged }: LibrarySeriesCardProps)
     onChanged();
   };
 
+  const closeMatchAndReload = () => {
+    setMatchingHash(null);
+    onChanged();
+  };
+
   return (
     <section className="rounded-xl border border-neutral-800 bg-neutral-900/80 p-4">
       <div className="flex flex-col gap-4 sm:flex-row">
@@ -105,7 +112,13 @@ export function LibrarySeriesCard({ series, onChanged }: LibrarySeriesCardProps)
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div className="min-w-0">
               <h3 className="break-words text-base font-semibold text-neutral-100">
-                {series.title}
+                <Link
+                  to={`/admin/series/${encodeURIComponent(series.id)}`}
+                  state={{ from: "/admin/library" }}
+                  className="hover:text-brand-300 hover:underline"
+                >
+                  {series.title}
+                </Link>
               </h3>
               {series.anilistTitle && series.anilistTitle !== series.title && (
                 <div className="mt-0.5 text-xs text-neutral-400">{series.anilistTitle}</div>
@@ -122,7 +135,7 @@ export function LibrarySeriesCard({ series, onChanged }: LibrarySeriesCardProps)
               </div>
             </div>
 
-            <div className="flex flex-wrap gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
               {series.matched && series.anilistId ? (
                 <a
                   href={`https://anilist.co/manga/${series.anilistId}`}
@@ -143,25 +156,19 @@ export function LibrarySeriesCard({ series, onChanged }: LibrarySeriesCardProps)
                   Manual Override
                 </span>
               )}
+              <button
+                type="button"
+                onClick={() => setEditing((v) => !v)}
+                aria-expanded={editing}
+                aria-label={editing ? "Close match editor" : "Edit match"}
+                title={editing ? "Close match editor" : "Edit match"}
+                className={`inline-flex items-center justify-center rounded p-1 hover:text-neutral-100 ${
+                  editing ? "text-brand-300" : "text-neutral-400"
+                }`}
+              >
+                <Pencil className="h-3.5 w-3.5" />
+              </button>
             </div>
-          </div>
-
-          <div className="flex flex-wrap items-center justify-end gap-2 sm:justify-start">
-            <button
-              type="button"
-              onClick={() => setEditing((v) => !v)}
-              className="inline-flex items-center gap-1.5 rounded-md border border-neutral-700 bg-neutral-800 px-2.5 py-1 text-xs text-neutral-200 hover:border-neutral-500"
-            >
-              <Pencil className="h-3 w-3" />
-              {editing ? "Close Editor" : "Edit Match"}
-            </button>
-            <Link
-              to={`/admin/series/${encodeURIComponent(series.id)}`}
-              state={{ from: "/admin/library" }}
-              className="rounded-md border border-neutral-700 bg-neutral-800 px-2.5 py-1 text-xs text-neutral-200 hover:border-neutral-500"
-            >
-              Open Series
-            </Link>
           </div>
 
           {editing && (
@@ -190,9 +197,13 @@ export function LibrarySeriesCard({ series, onChanged }: LibrarySeriesCardProps)
                 return (
                   <div
                     key={t.infoHash}
-                    onClick={() =>
-                      setExpandedHash((prev) => (prev === t.infoHash ? null : t.infoHash))
-                    }
+                    onClick={() => {
+                      const next = expandedHash === t.infoHash ? null : t.infoHash;
+                      setExpandedHash(next);
+                      if (!next) {
+                        setMatchingHash((prev) => (prev === t.infoHash ? null : prev));
+                      }
+                    }}
                     className="cursor-pointer px-3 py-2.5"
                   >
                     <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
@@ -209,6 +220,11 @@ export function LibrarySeriesCard({ series, onChanged }: LibrarySeriesCardProps)
                           {t.pinned && (
                             <span className="rounded-full bg-emerald-500/20 px-1.5 py-0.5 text-emerald-300">
                               Pinned
+                            </span>
+                          )}
+                          {t.hasTorrentOverride && (
+                            <span className="rounded-full bg-sky-500/20 px-1.5 py-0.5 text-sky-300">
+                              Custom Match
                             </span>
                           )}
                           <span
@@ -232,7 +248,7 @@ export function LibrarySeriesCard({ series, onChanged }: LibrarySeriesCardProps)
 
                       <div
                         onClick={(e) => e.stopPropagation()}
-                        className="flex flex-wrap items-center gap-1.5 sm:shrink-0 sm:justify-end"
+                        className="flex flex-wrap items-center justify-end gap-1.5 sm:shrink-0"
                       >
                         <select
                           value={t.category || ""}
@@ -249,30 +265,6 @@ export function LibrarySeriesCard({ series, onChanged }: LibrarySeriesCardProps)
                         </select>
                         <button
                           type="button"
-                          disabled={isBusy}
-                          onClick={() => void togglePin(t)}
-                          className="inline-flex items-center gap-1 rounded-md border border-neutral-700 bg-neutral-800 px-2 py-1 text-xs text-neutral-200 hover:border-neutral-500 disabled:opacity-50"
-                        >
-                          {t.pinned ? (
-                            <>
-                              <PinOff className="h-3 w-3" /> Unpin
-                            </>
-                          ) : (
-                            <>
-                              <Pin className="h-3 w-3" /> Pin
-                            </>
-                          )}
-                        </button>
-                        <button
-                          type="button"
-                          disabled={isBusy}
-                          onClick={() => void removeTorrent(t)}
-                          className="inline-flex items-center gap-1 rounded-md border border-red-500/40 bg-red-500/15 px-2 py-1 text-xs text-red-300 hover:bg-red-500/25 disabled:opacity-50"
-                        >
-                          <Trash2 className="h-3 w-3" /> Delete
-                        </button>
-                        <button
-                          type="button"
                           onClick={() =>
                             setExpandedHash((prev) => (prev === t.infoHash ? null : t.infoHash))
                           }
@@ -281,16 +273,83 @@ export function LibrarySeriesCard({ series, onChanged }: LibrarySeriesCardProps)
                             expandedHash === t.infoHash ? "Hide releases" : "Show releases"
                           }
                           title={expandedHash === t.infoHash ? "Hide releases" : "Show releases"}
-                          className="ml-auto inline-flex items-center justify-center rounded p-1 text-neutral-400 hover:text-neutral-100 sm:ml-0"
+                          className="inline-flex cursor-pointer items-center justify-center rounded p-1 text-neutral-400 hover:text-neutral-100"
                         >
-                          <ChevronDown
-                            className={`h-3.5 w-3.5 transition-transform duration-200 ${
-                              expandedHash === t.infoHash ? "rotate-180" : ""
-                            }`}
-                          />
+                          {expandedHash === t.infoHash ? (
+                            <Minus className="h-3.5 w-3.5" />
+                          ) : (
+                            <Plus className="h-3.5 w-3.5" />
+                          )}
                         </button>
                       </div>
                     </div>
+
+                    {(expandedHash === t.infoHash || matchingHash === t.infoHash) && (
+                      <div
+                        onClick={(e) => e.stopPropagation()}
+                        className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-neutral-800/80 pt-2.5"
+                      >
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setMatchingHash((prev) => (prev === t.infoHash ? null : t.infoHash))
+                            }
+                            aria-expanded={matchingHash === t.infoHash}
+                            aria-pressed={matchingHash === t.infoHash}
+                            className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs ${
+                              matchingHash === t.infoHash
+                                ? "border-brand-500 bg-brand-500/20 text-brand-200"
+                                : "border-neutral-700 bg-neutral-800 text-neutral-200 hover:border-neutral-500"
+                            }`}
+                          >
+                            <Search className="h-3 w-3" /> Match
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => void togglePin(t)}
+                            className="inline-flex items-center gap-1 rounded-md border border-neutral-700 bg-neutral-800 px-2 py-1 text-xs text-neutral-200 hover:border-neutral-500 disabled:opacity-50"
+                          >
+                            {t.pinned ? (
+                              <>
+                                <PinOff className="h-3 w-3" /> Unpin
+                              </>
+                            ) : (
+                              <>
+                                <Pin className="h-3 w-3" /> Pin
+                              </>
+                            )}
+                          </button>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => void removeTorrent(t)}
+                          className="inline-flex items-center gap-1 rounded-md border border-red-500/40 bg-red-500/15 px-2 py-1 text-xs text-red-300 hover:bg-red-500/25 disabled:opacity-50"
+                        >
+                          <Trash2 className="h-3 w-3" /> Delete
+                        </button>
+                      </div>
+                    )}
+
+                    {matchingHash === t.infoHash && (
+                      <div
+                        onClick={(e) => e.stopPropagation()}
+                        className="mt-2.5 border-t border-neutral-800/80 pt-2.5"
+                      >
+                        <LibraryTorrentMatchEditor
+                          key={`${t.infoHash}:${t.anilistId || 0}`}
+                          infoHash={t.infoHash}
+                          title={t.title}
+                          initialAniListId={t.anilistId}
+                          hasTorrentOverride={t.hasTorrentOverride}
+                          onSaved={closeMatchAndReload}
+                          onReset={closeMatchAndReload}
+                          onCancel={() => setMatchingHash(null)}
+                        />
+                      </div>
+                    )}
 
                     {expandedHash === t.infoHash && (
                       <div

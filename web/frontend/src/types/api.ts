@@ -274,6 +274,8 @@ export interface LibraryTorrent {
   missing: boolean;
   size: number;
   bytesDone: number;
+  anilistId?: number;
+  hasTorrentOverride?: boolean;
 }
 
 export interface LibrarySeries {

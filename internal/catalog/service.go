@@ -190,10 +190,32 @@ func (s *Service) groupParsedTorrents(ctx context.Context, window []parsedTorren
 
 	var orderedKeys []string
 	grouped := make(map[string]*SeriesSummary)
+	torrentMappings, _ := s.store.ListTorrentMappings(ctx)
+	overrideResolved := make(map[int]resolvedSeries)
 
 	for _, pt := range window {
 		rec := pt.rec
 		res := resolvedByNorm[pt.norm]
+		if mapping, ok := torrentMappings[strings.ToLower(strings.TrimSpace(rec.InfoHash))]; ok {
+			if mapping.AniListID > 0 {
+				if cached, ok := overrideResolved[mapping.AniListID]; ok {
+					res = cached
+				} else {
+					res = s.resolveOverrideSeriesByAniListID(ctx, mapping.AniListID, firstNonEmpty(pt.rawSeriesTitle, rec.Title, pt.norm))
+					overrideResolved[mapping.AniListID] = res
+				}
+			} else {
+				id := FormatNyaaSeriesID(pt.norm)
+				res = resolvedSeries{
+					ID: id,
+					Summary: SeriesSummary{
+						ID:      id,
+						Title:   firstNonEmpty(pt.rawSeriesTitle, rec.Title, pt.norm),
+						Matched: false,
+					},
+				}
+			}
+		}
 
 		summary, exists := grouped[res.ID]
 		if !exists {
@@ -445,13 +467,22 @@ func (s *Service) GetReleases(ctx context.Context, seriesID string, opts Release
 		}
 	}
 
+	overrideMatched := make(map[string]bool)
+	if mappings, err := s.store.ListTorrentMappings(ctx); err == nil {
+		for _, t := range torrents {
+			if mapping, ok := mappings[strings.ToLower(strings.TrimSpace(t.InfoHash))]; ok && mapping.AniListID > 0 {
+				overrideMatched[t.InfoHash] = true
+			}
+		}
+	}
 	params := releaseFilterParams{
-		seriesID:       seriesID,
-		policy:         policy,
-		hideUncached:   opts.HideUncached,
-		maxUninspected: maxReleaseTorrents,
-		targetNorms:    targetNorms,
-		inspected:      catalogStatus.Inspected,
+		seriesID:        seriesID,
+		policy:          policy,
+		hideUncached:    opts.HideUncached,
+		maxUninspected:  maxReleaseTorrents,
+		targetNorms:     targetNorms,
+		inspected:       catalogStatus.Inspected,
+		overrideMatched: overrideMatched,
 	}
 	items, usedUninspected := s.expandCandidateTorrents(ctx, readyLocal, uninspected, params)
 
@@ -480,12 +511,13 @@ func (s *Service) GetReleases(ctx context.Context, seriesID string, opts Release
 }
 
 type releaseFilterParams struct {
-	seriesID       string
-	policy         string
-	hideUncached   bool
-	maxUninspected int
-	targetNorms    map[string]struct{}
-	inspected      map[string]bool
+	seriesID        string
+	policy          string
+	hideUncached    bool
+	maxUninspected  int
+	targetNorms     map[string]struct{}
+	inspected       map[string]bool
+	overrideMatched map[string]bool
 }
 
 func (s *Service) expandCandidateTorrents(
@@ -570,8 +602,10 @@ func (s *Service) expandCandidateTorrents(
 			}
 		} else {
 			var filterNorms map[string]struct{}
-			if _, matchesTitle := params.targetNorms[parseNormalizedTorrent(t).norm]; !matchesTitle {
-				filterNorms = params.targetNorms
+			if !params.overrideMatched[t.InfoHash] {
+				if _, matchesTitle := params.targetNorms[parseNormalizedTorrent(t).norm]; !matchesTitle {
+					filterNorms = params.targetNorms
+				}
 			}
 			expanded = s.expandFilesToReleases(ctx, t, files, fileFallbackAvail, filterNorms)
 		}
@@ -612,6 +646,10 @@ func (s *Service) ResolveSeriesForTorrent(ctx context.Context, infoHash, fallbac
 			category = t.Category
 		}
 	}
+	overrideID, hasOverride := s.lookupTorrentOverride(ctx, infoHash)
+	if hasOverride && overrideID > 0 {
+		return fmt.Sprintf("al:%d", overrideID)
+	}
 	if title == "" {
 		return ""
 	}
@@ -622,6 +660,9 @@ func (s *Service) ResolveSeriesForTorrent(ctx context.Context, infoHash, fallbac
 	})
 	if parsed.norm == "" {
 		return ""
+	}
+	if hasOverride {
+		return FormatNyaaSeriesID(parsed.norm)
 	}
 	if s.store != nil {
 		if mapping, err := s.store.GetTitleMapping(ctx, parsed.norm); err == nil && mapping != nil && mapping.AniListID > 0 {
@@ -678,6 +719,7 @@ func (s *Service) SearchIndexer(ctx context.Context, req IndexerSearchRequest) (
 	}
 
 	mappingCache := make(map[string]*store.TitleMappingRecord)
+	torrentMappings, _ := s.store.ListTorrentMappings(ctx)
 	items := make([]IndexerTorrentItem, 0, len(res.Torrents))
 	for _, t := range res.Torrents {
 		rec := toTorrentRecord(t)
@@ -694,7 +736,12 @@ func (s *Service) SearchIndexer(ctx context.Context, req IndexerSearchRequest) (
 
 		seriesID := FormatNyaaSeriesID(pt.norm)
 		matched := false
-		if mapping != nil && mapping.AniListID > 0 {
+		if override, ok := torrentMappings[rec.InfoHash]; ok {
+			if override.AniListID > 0 {
+				seriesID = fmt.Sprintf("al:%d", override.AniListID)
+				matched = true
+			}
+		} else if mapping != nil && mapping.AniListID > 0 {
 			seriesID = fmt.Sprintf("al:%d", mapping.AniListID)
 			matched = true
 		}
@@ -772,7 +819,10 @@ func (s *Service) ImportIndexerTorrent(ctx context.Context, rec store.TorrentRec
 	}
 
 	pt := parseNormalizedTorrent(stored)
-	resolved := s.resolveSeriesForTitle(ctx, pt.rawSeriesTitle, stored.Title, pt.norm)
+	resolved, overridden := s.resolveTorrentOverrideSeries(ctx, hash, pt.norm, firstNonEmpty(pt.rawSeriesTitle, stored.Title, pt.norm))
+	if !overridden {
+		resolved = s.resolveSeriesForTitle(ctx, pt.rawSeriesTitle, stored.Title, pt.norm)
+	}
 
 	var files []store.TorrentFileRecord
 	if inspect {
@@ -1199,9 +1249,27 @@ func (s *Service) findTorrentsForSeries(ctx context.Context, anilistID int, nyaa
 		searchQuery = nyaaKey
 	}
 
+	torrentMappings, _ := s.store.ListTorrentMappings(ctx)
+	matchesSeries := func(r store.TorrentRecord, pt parsedTorrent) bool {
+		if mapping, ok := torrentMappings[strings.ToLower(strings.TrimSpace(r.InfoHash))]; ok {
+			if mapping.AniListID > 0 {
+				return anilistID > 0 && mapping.AniListID == anilistID
+			}
+			_, ok := targetNorms[pt.norm]
+			return anilistID == 0 && ok
+		}
+		_, ok := targetNorms[pt.norm]
+		return ok
+	}
+
 	recent, err := s.store.ListRecentTorrents(ctx, recentTorrentWindow)
 	if err != nil {
 		return nil, err
+	}
+	if anilistID > 0 {
+		if mappedTorrents, err := s.store.ListTorrentsByMappingAniList(ctx, anilistID, recentTorrentWindow); err == nil && len(mappedTorrents) > 0 {
+			recent = append(recent, mappedTorrents...)
+		}
 	}
 	// Also search full torrent history by target normalized titles so older imported
 	// batch torrents from deep indexer pages are never pushed out by recentTorrentWindow.
@@ -1228,7 +1296,7 @@ func (s *Service) findTorrentsForSeries(ctx context.Context, anilistID int, nyaa
 			if isDisregardedRelease(pt.meta) {
 				continue
 			}
-			if _, ok := targetNorms[pt.norm]; ok {
+			if matchesSeries(r, pt) {
 				localSeen[r.InfoHash] = struct{}{}
 				seen[r.InfoHash] = struct{}{}
 				out = append(out, r)
@@ -1313,6 +1381,15 @@ func (s *Service) findTorrentsForSeries(ctx context.Context, anilistID int, nyaa
 				pm := nyaa.ParseTitleWithCategory(r.Title, r.Category)
 				if isDisregardedRelease(pm) {
 					continue
+				}
+				if mapping, ok := torrentMappings[strings.ToLower(strings.TrimSpace(r.InfoHash))]; ok {
+					if mapping.AniListID > 0 {
+						if anilistID <= 0 || mapping.AniListID != anilistID {
+							continue
+						}
+					} else if anilistID > 0 {
+						continue
+					}
 				}
 				seen[r.InfoHash] = struct{}{}
 				matched = append(matched, r)

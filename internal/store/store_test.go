@@ -838,6 +838,63 @@ func TestTitleMappingDisplayTitlePersistence(t *testing.T) {
 	}
 }
 
+func TestTorrentMappingsPersistenceAndCascade(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "torrent-mappings.db"))
+	if err != nil {
+		t.Fatalf("Open failed: %v", err)
+	}
+	defer s.Close()
+
+	ctx := context.Background()
+	h1 := "7171717171717171717171717171717171717171"
+	h2 := "7272727272727272727272727272727272727272"
+	if err := s.UpsertTorrents(ctx, []TorrentRecord{
+		{InfoHash: h1, Title: "Sample Series Vol. 01", Category: "3_1"},
+		{InfoHash: h2, Title: "Sample Series Vol. 02", Category: "3_1"},
+	}); err != nil {
+		t.Fatalf("UpsertTorrents failed: %v", err)
+	}
+	if err := s.UpsertTorrentMapping(ctx, TorrentMappingRecord{InfoHash: h1, AniListID: 777, UpdatedAt: 123}); err != nil {
+		t.Fatalf("UpsertTorrentMapping failed: %v", err)
+	}
+	got, err := s.GetTorrentMapping(ctx, h1)
+	if err != nil || got == nil || got.AniListID != 777 || got.UpdatedAt != 123 {
+		t.Fatalf("unexpected torrent mapping: %+v err=%v", got, err)
+	}
+	if none, err := s.GetTorrentMapping(ctx, h2); err != nil || none != nil {
+		t.Fatalf("expected nil mapping for h2, got %+v err=%v", none, err)
+	}
+	all, err := s.ListTorrentMappings(ctx)
+	if err != nil || len(all) != 1 || all[h1].AniListID != 777 {
+		t.Fatalf("unexpected all mappings: %+v err=%v", all, err)
+	}
+	mappedTorrents, err := s.ListTorrentsByMappingAniList(ctx, 777, 10)
+	if err != nil || len(mappedTorrents) != 1 || mappedTorrents[0].InfoHash != h1 {
+		t.Fatalf("unexpected mapped torrents: %+v err=%v", mappedTorrents, err)
+	}
+	if err := s.UpsertTorrentMapping(ctx, TorrentMappingRecord{InfoHash: h1, AniListID: 888}); err != nil {
+		t.Fatalf("UpsertTorrentMapping update failed: %v", err)
+	}
+	if got, err := s.GetTorrentMapping(ctx, h1); err != nil || got == nil || got.AniListID != 888 {
+		t.Fatalf("expected updated mapping, got %+v err=%v", got, err)
+	}
+	if err := s.DeleteTorrentMapping(ctx, h1); err != nil {
+		t.Fatalf("DeleteTorrentMapping failed: %v", err)
+	}
+	if none, err := s.GetTorrentMapping(ctx, h1); err != nil || none != nil {
+		t.Fatalf("expected mapping deleted, got %+v err=%v", none, err)
+	}
+	if err := s.UpsertTorrentMapping(ctx, TorrentMappingRecord{InfoHash: h1, AniListID: 777}); err != nil {
+		t.Fatalf("UpsertTorrentMapping for cascade failed: %v", err)
+	}
+	if err := s.DeleteTorrent(ctx, h1); err != nil {
+		t.Fatalf("DeleteTorrent failed: %v", err)
+	}
+	if none, err := s.GetTorrentMapping(ctx, h1); err != nil || none != nil {
+		t.Fatalf("expected mapping cascaded with torrent, got %+v err=%v", none, err)
+	}
+}
+
 func TestReleaseOverridesSurviveTorrentFileReplacement(t *testing.T) {
 	s, err := Open(filepath.Join(t.TempDir(), "release-overrides.db"))
 	if err != nil {

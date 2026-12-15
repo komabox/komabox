@@ -106,6 +106,13 @@ type TitleMappingRecord struct {
 	UpdatedAt       int64  `json:"updatedAt"`
 }
 
+// TorrentMappingRecord stores a per-torrent AniList override.
+type TorrentMappingRecord struct {
+	InfoHash  string `json:"infoHash"`
+	AniListID int    `json:"anilistId"`
+	UpdatedAt int64  `json:"updatedAt"`
+}
+
 // TitleMappingView joins a TitleMappingRecord with optional cached AniList metadata.
 type TitleMappingView struct {
 	TitleMappingRecord
@@ -291,6 +298,13 @@ CREATE TABLE IF NOT EXISTS title_mappings (
 	custom_cover_url TEXT NOT NULL DEFAULT '',
 	display_title TEXT NOT NULL DEFAULT '',
 	updated_at INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS torrent_mappings (
+	info_hash TEXT PRIMARY KEY,
+	anilist_id INTEGER NOT NULL DEFAULT 0,
+	updated_at INTEGER NOT NULL DEFAULT 0,
+	FOREIGN KEY (info_hash) REFERENCES torrents(info_hash) ON DELETE CASCADE
 );
 
 CREATE TABLE IF NOT EXISTS debrid_cache (
@@ -1667,6 +1681,111 @@ WHERE anilist_id = ?
 func (s *Store) DeleteTitleMapping(ctx context.Context, normalizedTitle string) error {
 	_, err := s.db.ExecContext(ctx, `DELETE FROM title_mappings WHERE normalized_title = ?`, strings.TrimSpace(strings.ToLower(normalizedTitle)))
 	return err
+}
+
+// GetTorrentMapping retrieves a per-torrent AniList override if present.
+func (s *Store) GetTorrentMapping(ctx context.Context, infoHash string) (*TorrentMappingRecord, error) {
+	hash := strings.ToLower(strings.TrimSpace(infoHash))
+	if hash == "" {
+		return nil, nil
+	}
+	var rec TorrentMappingRecord
+	err := s.db.QueryRowContext(ctx, `
+SELECT info_hash, anilist_id, updated_at
+FROM torrent_mappings
+WHERE info_hash = ?
+`, hash).Scan(&rec.InfoHash, &rec.AniListID, &rec.UpdatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &rec, nil
+}
+
+// UpsertTorrentMapping stores a per-torrent AniList override (0 = explicitly unmatched).
+func (s *Store) UpsertTorrentMapping(ctx context.Context, rec TorrentMappingRecord) error {
+	hash := strings.ToLower(strings.TrimSpace(rec.InfoHash))
+	if hash == "" {
+		return errors.New("infoHash is required")
+	}
+	if rec.AniListID < 0 {
+		return errors.New("anilistId must be non-negative")
+	}
+	updated := rec.UpdatedAt
+	if updated == 0 {
+		updated = time.Now().UTC().Unix()
+	}
+	_, err := s.db.ExecContext(ctx, `
+INSERT INTO torrent_mappings (info_hash, anilist_id, updated_at)
+VALUES (?, ?, ?)
+ON CONFLICT(info_hash) DO UPDATE SET
+	anilist_id = excluded.anilist_id,
+	updated_at = excluded.updated_at
+`, hash, rec.AniListID, updated)
+	return err
+}
+
+// DeleteTorrentMapping removes a per-torrent AniList override.
+func (s *Store) DeleteTorrentMapping(ctx context.Context, infoHash string) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM torrent_mappings WHERE info_hash = ?`, strings.ToLower(strings.TrimSpace(infoHash)))
+	return err
+}
+
+// ListTorrentMappings returns all per-torrent AniList overrides keyed by infohash.
+func (s *Store) ListTorrentMappings(ctx context.Context) (map[string]TorrentMappingRecord, error) {
+	rows, err := s.db.QueryContext(ctx, `
+SELECT info_hash, anilist_id, updated_at
+FROM torrent_mappings
+`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := make(map[string]TorrentMappingRecord)
+	for rows.Next() {
+		var rec TorrentMappingRecord
+		if err := rows.Scan(&rec.InfoHash, &rec.AniListID, &rec.UpdatedAt); err != nil {
+			return nil, err
+		}
+		out[rec.InfoHash] = rec
+	}
+	return out, rows.Err()
+}
+
+// ListTorrentsByMappingAniList returns torrents explicitly mapped to an AniList ID.
+func (s *Store) ListTorrentsByMappingAniList(ctx context.Context, anilistID int, limit int) ([]TorrentRecord, error) {
+	if anilistID <= 0 {
+		return nil, nil
+	}
+	if limit <= 0 {
+		limit = 200
+	}
+	rows, err := s.db.QueryContext(ctx, `
+SELECT t.info_hash, t.nyaa_id, t.title, t.raw_metainfo, t.category, t.size, t.size_label,
+       t.seeders, t.leechers, t.completed, t.published_at, t.updated_at
+FROM torrents t
+JOIN torrent_mappings tm ON tm.info_hash = t.info_hash
+WHERE tm.anilist_id = ?
+ORDER BY t.published_at DESC, t.updated_at DESC
+LIMIT ?
+`, anilistID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []TorrentRecord
+	for rows.Next() {
+		rec, err := scanTorrentRecord(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, rec)
+	}
+	return out, rows.Err()
 }
 
 // UpdateTorrentCategory updates a torrent's category, allowing the explicit empty Uncategorized value.

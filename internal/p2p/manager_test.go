@@ -1174,3 +1174,48 @@ func TestScanStorageBackfillsAlreadyAdoptedExternalEntry(t *testing.T) {
 		t.Fatalf("expected 1 scanned file backfilled for already-adopted entry, got %d", len(files))
 	}
 }
+
+func TestScanStorageAdoptsSyntheticEntryUncategorized(t *testing.T) {
+	tmp := t.TempDir()
+	torrentDir := filepath.Join(tmp, "torrents")
+	if err := os.MkdirAll(torrentDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	folder := filepath.Join(torrentDir, "Sample Series")
+	if err := os.MkdirAll(folder, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeSampleCBZ(t, filepath.Join(folder, "Sample Series v01.cbz"))
+
+	st, err := store.Open(filepath.Join(tmp, "p2p-uncategorized.db"))
+	if err != nil {
+		t.Fatalf("Open store failed: %v", err)
+	}
+	defer st.Close()
+
+	cfg := config.Load()
+	cfg.TorrentDir = torrentDir
+	cfg.DataDir = filepath.Join(tmp, "data")
+	mgr, err := NewManager(cfg, st, Options{DisableNetwork: true})
+	if err != nil {
+		t.Fatalf("NewManager failed: %v", err)
+	}
+	defer mgr.Close()
+
+	ctx := context.Background()
+	res, err := mgr.ScanStorage(ctx)
+	if err != nil || res.AdoptedEntries != 1 {
+		t.Fatalf("ScanStorage failed: res=%+v err=%v", res, err)
+	}
+	statuses, err := mgr.ListStatus(ctx)
+	if err != nil || len(statuses) != 1 {
+		t.Fatalf("expected 1 status, got %+v err=%v", statuses, err)
+	}
+	rec, err := st.GetTorrentByInfoHash(ctx, statuses[0].InfoHash)
+	if err != nil || rec == nil {
+		t.Fatalf("expected adopted torrent record, got %+v err=%v", rec, err)
+	}
+	if rec.Category != "" {
+		t.Fatalf("expected uncategorized category, got %q", rec.Category)
+	}
+}

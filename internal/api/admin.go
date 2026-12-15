@@ -773,6 +773,7 @@ func (s *Server) handleAdminUpsertMapping(w http.ResponseWriter, r *http.Request
 		NormalizedTitle string `json:"normalizedTitle"`
 		AniListID       int    `json:"anilistId"`
 		CustomCoverURL  string `json:"customCoverUrl"`
+		DisplayTitle    string `json:"displayTitle"`
 	}
 	if err := decodeJSONBody(w, r, &body); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json body")
@@ -808,6 +809,7 @@ func (s *Server) handleAdminUpsertMapping(w http.ResponseWriter, r *http.Request
 		AniListID:       body.AniListID,
 		ManualOverride:  true,
 		CustomCoverURL:  customCover,
+		DisplayTitle:    strings.TrimSpace(body.DisplayTitle),
 		UpdatedAt:       time.Now().UTC().Unix(),
 	})
 	if err != nil {

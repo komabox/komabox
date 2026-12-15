@@ -20,7 +20,14 @@ import { useApp } from "../context/AppContext";
 import { apiJSON, DEFAULT_PAGE_CACHE_TTL_MS, peekCachedJSON } from "../lib/api";
 import { copyToClipboard } from "../lib/clipboard";
 import { useDocumentTitle } from "../lib/documentTitle";
-import { fmtBytes, fmtDate, fmtProviderName, fmtRate, fmtTransferState } from "../lib/format";
+import {
+  fmtBytes,
+  fmtDate,
+  fmtProviderName,
+  fmtRate,
+  fmtTorrentTransferState,
+  fmtTransferState,
+} from "../lib/format";
 import { formatRepoLabel, getRepoDirectAdd } from "../lib/repos";
 import type { BrowseResult, DownloadsResponse, P2PDownload, SeriesSummary } from "../types/api";
 
@@ -271,11 +278,11 @@ export function HomePage() {
         </Link>
 
         <Link
-          to="/admin/mappings"
+          to="/admin/library"
           className="group rounded-xl border border-neutral-800 bg-neutral-900/80 p-4 transition-colors hover:border-neutral-700"
         >
           <div className="flex items-center justify-between text-xs text-neutral-400">
-            <span>Catalog &amp; Mappings</span>
+            <span>Library</span>
             <Link2 className="h-4 w-4 text-emerald-400" />
           </div>
           <div className="mt-2 text-2xl font-bold text-neutral-100">
@@ -431,7 +438,7 @@ export function HomePage() {
                               : "border-neutral-700 bg-neutral-800 text-neutral-300"
                         }`}
                       >
-                        {fmtTransferState(t.state)}
+                        {fmtTorrentTransferState(t.state, t.missing, t.bytesDone, t.totalBytes)}
                       </span>
                     </div>
                     <div className="mt-2 flex items-center gap-3">

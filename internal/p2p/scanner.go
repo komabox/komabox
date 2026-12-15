@@ -302,7 +302,7 @@ func (m *Manager) ScanStorage(ctx context.Context) (ScanResult, error) {
 		_ = m.store.UpsertTorrents(ctx, []store.TorrentRecord{{
 			InfoHash:    syntheticHash,
 			Title:       strings.TrimSuffix(name, filepath.Ext(name)),
-			Category:    nyaa.CategoryEnglish,
+			Category:    "",
 			Size:        totalSize,
 			PublishedAt: modTime,
 			UpdatedAt:   now,

@@ -91,6 +91,7 @@ type TitleMappingRecord struct {
 	AniListID       int    `json:"anilistId"`
 	ManualOverride  bool   `json:"manualOverride"`
 	CustomCoverURL  string `json:"customCoverUrl"`
+	DisplayTitle    string `json:"displayTitle"`
 	UpdatedAt       int64  `json:"updatedAt"`
 }
 
@@ -265,6 +266,7 @@ CREATE TABLE IF NOT EXISTS title_mappings (
 	anilist_id INTEGER NOT NULL DEFAULT 0,
 	manual_override INTEGER NOT NULL DEFAULT 0,
 	custom_cover_url TEXT NOT NULL DEFAULT '',
+	display_title TEXT NOT NULL DEFAULT '',
 	updated_at INTEGER NOT NULL DEFAULT 0
 );
 
@@ -332,6 +334,11 @@ CREATE TABLE IF NOT EXISTS series_discovery (
 		{"normalized_series", `ALTER TABLE torrent_files ADD COLUMN normalized_series TEXT NOT NULL DEFAULT ''`},
 	}); err != nil {
 		return fmt.Errorf("migrate torrent_files columns: %w", err)
+	}
+	if err := s.ensureTableColumns("title_mappings", []columnMigration{
+		{"display_title", `ALTER TABLE title_mappings ADD COLUMN display_title TEXT NOT NULL DEFAULT ''`},
+	}); err != nil {
+		return fmt.Errorf("migrate title_mappings columns: %w", err)
 	}
 	if err := s.migrateDebridCacheTable(); err != nil {
 		return fmt.Errorf("migrate debrid_cache table: %w", err)
@@ -586,6 +593,30 @@ FROM torrents
 ORDER BY published_at DESC, updated_at DESC
 LIMIT ?
 `, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []TorrentRecord
+	for rows.Next() {
+		rec, err := scanTorrentRecord(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, rec)
+	}
+	return out, rows.Err()
+}
+
+// ListAllTorrents returns every stored torrent record.
+func (s *Store) ListAllTorrents(ctx context.Context) ([]TorrentRecord, error) {
+	rows, err := s.db.QueryContext(ctx, `
+SELECT info_hash, nyaa_id, title, raw_metainfo, category, size, size_label,
+       seeders, leechers, completed, published_at, updated_at
+FROM torrents
+ORDER BY updated_at DESC, info_hash ASC
+`)
 	if err != nil {
 		return nil, err
 	}
@@ -1299,10 +1330,34 @@ func (s *Store) GetTitleMapping(ctx context.Context, normalizedTitle string) (*T
 	var rec TitleMappingRecord
 	var manualInt int
 	err := s.db.QueryRowContext(ctx, `
-SELECT normalized_title, anilist_id, manual_override, custom_cover_url, updated_at
+SELECT normalized_title, anilist_id, manual_override, custom_cover_url, display_title, updated_at
 FROM title_mappings
 WHERE normalized_title = ?
-`, key).Scan(&rec.NormalizedTitle, &rec.AniListID, &manualInt, &rec.CustomCoverURL, &rec.UpdatedAt)
+`, key).Scan(&rec.NormalizedTitle, &rec.AniListID, &manualInt, &rec.CustomCoverURL, &rec.DisplayTitle, &rec.UpdatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	rec.ManualOverride = manualInt != 0
+	return &rec, nil
+}
+
+// GetManualMappingForAniList returns the preferred manual/custom-cover mapping for an AniList ID.
+func (s *Store) GetManualMappingForAniList(ctx context.Context, anilistID int) (*TitleMappingRecord, error) {
+	if anilistID <= 0 {
+		return nil, nil
+	}
+	var rec TitleMappingRecord
+	var manualInt int
+	err := s.db.QueryRowContext(ctx, `
+SELECT normalized_title, anilist_id, manual_override, custom_cover_url, display_title, updated_at
+FROM title_mappings
+WHERE anilist_id = ? AND (manual_override = 1 OR custom_cover_url != '')
+ORDER BY manual_override DESC, updated_at DESC, normalized_title ASC
+LIMIT 1
+`, anilistID).Scan(&rec.NormalizedTitle, &rec.AniListID, &manualInt, &rec.CustomCoverURL, &rec.DisplayTitle, &rec.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -1330,33 +1385,35 @@ func (s *Store) UpsertTitleMapping(ctx context.Context, rec TitleMappingRecord) 
 
 	if rec.ManualOverride {
 		_, err := s.db.ExecContext(ctx, `
-INSERT INTO title_mappings (normalized_title, anilist_id, manual_override, custom_cover_url, updated_at)
-VALUES (?, ?, 1, ?, ?)
+INSERT INTO title_mappings (normalized_title, anilist_id, manual_override, custom_cover_url, display_title, updated_at)
+VALUES (?, ?, 1, ?, ?, ?)
 ON CONFLICT(normalized_title) DO UPDATE SET
 	anilist_id = excluded.anilist_id,
 	manual_override = 1,
 	custom_cover_url = excluded.custom_cover_url,
+	display_title = excluded.display_title,
 	updated_at = excluded.updated_at
-`, key, rec.AniListID, rec.CustomCoverURL, updated)
+`, key, rec.AniListID, rec.CustomCoverURL, rec.DisplayTitle, updated)
 		return err
 	}
 
 	_, err := s.db.ExecContext(ctx, `
-INSERT INTO title_mappings (normalized_title, anilist_id, manual_override, custom_cover_url, updated_at)
-VALUES (?, ?, ?, ?, ?)
+INSERT INTO title_mappings (normalized_title, anilist_id, manual_override, custom_cover_url, display_title, updated_at)
+VALUES (?, ?, ?, ?, ?, ?)
 ON CONFLICT(normalized_title) DO UPDATE SET
 	anilist_id = excluded.anilist_id,
 	custom_cover_url = CASE WHEN excluded.custom_cover_url != '' THEN excluded.custom_cover_url ELSE title_mappings.custom_cover_url END,
+	display_title = CASE WHEN title_mappings.display_title != '' THEN title_mappings.display_title ELSE excluded.display_title END,
 	updated_at = excluded.updated_at
 WHERE title_mappings.manual_override = 0
-`, key, rec.AniListID, manualInt, rec.CustomCoverURL, updated)
+`, key, rec.AniListID, manualInt, rec.CustomCoverURL, rec.DisplayTitle, updated)
 	return err
 }
 
 // ListTitleMappings returns all stored title mappings ordered by updated_at descending.
 func (s *Store) ListTitleMappings(ctx context.Context) ([]TitleMappingRecord, error) {
 	rows, err := s.db.QueryContext(ctx, `
-SELECT normalized_title, anilist_id, manual_override, custom_cover_url, updated_at
+SELECT normalized_title, anilist_id, manual_override, custom_cover_url, display_title, updated_at
 FROM title_mappings
 ORDER BY updated_at DESC, normalized_title ASC
 `)
@@ -1369,7 +1426,7 @@ ORDER BY updated_at DESC, normalized_title ASC
 	for rows.Next() {
 		var rec TitleMappingRecord
 		var manualInt int
-		if err := rows.Scan(&rec.NormalizedTitle, &rec.AniListID, &manualInt, &rec.CustomCoverURL, &rec.UpdatedAt); err != nil {
+		if err := rows.Scan(&rec.NormalizedTitle, &rec.AniListID, &manualInt, &rec.CustomCoverURL, &rec.DisplayTitle, &rec.UpdatedAt); err != nil {
 			return nil, err
 		}
 		rec.ManualOverride = manualInt != 0
@@ -1431,7 +1488,7 @@ LEFT JOIN metadata_cache mc ON mc.anilist_id = tm.anilist_id AND tm.anilist_id >
 	}
 
 	offset := (page - 1) * limit
-	selectSQL := `SELECT tm.normalized_title, tm.anilist_id, tm.manual_override, tm.custom_cover_url, tm.updated_at, COALESCE(mc.title, ''), COALESCE(mc.cover_url, '')` +
+	selectSQL := `SELECT tm.normalized_title, tm.anilist_id, tm.manual_override, tm.custom_cover_url, tm.display_title, tm.updated_at, COALESCE(mc.title, ''), COALESCE(mc.cover_url, '')` +
 		fromClause + whereClause + `
 ORDER BY tm.updated_at DESC, tm.normalized_title ASC
 LIMIT ? OFFSET ?`
@@ -1452,6 +1509,7 @@ LIMIT ? OFFSET ?`
 			&item.AniListID,
 			&manualInt,
 			&item.CustomCoverURL,
+			&item.DisplayTitle,
 			&item.UpdatedAt,
 			&item.MatchedTitle,
 			&item.MatchedCover,
@@ -1501,6 +1559,32 @@ WHERE anilist_id = ?
 func (s *Store) DeleteTitleMapping(ctx context.Context, normalizedTitle string) error {
 	_, err := s.db.ExecContext(ctx, `DELETE FROM title_mappings WHERE normalized_title = ?`, strings.TrimSpace(strings.ToLower(normalizedTitle)))
 	return err
+}
+
+// UpdateTorrentCategory updates a torrent's category, allowing the explicit empty Uncategorized value.
+func (s *Store) UpdateTorrentCategory(ctx context.Context, infoHash, category string) error {
+	hash := strings.ToLower(strings.TrimSpace(infoHash))
+	if hash == "" {
+		return errors.New("infoHash is required")
+	}
+	cat := strings.TrimSpace(category)
+	switch cat {
+	case "", "3_1", "3_2", "3_3":
+	default:
+		return fmt.Errorf("invalid category %q", category)
+	}
+	res, err := s.db.ExecContext(ctx, `UPDATE torrents SET category = ?, updated_at = ? WHERE info_hash = ?`, cat, time.Now().UTC().Unix(), hash)
+	if err != nil {
+		return err
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if affected == 0 {
+		return fmt.Errorf("torrent %s not found", hash)
+	}
+	return nil
 }
 
 // GetDebridCacheBatch fetches non-expired cached Debrid entries for a provider and batch of infohashes.

@@ -3,7 +3,7 @@
 
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { RefreshCw, Search, Settings, Trash2 } from "lucide-react";
+import { Search, Settings, Trash2 } from "lucide-react";
 import { useApp } from "../context/AppContext";
 import { apiJSON } from "../lib/api";
 import { useDocumentTitle } from "../lib/documentTitle";
@@ -27,7 +27,6 @@ const issueKindClass: Record<StorageIssueKind, string> = {
 export function StoragePage() {
   const { overview, refreshOverview, notify, confirm } = useApp();
   useDocumentTitle("Storage & Cache", "Komabox Admin");
-  const [scanning, setScanning] = useState(false);
   const [purgingScope, setPurgingScope] = useState<string | null>(null);
   const [analyzing, setAnalyzing] = useState(false);
   const [analysis, setAnalysis] = useState<StorageAnalysis | null>(null);
@@ -47,26 +46,6 @@ export function StoragePage() {
   const debridPct = debridUnlimited
     ? 0
     : Math.min(100, Math.round((debridUsed / debridLimit) * 100));
-
-  const rescanStorage = async () => {
-    setScanning(true);
-    try {
-      const res = await apiJSON<{
-        scannedTorrents: number;
-        adoptedEntries: number;
-        prunedEntries: number;
-      }>("/admin/api/storage/scan", { method: "POST" });
-      notify(
-        `Scanned ${res.scannedTorrents} .torrent files, adopted ${res.adoptedEntries}, pruned ${res.prunedEntries}`,
-        "success",
-      );
-      await refreshOverview();
-    } catch (err) {
-      notify(err instanceof Error ? err.message : "Scan failed", "error");
-    } finally {
-      setScanning(false);
-    }
-  };
 
   const analyzeStorage = async () => {
     setAnalyzing(true);
@@ -372,19 +351,13 @@ export function StoragePage() {
           <div>
             <h3 className="text-sm font-semibold text-neutral-100">Torrent Library</h3>
             <p className="text-[11px] text-neutral-400">
-              Managed P2P downloads and adopted torrents; pinned entries are never auto-evicted
+              Managed P2P downloads and adopted torrents; pinned entries are never auto-evicted.{" "}
+              <Link to="/admin/library" className="text-brand-300 hover:underline">
+                Organize in Library
+              </Link>
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              disabled={scanning}
-              onClick={() => void rescanStorage()}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-brand-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-brand-500 disabled:opacity-60"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${scanning ? "animate-spin" : ""}`} />
-              Rescan &amp; Adopt
-            </button>
             <button
               type="button"
               disabled={purgingScope !== null}

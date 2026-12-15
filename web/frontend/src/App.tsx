@@ -1,7 +1,7 @@
 // Copyright 2026 The Komabox Authors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { BrowserRouter, Navigate, Outlet, Route, Routes } from "react-router-dom";
+import { BrowserRouter, Navigate, Outlet, Route, Routes, useLocation } from "react-router-dom";
 import { Layout } from "./components/Layout";
 import { ReaderLayout } from "./components/ReaderLayout";
 import { AppProvider } from "./context/AppContext";
@@ -13,7 +13,7 @@ import { HomePage } from "./pages/HomePage";
 import { IndexerPage } from "./pages/IndexerPage";
 import { LogsPage } from "./pages/LogsPage";
 import { MangaReleaseRedirectPage } from "./pages/MangaReleaseRedirectPage";
-import { MappingsPage } from "./pages/MappingsPage";
+import { LibraryPage } from "./pages/LibraryPage";
 import { ReaderBrowsePage } from "./pages/ReaderBrowsePage";
 import { ReaderHomePage } from "./pages/ReaderHomePage";
 import { ReaderPage } from "./pages/ReaderPage";
@@ -37,6 +37,11 @@ function ReaderStandaloneLayout() {
   const { gateOpen } = useReaderAuth();
   if (gateOpen) return <div className="min-h-screen bg-neutral-950" />;
   return <Outlet />;
+}
+
+function MappingsRedirect() {
+  const location = useLocation();
+  return <Navigate to={`/admin/library${location.search}`} replace />;
 }
 
 export function App() {
@@ -67,7 +72,8 @@ export function App() {
           <Route path="reader/:releaseToken" element={<ReaderPage />} />
           <Route path="explorer" element={<ExplorerPage />} />
           <Route path="logs" element={<LogsPage />} />
-          <Route path="mappings" element={<MappingsPage />} />
+          <Route path="library" element={<LibraryPage />} />
+          <Route path="mappings" element={<MappingsRedirect />} />
           <Route path="storage" element={<StoragePage />} />
           <Route path="services" element={<ServicesPage />} />
           <Route path="settings" element={<SettingsPage />} />

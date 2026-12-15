@@ -707,7 +707,7 @@ export function IndexerPage() {
 
                       {item.normalizedTitle && (
                         <Link
-                          to={`/admin/mappings?${new URLSearchParams({
+                          to={`/admin/library?${new URLSearchParams({
                             norm: item.normalizedTitle,
                           }).toString()}`}
                           title="Map normalized title to an AniList manga"

@@ -289,7 +289,7 @@ export function SeriesPage() {
                       Deep Search Indexer
                     </Link>
                     <Link
-                      to={`/admin/mappings?${new URLSearchParams({
+                      to={`/admin/library?${new URLSearchParams({
                         norm: detail.normalizedKey || "",
                         anilistId: detail.anilistId ? String(detail.anilistId) : "",
                         cover: detail.coverUrl || "",

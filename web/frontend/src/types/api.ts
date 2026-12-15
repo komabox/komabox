@@ -264,6 +264,44 @@ export interface AniListResult {
   status: string;
 }
 
+export interface LibraryTorrent {
+  infoHash: string;
+  title: string;
+  category: string;
+  pinned: boolean;
+  state: string;
+  external: boolean;
+  missing: boolean;
+  size: number;
+  bytesDone: number;
+}
+
+export interface LibrarySeries {
+  id: string;
+  normalizedKey: string;
+  normalizedKeys: string[];
+  anilistId?: number;
+  title: string;
+  anilistTitle?: string;
+  displayTitle?: string;
+  customCoverUrl?: string;
+  coverUrl: string;
+  matched: boolean;
+  manualOverride: boolean;
+  hasMapping: boolean;
+  torrentCount: number;
+  totalBytes: number;
+  torrents: LibraryTorrent[];
+}
+
+export interface LibraryResponse {
+  items: LibrarySeries[];
+  total: number;
+  page: number;
+  limit: number;
+  hasNextPage: boolean;
+}
+
 export interface AdminSettings {
   nyaaUrl: string;
   defaultUncachedPolicy: string;

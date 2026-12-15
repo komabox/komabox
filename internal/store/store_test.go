@@ -6,6 +6,7 @@ package store
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"path/filepath"
 	"testing"
 	"time"
@@ -741,5 +742,161 @@ func TestPruneUnusedTorrents(t *testing.T) {
 	}
 	if m, err := s.GetTitleMapping(ctx, "unused anthology"); err != nil || m == nil || m.AniListID != 999 {
 		t.Fatalf("expected title_mappings preserved, got %+v err=%v", m, err)
+	}
+}
+
+func TestTitleMappingDisplayTitlePersistence(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "display-title.db"))
+	if err != nil {
+		t.Fatalf("Open failed: %v", err)
+	}
+	defer s.Close()
+
+	ctx := context.Background()
+	if err := s.UpsertTitleMapping(ctx, TitleMappingRecord{
+		NormalizedTitle: "sample series",
+		AniListID:       4242,
+		ManualOverride:  true,
+		DisplayTitle:    "Custom Sample",
+		CustomCoverURL:  "https://img.example.test/custom.jpg",
+	}); err != nil {
+		t.Fatalf("manual UpsertTitleMapping failed: %v", err)
+	}
+	got, err := s.GetTitleMapping(ctx, "sample series")
+	if err != nil || got == nil {
+		t.Fatalf("GetTitleMapping failed: %+v err=%v", got, err)
+	}
+	if got.DisplayTitle != "Custom Sample" || got.CustomCoverURL != "https://img.example.test/custom.jpg" {
+		t.Fatalf("unexpected manual mapping: %+v", got)
+	}
+
+	if err := s.UpsertTitleMapping(ctx, TitleMappingRecord{
+		NormalizedTitle: "auto series",
+		AniListID:       5151,
+		ManualOverride:  false,
+		DisplayTitle:    "Auto Display",
+	}); err != nil {
+		t.Fatalf("auto UpsertTitleMapping failed: %v", err)
+	}
+	if err := s.UpsertTitleMapping(ctx, TitleMappingRecord{
+		NormalizedTitle: "auto series",
+		AniListID:       5151,
+		ManualOverride:  false,
+		DisplayTitle:    "",
+	}); err != nil {
+		t.Fatalf("auto UpsertTitleMapping refresh failed: %v", err)
+	}
+	autoGot, err := s.GetTitleMapping(ctx, "auto series")
+	if err != nil || autoGot == nil || autoGot.DisplayTitle != "Auto Display" {
+		t.Fatalf("expected auto display title preserved, got %+v err=%v", autoGot, err)
+	}
+
+	listed, err := s.ListTitleMappings(ctx)
+	if err != nil {
+		t.Fatalf("ListTitleMappings failed: %v", err)
+	}
+	seen := map[string]string{}
+	for _, m := range listed {
+		seen[m.NormalizedTitle] = m.DisplayTitle
+	}
+	if seen["sample series"] != "Custom Sample" || seen["auto series"] != "Auto Display" {
+		t.Fatalf("ListTitleMappings missing display titles: %+v", seen)
+	}
+
+	queried, err := s.QueryTitleMappings(ctx, TitleMappingQuery{})
+	if err != nil {
+		t.Fatalf("QueryTitleMappings failed: %v", err)
+	}
+	qSeen := map[string]string{}
+	for _, m := range queried.Items {
+		qSeen[m.NormalizedTitle] = m.DisplayTitle
+	}
+	if qSeen["sample series"] != "Custom Sample" || qSeen["auto series"] != "Auto Display" {
+		t.Fatalf("QueryTitleMappings missing display titles: %+v", qSeen)
+	}
+
+	rows, err := s.db.Query(`PRAGMA table_info(title_mappings)`)
+	if err != nil {
+		t.Fatalf("PRAGMA table_info failed: %v", err)
+	}
+	defer rows.Close()
+	hasDisplayTitle := false
+	for rows.Next() {
+		var cid int
+		var name, ctype string
+		var notnull, pk int
+		var dflt sql.NullString
+		if err := rows.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk); err != nil {
+			t.Fatalf("scan table_info failed: %v", err)
+		}
+		if name == "display_title" {
+			hasDisplayTitle = true
+		}
+	}
+	if !hasDisplayTitle {
+		t.Fatalf("expected title_mappings.display_title column")
+	}
+}
+
+func TestGetManualMappingForAniListAndCategoryUpdate(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "manual-mapping.db"))
+	if err != nil {
+		t.Fatalf("Open failed: %v", err)
+	}
+	defer s.Close()
+
+	ctx := context.Background()
+	if err := s.UpsertTitleMapping(ctx, TitleMappingRecord{
+		NormalizedTitle: "auto key",
+		AniListID:       500,
+		ManualOverride:  false,
+		UpdatedAt:       100,
+	}); err != nil {
+		t.Fatalf("auto mapping upsert failed: %v", err)
+	}
+	if err := s.UpsertTitleMapping(ctx, TitleMappingRecord{
+		NormalizedTitle: "manual key",
+		AniListID:       500,
+		ManualOverride:  true,
+		UpdatedAt:       50,
+	}); err != nil {
+		t.Fatalf("manual mapping upsert failed: %v", err)
+	}
+	preferred, err := s.GetManualMappingForAniList(ctx, 500)
+	if err != nil || preferred == nil || preferred.NormalizedTitle != "manual key" {
+		t.Fatalf("expected manual key preferred, got %+v err=%v", preferred, err)
+	}
+	if none, err := s.GetManualMappingForAniList(ctx, 999); err != nil || none != nil {
+		t.Fatalf("expected nil for unknown AniList, got %+v err=%v", none, err)
+	}
+
+	h1 := "1212121212121212121212121212121212121212"
+	if err := s.UpsertTorrents(ctx, []TorrentRecord{{
+		InfoHash: h1,
+		Title:    "Sample Series Vol. 01",
+		Category: "3_1",
+	}}); err != nil {
+		t.Fatalf("UpsertTorrents failed: %v", err)
+	}
+	if err := s.UpdateTorrentCategory(ctx, h1, ""); err != nil {
+		t.Fatalf("UpdateTorrentCategory empty failed: %v", err)
+	}
+	if got, err := s.GetTorrentByInfoHash(ctx, h1); err != nil || got == nil || got.Category != "" {
+		t.Fatalf("expected empty category, got %+v err=%v", got, err)
+	}
+	if err := s.UpdateTorrentCategory(ctx, h1, "3_3"); err != nil {
+		t.Fatalf("UpdateTorrentCategory raw failed: %v", err)
+	}
+	if got, err := s.GetTorrentByInfoHash(ctx, h1); err != nil || got == nil || got.Category != "3_3" {
+		t.Fatalf("expected raw category, got %+v err=%v", got, err)
+	}
+	if err := s.UpdateTorrentCategory(ctx, h1, "3_0"); err == nil {
+		t.Fatalf("expected invalid category 3_0 to fail")
+	}
+	if err := s.UpdateTorrentCategory(ctx, h1, "bad"); err == nil {
+		t.Fatalf("expected invalid category bad to fail")
+	}
+	if err := s.UpdateTorrentCategory(ctx, "ffffffffffffffffffffffffffffffffffffffff", "3_1"); err == nil {
+		t.Fatalf("expected unknown hash to fail")
 	}
 }

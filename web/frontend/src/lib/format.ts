@@ -263,6 +263,27 @@ export function fmtTransferState(state?: string): string {
   }
 }
 
+export function isPartialTransfer(
+  state?: string,
+  bytesDone?: number,
+  totalBytes?: number,
+): boolean {
+  const s = (state || "").trim().toLowerCase();
+  if (s !== "completed" && s !== "seeding") return false;
+  return (totalBytes || 0) > 0 && (bytesDone || 0) < (totalBytes || 0);
+}
+
+export function fmtTorrentTransferState(
+  state?: string,
+  missing?: boolean,
+  bytesDone?: number,
+  totalBytes?: number,
+): string {
+  if (missing) return fmtTransferState("missing");
+  if (isPartialTransfer(state, bytesDone, totalBytes)) return "Partial";
+  return fmtTransferState(state);
+}
+
 export function fmtProviderName(provider?: string): string {
   const p = (provider || "").trim();
   if (!p) return "";

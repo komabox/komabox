@@ -9,7 +9,7 @@ import {
   Download,
   HardDrive,
   Home,
-  Link2,
+  Library,
   Menu,
   ScrollText,
   Search,
@@ -24,12 +24,12 @@ import { fmtDuration, fmtProviderName } from "../lib/format";
 
 const navItems = [
   { to: "/admin", label: "Home", icon: Home, end: true },
-  { to: "/admin/downloads", label: "Downloads & Queue", icon: Download, end: false },
+  { to: "/admin/library", label: "Library", icon: Library, end: false },
   { to: "/admin/browse", label: "Browse & Search", icon: Compass, end: false },
   { to: "/admin/indexer", label: "Indexer Search", icon: Search, end: false },
-  { to: "/admin/services", label: "Services", icon: Cloud, end: false },
+  { to: "/admin/downloads", label: "Downloads & Queue", icon: Download, end: false },
   { to: "/admin/storage", label: "Storage & Cache", icon: HardDrive, end: false },
-  { to: "/admin/mappings", label: "Catalog & Mappings", icon: Link2, end: false },
+  { to: "/admin/services", label: "Services", icon: Cloud, end: false },
   { to: "/admin/logs", label: "Logs", icon: ScrollText, end: false },
   { to: "/admin/explorer", label: "API Explorer", icon: Terminal, end: false },
 ];

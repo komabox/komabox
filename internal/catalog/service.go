@@ -302,12 +302,10 @@ func (s *Service) GetSeries(ctx context.Context, seriesID string) (SeriesDetail,
 			NormalizedKey:  nyaa.NormalizeTitle(meta.Title),
 			NeedsDiscovery: s.seriesNeedsDiscovery(ctx, canonicalID, s.nowFn()),
 		}
-		if detail.NormalizedKey != "" {
-			if mapping, err := s.store.GetTitleMapping(ctx, detail.NormalizedKey); err == nil && mapping != nil {
-				detail.ManualOverride = mapping.ManualOverride
-				if mapping.CustomCoverURL != "" {
-					detail.CoverURL = mapping.CustomCoverURL
-				}
+		if mapping, err := s.store.GetManualMappingForAniList(ctx, anilistID); err == nil && mapping != nil {
+			detail.ManualOverride = mapping.ManualOverride
+			if mapping.CustomCoverURL != "" {
+				detail.CoverURL = mapping.CustomCoverURL
 			}
 		}
 		return detail, nil
@@ -349,6 +347,9 @@ func (s *Service) GetSeries(ctx context.Context, seriesID string) (SeriesDetail,
 	}
 	if !foundSeriesTitle && fallbackTorrentTitle != "" {
 		displayTitle = fallbackTorrentTitle
+	}
+	if mapping != nil && strings.TrimSpace(mapping.DisplayTitle) != "" {
+		displayTitle = mapping.DisplayTitle
 	}
 
 	cover := ""
@@ -602,9 +603,13 @@ func (s *Service) ResolveSeriesForRelease(ctx context.Context, releaseToken stri
 // using local store metadata and title mappings without making external network calls.
 func (s *Service) ResolveSeriesForTorrent(ctx context.Context, infoHash, fallbackTitle string) string {
 	title := strings.TrimSpace(fallbackTitle)
+	category := ""
 	if s.store != nil && strings.TrimSpace(infoHash) != "" {
-		if t, err := s.store.GetTorrentByInfoHash(ctx, infoHash); err == nil && t != nil && strings.TrimSpace(t.Title) != "" {
-			title = t.Title
+		if t, err := s.store.GetTorrentByInfoHash(ctx, infoHash); err == nil && t != nil {
+			if strings.TrimSpace(t.Title) != "" {
+				title = t.Title
+			}
+			category = t.Category
 		}
 	}
 	if title == "" {
@@ -613,6 +618,7 @@ func (s *Service) ResolveSeriesForTorrent(ctx context.Context, infoHash, fallbac
 	parsed := parseNormalizedTorrent(store.TorrentRecord{
 		InfoHash: infoHash,
 		Title:    title,
+		Category: category,
 	})
 	if parsed.norm == "" {
 		return ""
@@ -989,6 +995,9 @@ func (s *Service) resolveSeriesFromCache(ctx context.Context, rawSeriesTitle, ra
 					},
 				}, fallback, true
 			}
+		}
+		if strings.TrimSpace(mapping.DisplayTitle) != "" {
+			fallback.Summary.Title = mapping.DisplayTitle
 		}
 		if mapping.ManualOverride || (!bypass && mapping.AniListID == 0 && now.Unix()-mapping.UpdatedAt < int64(negativeMatchTTL.Seconds())) {
 			if mapping.CustomCoverURL != "" {

@@ -1,0 +1,274 @@
+// Copyright 2026 The Komabox Authors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+import { useState } from "react";
+import { Link } from "react-router-dom";
+import { Pencil, Pin, PinOff, Trash2 } from "lucide-react";
+import { useApp } from "../context/AppContext";
+import { apiJSON } from "../lib/api";
+import { fmtBytes, fmtTorrentTransferState, isPartialTransfer } from "../lib/format";
+import type { LibrarySeries, LibraryTorrent } from "../types/api";
+import { LibrarySeriesEditor } from "./LibrarySeriesEditor";
+import { SeriesCover } from "./SeriesCover";
+
+export interface LibrarySeriesCardProps {
+  series: LibrarySeries;
+  onChanged: () => void;
+}
+
+const CATEGORY_OPTIONS = [
+  { value: "", label: "Uncategorized" },
+  { value: "3_1", label: "English" },
+  { value: "3_2", label: "Non-English" },
+  { value: "3_3", label: "Raw" },
+];
+
+export function LibrarySeriesCard({ series, onChanged }: LibrarySeriesCardProps) {
+  const { notify, confirm, refreshOverview } = useApp();
+  const [editing, setEditing] = useState(false);
+  const [busyHash, setBusyHash] = useState<string | null>(null);
+
+  const saveCategory = async (t: LibraryTorrent, category: string) => {
+    setBusyHash(t.infoHash);
+    try {
+      await apiJSON(`/admin/api/library/torrents/${encodeURIComponent(t.infoHash)}/category`, {
+        method: "PUT",
+        body: JSON.stringify({ category }),
+      });
+      notify("Category updated", "success");
+      onChanged();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Failed to update category", "error");
+    } finally {
+      setBusyHash(null);
+    }
+  };
+
+  const togglePin = async (t: LibraryTorrent) => {
+    setBusyHash(t.infoHash);
+    try {
+      await apiJSON(`/admin/api/downloads/${encodeURIComponent(t.infoHash)}/pin`, {
+        method: "POST",
+        body: JSON.stringify({ pinned: !t.pinned }),
+      });
+      notify(!t.pinned ? "Pinned" : "Unpinned", "success");
+      onChanged();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Failed to update pin", "error");
+    } finally {
+      setBusyHash(null);
+    }
+  };
+
+  const removeTorrent = async (t: LibraryTorrent) => {
+    const ok = await confirm({
+      title: "Remove Torrent",
+      message: `Remove "${t.title || t.infoHash}" and delete its files from the torrent directory? This cannot be undone.`,
+      confirmLabel: "Remove & Delete Files",
+      danger: true,
+    });
+    if (!ok) return;
+    setBusyHash(t.infoHash);
+    try {
+      await apiJSON(`/admin/api/downloads/${encodeURIComponent(t.infoHash)}?deleteFiles=true`, {
+        method: "DELETE",
+      });
+      notify("Torrent removed", "success");
+      onChanged();
+      void refreshOverview();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Failed to remove torrent", "error");
+    } finally {
+      setBusyHash(null);
+    }
+  };
+
+  const closeEditorAndReload = () => {
+    setEditing(false);
+    onChanged();
+  };
+
+  return (
+    <section className="rounded-xl border border-neutral-800 bg-neutral-900/80 p-4">
+      <div className="flex flex-col gap-4 sm:flex-row">
+        <div className="w-24 shrink-0 self-center sm:self-start">
+          <SeriesCover
+            src={series.coverUrl}
+            alt={series.title}
+            className="rounded-lg border border-neutral-800"
+          />
+        </div>
+
+        <div className="min-w-0 flex-1 space-y-2.5">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div className="min-w-0">
+              <h3 className="break-words text-base font-semibold text-neutral-100">
+                {series.title}
+              </h3>
+              {series.anilistTitle && series.anilistTitle !== series.title && (
+                <div className="mt-0.5 text-xs text-neutral-400">{series.anilistTitle}</div>
+              )}
+              <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-neutral-500">
+                <span className="font-mono">Key: {series.normalizedKey}</span>
+                {series.normalizedKeys.length > 1 && (
+                  <span className="font-mono">+{series.normalizedKeys.length - 1} keys</span>
+                )}
+                <span>
+                  {series.torrentCount} {series.torrentCount === 1 ? "torrent" : "torrents"} ·{" "}
+                  {fmtBytes(series.totalBytes)}
+                </span>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap gap-1.5">
+              {series.matched && series.anilistId ? (
+                <a
+                  href={`https://anilist.co/manga/${series.anilistId}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="rounded-full border border-[#02A9FF]/30 bg-[#152232] px-2.5 py-0.5 text-[11px] text-sky-300 hover:border-[#02A9FF]/60"
+                >
+                  AniList #{series.anilistId}
+                </a>
+              ) : (
+                <span className="rounded-full bg-amber-500/20 px-2.5 py-0.5 text-[11px] text-amber-300">
+                  Indexer Fallback
+                </span>
+              )}
+              {series.manualOverride && (
+                <span className="rounded-full bg-sky-500/20 px-2.5 py-0.5 text-[11px] text-sky-300">
+                  Manual Override
+                </span>
+              )}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setEditing((v) => !v)}
+              className="inline-flex items-center gap-1.5 rounded-md border border-neutral-700 bg-neutral-800 px-2.5 py-1 text-xs text-neutral-200 hover:border-neutral-500"
+            >
+              <Pencil className="h-3 w-3" />
+              {editing ? "Close Editor" : "Edit Match"}
+            </button>
+            <Link
+              to={`/admin/series/${encodeURIComponent(series.id)}`}
+              state={{ from: "/admin/library" }}
+              className="rounded-md border border-neutral-700 bg-neutral-800 px-2.5 py-1 text-xs text-neutral-200 hover:border-neutral-500"
+            >
+              Open Series
+            </Link>
+          </div>
+
+          {editing && (
+            <LibrarySeriesEditor
+              key={`${series.id}:${series.normalizedKeys.join(",")}:${series.anilistId || 0}`}
+              normalizedTitles={series.normalizedKeys}
+              initialAniListId={series.anilistId}
+              initialDisplayTitle={series.displayTitle}
+              initialCustomCoverUrl={series.customCoverUrl}
+              hasMapping={series.hasMapping}
+              onSaved={closeEditorAndReload}
+              onReset={closeEditorAndReload}
+              onCancel={() => setEditing(false)}
+            />
+          )}
+
+          {series.torrents.length === 0 ? (
+            <div className="rounded-lg border border-dashed border-neutral-800 px-3 py-2 text-xs text-neutral-500">
+              No local torrents — mapping-only entry.
+            </div>
+          ) : (
+            <div className="divide-y divide-neutral-800/80 overflow-hidden rounded-lg border border-neutral-800 bg-neutral-950/60">
+              {series.torrents.map((t) => {
+                const isBusy = busyHash === t.infoHash;
+                const partial = !t.missing && isPartialTransfer(t.state, t.bytesDone, t.size);
+                return (
+                  <div
+                    key={t.infoHash}
+                    className="flex flex-col gap-2 px-3 py-2.5 sm:flex-row sm:items-center sm:justify-between"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="break-words text-xs font-medium text-neutral-100">
+                        {t.title}
+                      </div>
+                      <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-neutral-400">
+                        {t.external && (
+                          <span className="rounded-full bg-brand-500/20 px-1.5 py-0.5 text-brand-300">
+                            Adopted
+                          </span>
+                        )}
+                        {t.pinned && (
+                          <span className="rounded-full bg-emerald-500/20 px-1.5 py-0.5 text-emerald-300">
+                            Pinned
+                          </span>
+                        )}
+                        <span
+                          className={`rounded-full px-1.5 py-0.5 ${
+                            t.missing
+                              ? "bg-red-500/20 text-red-300"
+                              : partial
+                                ? "bg-amber-500/20 text-amber-300"
+                                : "bg-neutral-800 text-neutral-300"
+                          }`}
+                        >
+                          {fmtTorrentTransferState(t.state, t.missing, t.bytesDone, t.size)}
+                        </span>
+                        <span>
+                          {partial
+                            ? `${fmtBytes(t.bytesDone)} / ${fmtBytes(t.size)}`
+                            : fmtBytes(t.size)}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5 sm:shrink-0 sm:justify-end">
+                      <select
+                        value={t.category || ""}
+                        disabled={isBusy}
+                        onChange={(e) => void saveCategory(t, e.target.value)}
+                        aria-label={`Category for ${t.title}`}
+                        className="rounded-md border border-neutral-700 bg-neutral-900 px-2 py-1 text-xs text-neutral-200 outline-none focus:border-brand-500 disabled:opacity-50"
+                      >
+                        {CATEGORY_OPTIONS.map((opt) => (
+                          <option key={opt.value} value={opt.value} className="bg-neutral-900">
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => void togglePin(t)}
+                        className="inline-flex items-center gap-1 rounded-md border border-neutral-700 bg-neutral-800 px-2 py-1 text-xs text-neutral-200 hover:border-neutral-500 disabled:opacity-50"
+                      >
+                        {t.pinned ? (
+                          <>
+                            <PinOff className="h-3 w-3" /> Unpin
+                          </>
+                        ) : (
+                          <>
+                            <Pin className="h-3 w-3" /> Pin
+                          </>
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => void removeTorrent(t)}
+                        className="inline-flex items-center gap-1 rounded-md border border-red-500/40 bg-red-500/15 px-2 py-1 text-xs text-red-300 hover:bg-red-500/25 disabled:opacity-50"
+                      >
+                        <Trash2 className="h-3 w-3" /> Delete
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </div>
+    </section>
+  );
+}

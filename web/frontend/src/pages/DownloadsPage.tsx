@@ -7,8 +7,6 @@ import {
   ChevronDown,
   ChevronRight,
   Pause,
-  Pin,
-  PinOff,
   Play,
   RefreshCw,
   Trash2,
@@ -16,7 +14,15 @@ import {
 import { useApp } from "../context/AppContext";
 import { apiJSON } from "../lib/api";
 import { useDocumentTitle } from "../lib/documentTitle";
-import { fmtBytes, fmtDate, fmtProviderName, fmtRate, fmtTransferState } from "../lib/format";
+import {
+  fmtBytes,
+  fmtDate,
+  fmtProviderName,
+  fmtRate,
+  fmtTorrentTransferState,
+  fmtTransferState,
+  isPartialTransfer,
+} from "../lib/format";
 import type { DebridTorrent, DownloadsResponse, P2PDownload } from "../types/api";
 
 type PollSetting = "auto" | "2000" | "5000" | "10000" | "off";
@@ -79,7 +85,15 @@ export function DownloadsPage() {
     [notify],
   );
 
-  const p2pList = data.p2p || [];
+  const p2pList = useMemo(
+    () =>
+      (data.p2p || []).filter((t) => {
+        const state = (t.state || "").toLowerCase();
+        if (state !== "completed" && state !== "seeding") return true;
+        return isPartialTransfer(t.state, t.bytesDone, t.totalBytes);
+      }),
+    [data.p2p],
+  );
   const debridList = data.debrid || [];
 
   const hasActiveTransfer = useMemo(() => {
@@ -155,22 +169,6 @@ export function DownloadsPage() {
       await fetchDownloads(true);
     } catch (err) {
       notify(err instanceof Error ? err.message : "Failed to update torrent", "error");
-    } finally {
-      setBusyHash(null);
-    }
-  };
-
-  const togglePin = async (t: P2PDownload) => {
-    setBusyHash(t.infoHash);
-    try {
-      await apiJSON(`/admin/api/downloads/${t.infoHash}/pin`, {
-        method: "POST",
-        body: JSON.stringify({ pinned: !t.pinned }),
-      });
-      notify(!t.pinned ? "Pinned" : "Unpinned", "success");
-      await fetchDownloads(true);
-    } catch (err) {
-      notify(err instanceof Error ? err.message : "Failed to update pin", "error");
     } finally {
       setBusyHash(null);
     }
@@ -276,7 +274,7 @@ export function DownloadsPage() {
         <div>
           <h2 className="text-xl font-bold text-neutral-100">Downloads &amp; Queue</h2>
           <p className="text-xs text-neutral-400">
-            Live P2P BitTorrent and Debrid transfer monitor
+            Live active P2P and Debrid transfers
             {lastUpdated ? ` • Updated ${lastUpdated.toLocaleTimeString()}` : ""}
           </p>
         </div>
@@ -353,15 +351,19 @@ export function DownloadsPage() {
       {/* Local Transfers & Library */}
       <section className="rounded-xl border border-neutral-800 bg-neutral-900/80 p-4">
         <div className="mb-3 flex items-center justify-between">
-          <h3 className="text-sm font-semibold text-neutral-100">Local Transfers &amp; Library</h3>
-          <span className="text-xs text-neutral-400">{p2pList.length} tracked</span>
+          <h3 className="text-sm font-semibold text-neutral-100">Active Transfers</h3>
+          <span className="text-xs text-neutral-400">{p2pList.length} active</span>
         </div>
 
         {loading ? (
           <div className="text-sm text-neutral-400">Loading transfers...</div>
         ) : p2pList.length === 0 ? (
           <div className="rounded-lg border border-dashed border-neutral-800 p-6 text-center text-sm text-neutral-400">
-            No active or local downloads. Download a release or stream an uncached item to start a transfer.
+            No active transfers. Completed and adopted items are managed in{" "}
+            <Link to="/admin/library" className="text-brand-300 hover:underline">
+              Library
+            </Link>
+            .
           </div>
         ) : (
           <div className="space-y-3">
@@ -423,7 +425,7 @@ export function DownloadsPage() {
                               : "bg-neutral-800 text-neutral-300"
                           }`}
                         >
-                          {fmtTransferState(t.missing ? "missing" : t.state)}
+                          {fmtTorrentTransferState(t.state, t.missing, t.bytesDone, t.totalBytes)}
                         </span>
                       </div>
                     </div>
@@ -453,23 +455,6 @@ export function DownloadsPage() {
                         ) : (
                           <>
                             <Pause className="h-3 w-3" /> Pause
-                          </>
-                        )}
-                      </button>
-
-                      <button
-                        type="button"
-                        disabled={isBusy}
-                        onClick={() => void togglePin(t)}
-                        className="inline-flex items-center gap-1 rounded-md border border-neutral-700 bg-neutral-800 px-2.5 py-1 text-xs text-neutral-200 hover:border-neutral-500 disabled:opacity-50"
-                      >
-                        {t.pinned ? (
-                          <>
-                            <PinOff className="h-3 w-3" /> Unpin
-                          </>
-                        ) : (
-                          <>
-                            <Pin className="h-3 w-3" /> Pin
                           </>
                         )}
                       </button>

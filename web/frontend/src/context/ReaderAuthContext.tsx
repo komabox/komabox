@@ -17,12 +17,16 @@ import {
   getStoredAccessToken,
   setClientUnauthorizedHandler,
   setStoredAccessToken,
+  verifyAccessToken,
+  type TokenCheckResult,
 } from "../lib/api";
 import { ReaderTokenGate } from "../components/ReaderTokenGate";
 import { indexerConfiguredFromHealthz } from "../lib/readerIndexerGate";
 
 const REQUIRED_MESSAGE = "Enter the Komabox access token to continue.";
-const INVALID_MESSAGE = "Invalid access token. Enter a valid token to continue.";
+const INVALID_MESSAGE = "Invalid access token. Check the token and try again.";
+const VERIFY_ERROR_MESSAGE =
+  "Could not verify the access token. Check your connection and try again.";
 
 export interface ReaderAuthValue {
   accessToken: string;
@@ -32,11 +36,8 @@ export interface ReaderAuthValue {
   adminEnabled: boolean;
   gateOpen: boolean;
   gateMessage: string;
-  canDismissGate: boolean;
-  saveToken: (next: string) => void;
+  saveToken: (next: string) => Promise<TokenCheckResult>;
   clearToken: () => void;
-  openTokenGate: (message?: string) => void;
-  closeTokenGate: () => void;
 }
 
 const ReaderAuthContext = createContext<ReaderAuthValue | null>(null);
@@ -58,30 +59,22 @@ export function ReaderAuthProvider({ children }: { children: ReactNode }) {
   const navigate = useNavigate();
   const location = useLocation();
   const [urlToken] = useState(() => readUrlToken());
-  const [accessToken, setAccessToken] = useState<string>(() => {
-    if (urlToken) {
-      setStoredAccessToken(urlToken);
-      return urlToken;
-    }
-    return getStoredAccessToken();
-  });
+  const [accessToken, setAccessToken] = useState<string>(() => getStoredAccessToken());
   const [tokenRequired, setTokenRequired] = useState(false);
   const [indexerConfigured, setIndexerConfigured] = useState(true);
   const [adminEnabled, setAdminEnabled] = useState(false);
   const [authReady, setAuthReady] = useState(false);
   const [gateOpen, setGateOpen] = useState(false);
   const [gateMessage, setGateMessage] = useState("");
-  const [canDismissGate, setCanDismissGate] = useState(false);
 
   useEffect(() => {
     setClientUnauthorizedHandler(() => {
-      if (!getStoredAccessToken()) return;
+      if (!tokenRequired || !getStoredAccessToken()) return;
       setGateMessage(INVALID_MESSAGE);
-      setCanDismissGate(false);
       setGateOpen(true);
     });
     return () => setClientUnauthorizedHandler(null);
-  }, []);
+  }, [tokenRequired]);
 
   useEffect(() => {
     if (!urlToken) return;
@@ -105,20 +98,37 @@ export function ReaderAuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     let cancelled = false;
-    const hasToken = Boolean(accessToken);
-    void fetchHealthz({ accessTokenOnly: true }).then((h) => {
+    const run = async () => {
+      const h = await fetchHealthz({ accessTokenOnly: true });
       if (cancelled) return;
       const required = Boolean(h?.accessTokenRequired);
       setTokenRequired(required);
       setIndexerConfigured(indexerConfiguredFromHealthz(h));
       setAdminEnabled(Boolean(h?.adminEnabled));
-      if (required && !hasToken) {
-        setGateMessage(REQUIRED_MESSAGE);
-        setCanDismissGate(false);
-        setGateOpen(true);
+      if (required) {
+        const candidate = urlToken || getStoredAccessToken();
+        if (!candidate) {
+          setGateMessage(REQUIRED_MESSAGE);
+          setGateOpen(true);
+        } else {
+          const result = await verifyAccessToken(candidate);
+          if (cancelled) return;
+          if (result === "valid") {
+            if (candidate !== getStoredAccessToken()) setStoredAccessToken(candidate);
+            setAccessToken(candidate);
+            setGateOpen(false);
+          } else if (result === "invalid") {
+            setGateMessage(INVALID_MESSAGE);
+            setGateOpen(true);
+          } else {
+            setGateMessage(VERIFY_ERROR_MESSAGE);
+            setGateOpen(true);
+          }
+        }
       }
       setAuthReady(true);
-    });
+    };
+    void run();
     return () => {
       cancelled = true;
     };
@@ -127,14 +137,15 @@ export function ReaderAuthProvider({ children }: { children: ReactNode }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const saveToken = useCallback((next: string) => {
+  const saveToken = useCallback(async (next: string): Promise<TokenCheckResult> => {
     const trimmed = next.trim();
-    if (!trimmed) return;
+    const result = await verifyAccessToken(trimmed);
+    if (result !== "valid") return result;
     setStoredAccessToken(trimmed);
     setAccessToken(trimmed);
     setGateOpen(false);
     setGateMessage("");
-    setCanDismissGate(false);
+    return "valid";
   }, []);
 
   const clearToken = useCallback(() => {
@@ -142,26 +153,12 @@ export function ReaderAuthProvider({ children }: { children: ReactNode }) {
     setAccessToken("");
     if (tokenRequired) {
       setGateMessage(REQUIRED_MESSAGE);
-      setCanDismissGate(false);
       setGateOpen(true);
     } else {
       setGateOpen(false);
       setGateMessage("");
-      setCanDismissGate(false);
     }
   }, [tokenRequired]);
-
-  const openTokenGate = useCallback((message?: string) => {
-    setGateMessage(message ?? "Enter the Komabox access token.");
-    setCanDismissGate(true);
-    setGateOpen(true);
-  }, []);
-
-  const closeTokenGate = useCallback(() => {
-    if (!canDismissGate) return;
-    setGateOpen(false);
-    setGateMessage("");
-  }, [canDismissGate]);
 
   const value = useMemo<ReaderAuthValue>(
     () => ({
@@ -172,11 +169,8 @@ export function ReaderAuthProvider({ children }: { children: ReactNode }) {
       adminEnabled,
       gateOpen,
       gateMessage,
-      canDismissGate,
       saveToken,
       clearToken,
-      openTokenGate,
-      closeTokenGate,
     }),
     [
       accessToken,
@@ -186,11 +180,8 @@ export function ReaderAuthProvider({ children }: { children: ReactNode }) {
       adminEnabled,
       gateOpen,
       gateMessage,
-      canDismissGate,
       saveToken,
       clearToken,
-      openTokenGate,
-      closeTokenGate,
     ],
   );
 

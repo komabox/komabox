@@ -14,7 +14,7 @@ import { listReadingProgress } from "../lib/readingProgress";
 import type { BrowseResult, HealthzResponse } from "../types/api";
 
 export function ReaderBrowsePage() {
-  const { accessToken } = useReaderAuth();
+  const { accessToken, gateOpen } = useReaderAuth();
   const [searchParams, setSearchParams] = useSearchParams();
 
   const view = searchParams.get("view") || "";
@@ -38,6 +38,7 @@ export function ReaderBrowsePage() {
   }, [q]);
 
   useEffect(() => {
+    if (gateOpen) return;
     let cancelled = false;
     void fetchHealthz({ accessTokenOnly: true }).then((h) => {
       if (!cancelled && h) setHealthz(h);
@@ -45,7 +46,7 @@ export function ReaderBrowsePage() {
     return () => {
       cancelled = true;
     };
-  }, [accessToken]);
+  }, [accessToken, gateOpen]);
 
   const apiEndpoint = useMemo(() => {
     const params = new URLSearchParams({ page: String(page) });
@@ -63,6 +64,7 @@ export function ReaderBrowsePage() {
       setError(null);
       return;
     }
+    if (gateOpen) return;
     let cancelled = false;
     setLoading(true);
     setError(null);
@@ -84,7 +86,7 @@ export function ReaderBrowsePage() {
     return () => {
       cancelled = true;
     };
-  }, [apiEndpoint, isContinue, retryNonce, accessToken]);
+  }, [apiEndpoint, isContinue, retryNonce, accessToken, gateOpen]);
 
   const updateParams = (patch: Record<string, string>) => {
     const next = new URLSearchParams(searchParams);

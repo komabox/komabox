@@ -16,7 +16,6 @@ import {
   EyeOff,
   Filter,
   Globe,
-  KeyRound,
   Loader2,
   Save,
   Sparkles,
@@ -61,7 +60,7 @@ const STEPS = [
 ] as const;
 
 export function SetupPage() {
-  const { overview, authRequired, authRevision, openTokenModal, refreshOverview, notify } = useApp();
+  const { overview, authRequired, authRevision, refreshOverview, notify } = useApp();
   const navigate = useNavigate();
   useDocumentTitle("Setup", "Komabox Admin");
 
@@ -494,14 +493,6 @@ export function SetupPage() {
               Admin authentication is enabled. Enter your admin key to continue first-time setup.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={openTokenModal}
-            className="inline-flex items-center gap-2 rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-500"
-          >
-            <KeyRound className="h-4 w-4" />
-            Enter Admin Token
-          </button>
         </div>
       </div>
     );

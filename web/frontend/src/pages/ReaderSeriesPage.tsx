@@ -18,7 +18,7 @@ export function ReaderSeriesPage() {
   const decodedId = decodeURIComponent(seriesId);
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
-  const { accessToken } = useReaderAuth();
+  const { accessToken, gateOpen } = useReaderAuth();
 
   const highlightedRelease = searchParams.get("release")?.trim() || "";
   const uncached = searchParams.get("uncached") || "";
@@ -52,6 +52,7 @@ export function ReaderSeriesPage() {
   }, [decodedId, showAll, uncached, category]);
 
   useEffect(() => {
+    if (gateOpen) return;
     let cancelled = false;
     void fetchHealthz({ accessTokenOnly: true }).then((h) => {
       if (cancelled || !h) return;
@@ -65,9 +66,10 @@ export function ReaderSeriesPage() {
     return () => {
       cancelled = true;
     };
-  }, [accessToken, decodedId, navigate]);
+  }, [accessToken, decodedId, gateOpen, navigate]);
 
   useEffect(() => {
+    if (gateOpen) return;
     let cancelled = false;
     setLoadingDetail(true);
     setError(null);
@@ -90,10 +92,11 @@ export function ReaderSeriesPage() {
     return () => {
       cancelled = true;
     };
-  }, [detailEndpoint, reloadNonce, accessToken]);
+  }, [detailEndpoint, reloadNonce, accessToken, gateOpen]);
 
   const fetchReleases = useCallback(
     async (silent: boolean) => {
+      if (gateOpen) return;
       if (!silent) {
         setLoadingReleases(true);
         setReleasesError(null);
@@ -114,7 +117,7 @@ export function ReaderSeriesPage() {
         if (!silent) setLoadingReleases(false);
       }
     },
-    [releasesEndpoint, reloadNonce, accessToken],
+    [releasesEndpoint, reloadNonce, accessToken, gateOpen],
   );
 
   useEffect(() => {

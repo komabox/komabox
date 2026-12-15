@@ -100,6 +100,7 @@ func NewRouterWithDeps(deps Dependencies) http.Handler {
 	mux.HandleFunc("GET /healthz", s.handleHealthz)
 
 	// Extension client API v1.
+	mux.HandleFunc("GET /api/v1/auth-check", s.withAPIAuth(s.handleAuthCheck))
 	mux.HandleFunc("GET /api/v1/browse", s.withAPIAuth(s.handleBrowse))
 	mux.HandleFunc("GET /api/v1/search", s.withAPIAuth(s.handleSearch))
 	mux.HandleFunc("GET /api/v1/manga/{seriesId}", s.withAPIAuth(s.handleGetManga))
@@ -113,6 +114,7 @@ func NewRouterWithDeps(deps Dependencies) http.Handler {
 	mux.HandleFunc("GET /repo/{client}/{path...}", s.handleRepoFile)
 
 	// Admin dashboard API.
+	mux.HandleFunc("GET /admin/api/auth-check", s.withAdminAuth(s.handleAuthCheck))
 	mux.HandleFunc("GET /admin/api/overview", s.withAdminAuth(s.handleAdminOverview))
 	mux.HandleFunc("GET /admin/api/downloads", s.withAdminAuth(s.handleAdminDownloads))
 	mux.HandleFunc("POST /admin/api/downloads", s.withAdminAuth(s.handleAdminStartDownload))
@@ -160,6 +162,10 @@ func (s *Server) setConfig(cfg config.Config) {
 	s.mu.Lock()
 	s.cfg = cfg
 	s.mu.Unlock()
+}
+
+func (s *Server) handleAuthCheck(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
 func (s *Server) handleHealthz(w http.ResponseWriter, r *http.Request) {

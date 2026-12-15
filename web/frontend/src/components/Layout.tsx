@@ -9,7 +9,6 @@ import {
   Download,
   HardDrive,
   Home,
-  KeyRound,
   Link2,
   Menu,
   ScrollText,
@@ -69,7 +68,7 @@ function AdminDisabledScreen() {
 }
 
 export function Layout() {
-  const { overview, overviewUpdatedAt, overviewError, authRequired, adminDisabled, authRevision, openTokenModal } = useApp();
+  const { overview, overviewUpdatedAt, overviewError, authRequired, adminDisabled, authRevision } = useApp();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [buildInfo, setBuildInfo] = useState<{ version?: string; commit?: string } | null>(null);
@@ -213,14 +212,6 @@ export function Layout() {
                     ? "Connected"
                     : "Connecting..."}
             </span>
-            <button
-              type="button"
-              onClick={openTokenModal}
-              className="inline-flex items-center gap-1 rounded-md border border-neutral-700 bg-neutral-800 px-2.5 py-1 text-xs text-neutral-200 hover:border-neutral-500"
-            >
-              <KeyRound className="h-3 w-3" />
-              Token
-            </button>
           </div>
         </div>
       </div>
@@ -279,13 +270,6 @@ export function Layout() {
             <Link to="/admin" className="text-sm font-semibold hover:text-white">
               Komabox
             </Link>
-            <button
-              type="button"
-              onClick={openTokenModal}
-              className="rounded-lg border border-neutral-700 bg-neutral-800 px-2.5 py-1.5 text-xs text-neutral-200"
-            >
-              Token
-            </button>
           </header>
         )}
 

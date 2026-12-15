@@ -246,6 +246,65 @@ func TestAPIRoutesAndAuth(t *testing.T) {
 	}
 }
 
+func TestAuthCheckEndpoints(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "auth-check.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	cfg := config.Load()
+	cfg.APIToken = "client-token"
+	cfg.AdminKey = "admin-key"
+	router := NewRouter(cfg, st, catalog.NewService(st, nil, nil), nil)
+
+	check := func(name, path, token string, want int) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		if rec.Code != want {
+			t.Fatalf("%s: expected %d, got %d body=%s", name, want, rec.Code, rec.Body.String())
+		}
+	}
+
+	check("api missing token", "/api/v1/auth-check", "", http.StatusUnauthorized)
+	check("api wrong token", "/api/v1/auth-check", "wrong", http.StatusUnauthorized)
+	check("api client token", "/api/v1/auth-check", "client-token", http.StatusOK)
+	check("api admin key", "/api/v1/auth-check", "admin-key", http.StatusOK)
+	check("admin missing token", "/admin/api/auth-check", "", http.StatusUnauthorized)
+	check("admin wrong token", "/admin/api/auth-check", "wrong", http.StatusUnauthorized)
+	check("admin client token", "/admin/api/auth-check", "client-token", http.StatusUnauthorized)
+	check("admin key", "/admin/api/auth-check", "admin-key", http.StatusOK)
+
+	cfg.APIToken = ""
+	cfg.AdminKey = "admin-key"
+	adminOnlyRouter := NewRouter(cfg, st, catalog.NewService(st, nil, nil), nil)
+	rec := httptest.NewRecorder()
+	adminOnlyRouter.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/auth-check", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected open api auth-check without APIToken, got %d body=%s", rec.Code, rec.Body.String())
+	}
+	req := httptest.NewRequest(http.MethodGet, "/admin/api/auth-check", nil)
+	req.Header.Set("Authorization", "Bearer admin-key")
+	rec = httptest.NewRecorder()
+	adminOnlyRouter.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on admin auth-check with AdminKey, got %d body=%s", rec.Code, rec.Body.String())
+	}
+
+	cfg.AdminKey = ""
+	headlessRouter := NewRouter(cfg, st, catalog.NewService(st, nil, nil), nil)
+	rec = httptest.NewRecorder()
+	headlessRouter.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/admin/api/auth-check", nil))
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 on admin auth-check when AdminKey is blank, got %d body=%s", rec.Code, rec.Body.String())
+	}
+}
+
 func TestStreamRoutesWithAdoptedStorage(t *testing.T) {
 	tmp := t.TempDir()
 	torrentDir := filepath.Join(tmp, "torrents")
@@ -383,7 +442,7 @@ func TestAdminAPIRepoHostAndWebUI(t *testing.T) {
 	// Embedded Web UI index.
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
-	if rec.Code != http.StatusOK || !bytes.Contains(rec.Body.Bytes(), []byte("Komabox Admin")) {
+	if rec.Code != http.StatusOK || !bytes.Contains(rec.Body.Bytes(), []byte("<title>Komabox</title>")) {
 		t.Fatalf("expected Web Admin UI HTML, got code=%d", rec.Code)
 	}
 

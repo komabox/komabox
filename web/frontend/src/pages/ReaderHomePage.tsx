@@ -39,10 +39,12 @@ function CatalogSection({
   title,
   sort,
   accessToken,
+  gateOpen,
 }: {
   title: string;
   sort: string;
   accessToken: string;
+  gateOpen: boolean;
 }) {
   const [result, setResult] = useState<BrowseResult | null>(null);
   const [loading, setLoading] = useState(true);
@@ -51,6 +53,7 @@ function CatalogSection({
   const browsePath = `/browse?sort=${encodeURIComponent(sort)}`;
 
   useEffect(() => {
+    if (gateOpen) return;
     let cancelled = false;
     setLoading(true);
     setError(null);
@@ -72,7 +75,7 @@ function CatalogSection({
     return () => {
       cancelled = true;
     };
-  }, [sort, retryNonce, accessToken]);
+  }, [sort, retryNonce, accessToken, gateOpen]);
 
   return (
     <section>
@@ -114,7 +117,7 @@ function CatalogSection({
 }
 
 export function ReaderHomePage() {
-  const { accessToken } = useReaderAuth();
+  const { accessToken, gateOpen } = useReaderAuth();
   const [continueEntries] = useState(() => listReadingProgress());
   useDocumentTitle("Home");
 
@@ -137,6 +140,7 @@ export function ReaderHomePage() {
           title={section.title}
           sort={section.sort}
           accessToken={accessToken}
+          gateOpen={gateOpen}
         />
       ))}
     </div>

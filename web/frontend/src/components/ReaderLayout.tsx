@@ -3,7 +3,7 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
-import { Check, Download, KeyRound, MoreVertical, Search, Shield, Smartphone } from "lucide-react";
+import { Check, Download, MoreVertical, Search, Shield, Smartphone } from "lucide-react";
 import { useReaderAuth } from "../context/ReaderAuthContext";
 import { shouldShowIndexerSetupGate } from "../lib/readerIndexerGate";
 import { usePwaInstall } from "../lib/usePwaInstall";
@@ -19,7 +19,7 @@ const navLinkClass = ({ isActive }: { isActive: boolean }) =>
   }`;
 
 export function ReaderLayout() {
-  const { accessToken, openTokenGate, clearToken, indexerConfigured, adminEnabled } =
+  const { accessToken, tokenRequired, clearToken, indexerConfigured, adminEnabled } =
     useReaderAuth();
   const [downscale, setDownscale] = useWebReaderDownscale();
   const navigate = useNavigate();
@@ -155,18 +155,7 @@ export function ReaderLayout() {
                   <Shield className="h-3.5 w-3.5 shrink-0 text-neutral-400" />
                   Admin Dashboard
                 </Link>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMenuOpen(false);
-                    openTokenGate();
-                  }}
-                  className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-xs text-neutral-200 hover:bg-neutral-800"
-                >
-                  <KeyRound className="h-3.5 w-3.5 shrink-0 text-neutral-400" />
-                  Access Token
-                </button>
-                {accessToken && (
+                {tokenRequired && accessToken && (
                   <button
                     type="button"
                     onClick={() => {

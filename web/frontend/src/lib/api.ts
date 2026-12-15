@@ -256,6 +256,29 @@ export async function apiRaw(path: string, signal?: AbortSignal): Promise<RawRes
   };
 }
 
+export type TokenCheckResult = "valid" | "invalid" | "error";
+
+async function verifyToken(path: string, token: string): Promise<TokenCheckResult> {
+  try {
+    const resp = await apiFetch(path, {
+      headers: { Authorization: `Bearer ${token}` },
+      skipAuthPrompt: true,
+    });
+    if (resp.ok) return "valid";
+    return resp.status === 401 ? "invalid" : "error";
+  } catch {
+    return "error";
+  }
+}
+
+export function verifyAdminToken(token: string): Promise<TokenCheckResult> {
+  return verifyToken("/admin/api/auth-check", token);
+}
+
+export function verifyAccessToken(token: string): Promise<TokenCheckResult> {
+  return verifyToken("/api/v1/auth-check", token);
+}
+
 export async function fetchHealthz(options?: {
   accessTokenOnly?: boolean;
 }): Promise<HealthzResponse | null> {

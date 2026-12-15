@@ -12,6 +12,8 @@ import {
   setStoredAccessToken,
   setStoredToken,
   setUnauthorizedHandler,
+  verifyAccessToken,
+  verifyAdminToken,
 } from "../lib/api";
 import { isPublicAdminPath, shouldPromptClientAccessToken } from "../lib/authPrompt";
 import type { AdminOverview } from "../types/api";
@@ -33,10 +35,8 @@ interface AppContextValue {
   token: string;
   accessToken: string;
   authRevision: number;
-  saveToken: (next: string) => Promise<boolean>;
-  saveAccessToken: (next: string) => Promise<boolean>;
-  openTokenModal: () => void;
-  openAccessTokenModal: () => void;
+  saveToken: (next: string) => Promise<void>;
+  saveAccessToken: (next: string) => Promise<void>;
   authRequired: boolean;
   adminDisabled: boolean;
   overview: AdminOverview | null;
@@ -52,6 +52,8 @@ const AppContext = createContext<AppContextValue | null>(null);
 type TokenDialogState = {
   kind: "admin" | "access";
   draft: string;
+  busy: boolean;
+  error: string | null;
 };
 
 export function AppProvider({ children }: { children: React.ReactNode }) {
@@ -109,46 +111,66 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const saveToken = useCallback(
-    async (next: string): Promise<boolean> => {
+    async (next: string): Promise<void> => {
       const trimmed = next.trim();
-      setStoredToken(trimmed);
-      setToken(trimmed);
-      setTokenDialog(null);
-      setAuthRequired(false);
-      const ok = await refreshOverview();
-      if (ok) {
-        setAuthRevision((n) => n + 1);
+      setTokenDialog((prev) => (prev ? { ...prev, busy: true, error: null } : prev));
+      const result = await verifyAdminToken(trimmed);
+      if (result === "valid") {
+        setStoredToken(trimmed);
+        setToken(trimmed);
+        setTokenDialog(null);
+        setAuthRequired(false);
+        notify("Access token updated", "success");
+        const ok = await refreshOverview();
+        if (ok) {
+          setAuthRevision((n) => n + 1);
+        }
+        return;
       }
-      return ok;
+      setTokenDialog((prev) =>
+        prev?.kind === "admin"
+          ? {
+              ...prev,
+              busy: false,
+              error:
+                result === "invalid"
+                  ? "Invalid admin key. Check the key and try again."
+                  : "Could not verify the admin key. Check your connection and try again.",
+            }
+          : prev,
+      );
     },
-    [refreshOverview],
+    [notify, refreshOverview],
   );
 
-  const openTokenModal = useCallback(() => {
-    setTokenDialog({ kind: "admin", draft: getStoredToken() });
-  }, []);
-
-  const saveAccessToken = useCallback(async (next: string): Promise<boolean> => {
-    const trimmed = next.trim();
-    setStoredAccessToken(trimmed);
-    setAccessToken(trimmed);
-    setTokenDialog(null);
-    if (!trimmed) {
-      setAuthRevision((n) => n + 1);
-      return true;
-    }
-    try {
-      await apiJSON("/api/v1/browse?page=1", { skipAuthPrompt: true });
-      setAuthRevision((n) => n + 1);
-      return true;
-    } catch {
-      return false;
-    }
-  }, []);
-
-  const openAccessTokenModal = useCallback(() => {
-    setTokenDialog({ kind: "access", draft: getStoredAccessToken() });
-  }, []);
+  const saveAccessToken = useCallback(
+    async (next: string): Promise<void> => {
+      const trimmed = next.trim();
+      setTokenDialog((prev) => (prev ? { ...prev, busy: true, error: null } : prev));
+      const result = await verifyAccessToken(trimmed);
+      if (result === "valid") {
+        setStoredAccessToken(trimmed);
+        setAccessToken(trimmed);
+        setTokenDialog(null);
+        setAuthRevision((n) => n + 1);
+        notify("Client access token updated", "success");
+        return;
+      }
+      setTokenDialog((prev) =>
+        prev?.kind === "access"
+          ? {
+              ...prev,
+              busy: false,
+              error:
+                result === "invalid"
+                  ? "Invalid access token. Check the token and try again."
+                  : "Could not verify the access token. Check your connection and try again.",
+            }
+          : prev,
+      );
+    },
+    [notify],
+  );
 
   const confirm = useCallback((opts: ConfirmOptions) => {
     return new Promise<boolean>((resolve) => {
@@ -159,14 +181,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     setUnauthorizedHandler(() => {
       setAuthRequired(true);
-      setTokenDialog({ kind: "admin", draft: getStoredToken() });
+      setTokenDialog((prev) =>
+        prev?.kind === "admin"
+          ? prev
+          : { kind: "admin", draft: getStoredToken(), busy: false, error: null },
+      );
     });
     setClientUnauthorizedHandler(() => {
       // On admin routes, defer to the admin key prompt until an admin key is stored.
       if (!shouldPromptClientAccessToken(window.location.pathname, Boolean(getStoredToken()))) {
         return;
       }
-      setTokenDialog({ kind: "access", draft: getStoredAccessToken() });
+      setTokenDialog(
+        (prev) =>
+          prev ?? { kind: "access", draft: getStoredAccessToken(), busy: false, error: null },
+      );
     });
     return () => {
       setUnauthorizedHandler(null);
@@ -193,39 +222,28 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [confirmState],
   );
 
-  const tokenDialogOpen = tokenDialog !== null;
-
   useEffect(() => {
-    if (!confirmState && !tokenDialogOpen) return;
+    if (!confirmState) return;
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if (confirmState) {
-        if (e.key === "Escape") {
-          e.preventDefault();
-          e.stopPropagation();
-          closeConfirm(false);
-        } else if (e.key === "Enter") {
-          e.preventDefault();
-          e.stopPropagation();
-          if (document.activeElement === confirmCancelRef.current) {
-            closeConfirm(false);
-          } else {
-            closeConfirm(true);
-          }
-        }
-        return;
-      }
-
-      if (tokenDialogOpen && e.key === "Escape") {
+      if (e.key === "Escape") {
         e.preventDefault();
         e.stopPropagation();
-        setTokenDialog(null);
+        closeConfirm(false);
+      } else if (e.key === "Enter") {
+        e.preventDefault();
+        e.stopPropagation();
+        if (document.activeElement === confirmCancelRef.current) {
+          closeConfirm(false);
+        } else {
+          closeConfirm(true);
+        }
       }
     };
 
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [confirmState, tokenDialogOpen, closeConfirm]);
+  }, [confirmState, closeConfirm]);
 
   useEffect(() => {
     if (confirmState) {
@@ -241,8 +259,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         authRevision,
         saveToken,
         saveAccessToken,
-        openTokenModal,
-        openAccessTokenModal,
         authRequired,
         adminDisabled,
         overview,
@@ -276,50 +292,44 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       {/* Admin Key Modal */}
       {tokenDialog?.kind === "admin" && (
         <TokenDialog
-          title={authRequired ? "Admin Authentication Required" : "Admin Key"}
+          title="Admin Authentication"
           description={
             <>
-              Enter your <code className="text-brand-300">KOMABOX_ADMIN_KEY</code> to unlock the
-              admin dashboard (leave blank to clear).
+              Enter the <code className="text-brand-300">KOMABOX_ADMIN_KEY</code> to unlock the
+              admin dashboard.
             </>
           }
           placeholder="Bearer token..."
           value={tokenDialog.draft}
-          onChange={(draft) => setTokenDialog({ kind: "admin", draft })}
-          onClose={() => setTokenDialog(null)}
-          onSubmit={async () => {
-            const ok = await saveToken(tokenDialog.draft);
-            if (ok) {
-              notify("Access token updated", "success");
-            } else {
-              notify("Invalid access token", "error");
-            }
-          }}
+          onChange={(draft) =>
+            setTokenDialog((prev) => (prev ? { ...prev, draft, error: null } : prev))
+          }
+          onSubmit={() => saveToken(tokenDialog.draft)}
+          submitDisabled={!tokenDialog.draft.trim()}
+          busy={tokenDialog.busy}
+          error={tokenDialog.error}
         />
       )}
 
       {/* Client Access Token Modal */}
       {tokenDialog?.kind === "access" && (
         <TokenDialog
-          title="Client Access Token Required"
+          title="Access Token Required"
           description={
             <>
               Enter your <code className="text-brand-300">KOMABOX_ACCESS_TOKEN</code> to access
-              browse, series, and reader endpoints (leave blank to clear).
+              browse, series, and reader endpoints.
             </>
           }
           placeholder="Client access token..."
           value={tokenDialog.draft}
-          onChange={(draft) => setTokenDialog({ kind: "access", draft })}
-          onClose={() => setTokenDialog(null)}
-          onSubmit={async () => {
-            const ok = await saveAccessToken(tokenDialog.draft);
-            if (ok) {
-              notify("Client access token updated", "success");
-            } else {
-              notify("Invalid client access token", "error");
-            }
-          }}
+          onChange={(draft) =>
+            setTokenDialog((prev) => (prev ? { ...prev, draft, error: null } : prev))
+          }
+          onSubmit={() => saveAccessToken(tokenDialog.draft)}
+          submitDisabled={!tokenDialog.draft.trim()}
+          busy={tokenDialog.busy}
+          error={tokenDialog.error}
         />
       )}
 

@@ -5,13 +5,19 @@ import { SeriesCard } from "./SeriesCard";
 import { fmtRelativeTime } from "../lib/format";
 import { resumePathForProgress, type ReadingProgressEntry } from "../lib/readingProgress";
 
-export function ReaderProgressCard({ entry }: { entry: ReadingProgressEntry }) {
+export function ReaderProgressCard({
+  entry,
+  className = "w-36 shrink-0 sm:w-40",
+}: {
+  entry: ReadingProgressEntry;
+  className?: string;
+}) {
   return (
     <SeriesCard
       to={resumePathForProgress(entry)}
       coverUrl={entry.coverUrl}
       title={entry.seriesTitle || "Untitled series"}
-      className="w-36 shrink-0 sm:w-40"
+      className={className}
       subtitle={
         <div className="truncate text-[11px] text-neutral-300">
           {entry.chapterLabel || "Chapter"}

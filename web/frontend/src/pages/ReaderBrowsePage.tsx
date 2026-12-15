@@ -128,9 +128,9 @@ export function ReaderBrowsePage() {
             Nothing in progress yet.
           </div>
         ) : (
-          <div className="flex flex-wrap gap-4">
+          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
             {progressEntries.map((entry) => (
-              <ReaderProgressCard key={entry.seriesId} entry={entry} />
+              <ReaderProgressCard key={entry.seriesId} entry={entry} className="w-full" />
             ))}
           </div>
         )}
@@ -238,9 +238,9 @@ export function ReaderBrowsePage() {
           </button>
         </div>
       ) : loading ? (
-        <div className="flex flex-wrap gap-4">
+        <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
           {Array.from({ length: 10 }).map((_, i) => (
-            <div key={i} className="w-36 shrink-0 space-y-2 sm:w-40">
+            <div key={i} className="space-y-2">
               <div className="aspect-[2/3] animate-pulse rounded-lg bg-neutral-900" />
               <div className="h-3 w-3/4 animate-pulse rounded bg-neutral-900" />
             </div>
@@ -252,9 +252,9 @@ export function ReaderBrowsePage() {
         </div>
       ) : (
         <>
-          <div className="flex flex-wrap gap-4">
+          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
             {result.items.map((series) => (
-              <ReaderSeriesCard key={series.id} series={series} />
+              <ReaderSeriesCard key={series.id} series={series} className="w-full" />
             ))}
           </div>
           <div className="flex items-center justify-center gap-2">

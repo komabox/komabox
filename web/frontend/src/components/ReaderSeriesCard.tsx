@@ -9,15 +9,20 @@ import type { SeriesSummary } from "../types/api";
 export interface ReaderSeriesCardProps {
   series: SeriesSummary;
   subtitle?: ReactNode;
+  className?: string;
 }
 
-export function ReaderSeriesCard({ series, subtitle }: ReaderSeriesCardProps) {
+export function ReaderSeriesCard({
+  series,
+  subtitle,
+  className = "w-36 shrink-0 sm:w-40",
+}: ReaderSeriesCardProps) {
   return (
     <SeriesCard
       to={`/manga/${encodeURIComponent(series.id)}`}
       coverUrl={series.coverUrl}
       title={series.title}
-      className="w-36 shrink-0 sm:w-40"
+      className={className}
       subtitle={
         subtitle ?? (
           <div className="flex items-center justify-between gap-2 text-[11px] text-neutral-400">

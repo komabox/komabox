@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useSearchParams } from "react-router-dom";
 import {
   BookOpen,
   CheckCircle2,
@@ -34,7 +34,6 @@ export function IndexerPage() {
   const { notify } = useApp();
   useDocumentTitle("Indexer Search", "Komabox Admin");
   const location = useLocation();
-  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const currentRoute = `${location.pathname}${location.search}`;
 
@@ -201,7 +200,7 @@ export function IndexerPage() {
     return res;
   };
 
-  const handleImport = async (item: IndexerTorrentItem, openAfter = false) => {
+  const handleImport = async (item: IndexerTorrentItem) => {
     setImportingHash(item.infoHash);
     try {
       const res = await importOne(item);
@@ -209,11 +208,6 @@ export function IndexerPage() {
         `Imported torrent (${res.releases.length} release${res.releases.length === 1 ? "" : "s"}, ${res.fileCount} file${res.fileCount === 1 ? "" : "s"})`,
         "success",
       );
-      if (openAfter && res.seriesId) {
-        navigate(`/admin/series/${encodeURIComponent(res.seriesId)}`, {
-          state: { from: currentRoute },
-        });
-      }
     } catch (err) {
       notify(err instanceof Error ? err.message : "Failed to import torrent", "error");
     } finally {
@@ -525,25 +519,12 @@ export function IndexerPage() {
             const imported = importedByHash[item.infoHash];
             const firstRelease = imported?.releases?.[0];
             const canOpenSeries = Boolean(item.inCatalog && item.seriesId);
-            const handleRowClick = (e: React.MouseEvent<HTMLDivElement>) => {
-              if (!canOpenSeries) return;
-              if ((e.target as HTMLElement).closest("a, button, input, select, textarea")) return;
-              const sel = window.getSelection();
-              if (sel && sel.toString().length > 0) return;
-              const dest = `/admin/series/${encodeURIComponent(item.seriesId)}`;
-              if (e.metaKey || e.ctrlKey) {
-                window.open(dest, "_blank", "noopener,noreferrer");
-                return;
-              }
-              navigate(dest, { state: { from: currentRoute } });
-            };
             return (
               <div
                 key={item.infoHash}
-                onClick={handleRowClick}
                 className={`flex flex-col gap-3 p-3.5 transition-colors hover:bg-neutral-800/40 lg:flex-row lg:items-center lg:justify-between ${
-                  canOpenSeries ? "cursor-pointer" : ""
-                } ${item.disregarded ? "opacity-65" : ""}`}
+                  item.disregarded ? "opacity-65" : ""
+                }`}
               >
                 <div className="min-w-0 flex-1 space-y-1.5">
                   <div className="break-words text-sm font-medium text-neutral-100">
@@ -643,79 +624,97 @@ export function IndexerPage() {
                 </div>
 
                 {/* Actions */}
-                <div className="flex shrink-0 flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    disabled={isBusy || downloadingHash === item.infoHash || isBulkRunning}
-                    onClick={() => void handleDownloadTorrent(item)}
-                    title="Import and download entire torrent to local storage (pinned)"
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-600/20 px-2.5 py-1.5 text-xs font-medium text-emerald-200 hover:bg-emerald-600/35 disabled:opacity-50"
-                  >
-                    {downloadingHash === item.infoHash ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <Download className="h-3.5 w-3.5" />
-                    )}
-                    Download
-                  </button>
-
-                  <button
-                    type="button"
-                    disabled={isBusy || downloadingHash === item.infoHash || isBulkRunning}
-                    onClick={() => void handleImport(item, false)}
-                    className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium disabled:opacity-50 ${
-                      item.inspected
-                        ? "border-neutral-700 bg-neutral-800 text-neutral-300 hover:border-neutral-500 hover:text-neutral-100"
-                        : "border-brand-500/40 bg-brand-600/20 text-brand-200 hover:bg-brand-600/35"
-                    }`}
-                  >
-                    {isBusy ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : item.inspected ? (
-                      <RefreshCw className="h-3.5 w-3.5" />
-                    ) : (
-                      <FileSearch className="h-3.5 w-3.5" />
-                    )}
-                    {item.inspected ? "Re-inspect" : "Import & Inspect"}
-                  </button>
-
-                  {firstRelease && (
-                    <Link
-                      to={`/admin/reader/${encodeURIComponent(firstRelease.releaseToken)}?series=${encodeURIComponent(item.seriesId)}`}
-                      state={{
-                        backTo: currentRoute,
-                        chapterLabel: fmtReleaseChapterLabel(firstRelease),
-                      }}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-brand-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-brand-500"
-                    >
-                      <BookOpen className="h-3.5 w-3.5" />
-                      Read
-                    </Link>
-                  )}
-
-                  {!item.inCatalog && (
+                <div className="flex shrink-0 flex-col items-end gap-2">
+                  <div className="flex flex-wrap items-center justify-end gap-2">
                     <button
                       type="button"
-                      disabled={isBusy || isBulkRunning}
-                      onClick={() => void handleImport(item, true)}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-700 bg-neutral-800 px-2.5 py-1.5 text-xs text-neutral-200 hover:border-neutral-500 disabled:opacity-50"
+                      disabled={isBusy || downloadingHash === item.infoHash || isBulkRunning}
+                      onClick={() => void handleDownloadTorrent(item)}
+                      title="Import and download entire torrent to local storage (pinned)"
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-600/20 px-2.5 py-1.5 text-xs font-medium text-emerald-200 hover:bg-emerald-600/35 disabled:opacity-50"
                     >
-                      <FolderOpen className="h-3.5 w-3.5" />
-                      Import &amp; Open
+                      {downloadingHash === item.infoHash ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Download className="h-3.5 w-3.5" />
+                      )}
+                      Download
                     </button>
-                  )}
 
-                  {item.normalizedTitle && (
-                    <Link
-                      to={`/admin/mappings?${new URLSearchParams({
-                        norm: item.normalizedTitle,
-                      }).toString()}`}
-                      title="Map normalized title to an AniList manga"
-                      className="inline-flex items-center gap-1 rounded-lg border border-neutral-700 bg-neutral-800 px-2 py-1.5 text-xs text-neutral-300 hover:border-neutral-500"
-                    >
-                      <Link2 className="h-3.5 w-3.5" />
-                      Map
-                    </Link>
+                    {item.inspected ? (
+                      <button
+                        type="button"
+                        disabled={isBusy || downloadingHash === item.infoHash || isBulkRunning}
+                        onClick={() => void handleImport(item)}
+                        title="Re-inspect torrent files in place"
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-700 bg-neutral-800 px-2.5 py-1.5 text-xs font-medium text-neutral-300 hover:border-neutral-500 hover:text-neutral-100 disabled:opacity-50"
+                      >
+                        {isBusy ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <RefreshCw className="h-3.5 w-3.5" />
+                        )}
+                        Re-inspect
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={isBusy || downloadingHash === item.infoHash || isBulkRunning}
+                        onClick={() => void handleImport(item)}
+                        title="Import and inspect torrent"
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-brand-500/40 bg-brand-600/20 px-2.5 py-1.5 text-xs font-medium text-brand-200 hover:bg-brand-600/35 disabled:opacity-50"
+                      >
+                        {isBusy ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <FileSearch className="h-3.5 w-3.5" />
+                        )}
+                        Import
+                      </button>
+                    )}
+                  </div>
+
+                  {(firstRelease || canOpenSeries || item.normalizedTitle) && (
+                    <div className="flex flex-wrap items-center justify-end gap-2">
+                      {firstRelease && (
+                        <Link
+                          to={`/admin/reader/${encodeURIComponent(firstRelease.releaseToken)}?series=${encodeURIComponent(item.seriesId)}`}
+                          state={{
+                            backTo: currentRoute,
+                            chapterLabel: fmtReleaseChapterLabel(firstRelease),
+                          }}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-brand-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-brand-500"
+                        >
+                          <BookOpen className="h-3.5 w-3.5" />
+                          Read
+                        </Link>
+                      )}
+
+                      {canOpenSeries && (
+                        <Link
+                          to={`/admin/series/${encodeURIComponent(item.seriesId)}`}
+                          state={{ from: currentRoute }}
+                          title="Open series page"
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-700 bg-neutral-800 px-2.5 py-1.5 text-xs text-neutral-200 hover:border-neutral-500"
+                        >
+                          <FolderOpen className="h-3.5 w-3.5" />
+                          Open Series
+                        </Link>
+                      )}
+
+                      {item.normalizedTitle && (
+                        <Link
+                          to={`/admin/mappings?${new URLSearchParams({
+                            norm: item.normalizedTitle,
+                          }).toString()}`}
+                          title="Map normalized title to an AniList manga"
+                          className="inline-flex items-center gap-1 rounded-lg border border-neutral-700 bg-neutral-800 px-2 py-1.5 text-xs text-neutral-300 hover:border-neutral-500"
+                        >
+                          <Link2 className="h-3.5 w-3.5" />
+                          Map
+                        </Link>
+                      )}
+                    </div>
                   )}
                 </div>
               </div>

@@ -54,16 +54,17 @@ export class KomaboxSettingsForm extends Form {
       Section(
         {
           id: "server",
+          header: "Server Configuration",
           footer: `Set your Server URL (for example ${EXAMPLE_SERVER_URL}).`,
         },
         [
           InputRow("serverUrl", {
-            title: "Server URL (Required)",
+            title: "Server URL",
             value: prefs.serverUrl,
             onValueChange: Application.Selector(this as KomaboxSettingsForm, "onServerUrlChange"),
           }),
           InputRow("apiToken", {
-            title: "Access Token (Optional)",
+            title: "Access Token",
             value: prefs.apiToken,
             onValueChange: Application.Selector(this as KomaboxSettingsForm, "onApiTokenChange"),
           }),
@@ -90,7 +91,7 @@ export class KomaboxSettingsForm extends Form {
             options: [
               { id: "default", title: "Default" },
               { id: "p2p", title: "P2P Fallback" },
-              { id: "debrid", title: "Debrid-Only" },
+              { id: "debrid", title: "Debrid-only" },
               { id: "hide", title: "Hide Uncached" },
             ],
             onValueChange: Application.Selector(this as KomaboxSettingsForm, "onUncachedChange"),

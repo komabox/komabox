@@ -8,6 +8,7 @@ import android.content.SharedPreferences
 import androidx.preference.CheckBoxPreference
 import androidx.preference.EditTextPreference
 import androidx.preference.ListPreference
+import androidx.preference.PreferenceCategory
 import androidx.preference.PreferenceScreen
 import eu.kanade.tachiyomi.network.GET
 import eu.kanade.tachiyomi.network.awaitSuccess
@@ -334,13 +335,18 @@ class Komabox : HttpSource(), ConfigurableSource {
     }
 
     override fun setupPreferenceScreen(screen: PreferenceScreen) {
+        val category = PreferenceCategory(screen.context).apply {
+            title = "Server Configuration"
+        }
+        screen.addPreference(category)
+
         EditTextPreference(screen.context).apply {
             key = PREF_BASE_URL
-            title = "Server URL (Required)"
+            title = "Server URL"
             summary = "Base URL of your Komabox instance (e.g. http://192.168.1.10:4511)"
             setDefaultValue(DEFAULT_BASE_URL)
             dialogTitle = "Server URL"
-        }.let(screen::addPreference)
+        }.let(category::addPreference)
 
         EditTextPreference(screen.context).apply {
             key = PREF_API_TOKEN
@@ -348,7 +354,7 @@ class Komabox : HttpSource(), ConfigurableSource {
             summary = "Bearer token if KOMABOX_ACCESS_TOKEN is enabled on the server"
             setDefaultValue("")
             dialogTitle = "Access Token"
-        }.let(screen::addPreference)
+        }.let(category::addPreference)
 
         ListPreference(screen.context).apply {
             key = PREF_CATEGORY
@@ -357,7 +363,7 @@ class Komabox : HttpSource(), ConfigurableSource {
             entryValues = arrayOf("default", "3_0", "3_1", "3_2", "3_3")
             setDefaultValue(DEFAULT_CATEGORY)
             summary = "%s"
-        }.let(screen::addPreference)
+        }.let(category::addPreference)
 
         ListPreference(screen.context).apply {
             key = PREF_UNCACHED
@@ -365,19 +371,19 @@ class Komabox : HttpSource(), ConfigurableSource {
             entries = arrayOf(
                 "Default",
                 "P2P Fallback — Stream cached from Debrid; uncached via P2P",
-                "Debrid-Only — Queue uncached on Debrid; keep IP off P2P swarms",
+                "Debrid-only — Queue uncached on Debrid; keep IP off P2P swarms",
                 "Hide Uncached — Only show cached or local releases",
             )
             entryValues = arrayOf("default", "p2p", "debrid", "hide")
             setDefaultValue(DEFAULT_UNCACHED)
             summary = "%s"
-        }.let(screen::addPreference)
+        }.let(category::addPreference)
 
         CheckBoxPreference(screen.context).apply {
             key = PREF_DOWNSCALE
             title = "Downscale Images"
             setDefaultValue(false)
-        }.let(screen::addPreference)
+        }.let(category::addPreference)
     }
 
     private class SortFilter : Filter.Select<String>(

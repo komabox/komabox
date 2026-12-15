@@ -43,7 +43,7 @@ const CATEGORY_LABELS: Record<string, string> = {
 const UNCACHED_LABELS: Record<string, string> = {
   default: "Default",
   p2p: "P2P Fallback",
-  debrid: "Debrid-Only",
+  debrid: "Debrid-only",
   hide: "Hide Uncached",
 };
 
@@ -72,7 +72,7 @@ export function createSettingsSection(
     rows: async () => [
       App.createDUIInputField({
         id: "serverUrl",
-        label: "Server URL (Required)",
+        label: "Server URL",
         value: App.createDUIBinding({
           get: async () =>
             ((await stateManager.retrieve("serverUrl")) as string | undefined) ??
@@ -84,7 +84,7 @@ export function createSettingsSection(
       }),
       App.createDUIInputField({
         id: "apiToken",
-        label: "Access Token (Optional)",
+        label: "Access Token",
         value: App.createDUIBinding({
           get: async () =>
             ((await stateManager.retrieve("apiToken")) as string | undefined) ??

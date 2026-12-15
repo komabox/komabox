@@ -1,12 +1,12 @@
 [
   {
     "type": "group",
-    "title": "Server",
+    "title": "Server Configuration",
     "items": [
       {
         "type": "text",
         "key": "server_url",
-        "title": "Server URL (Required)",
+        "title": "Server URL",
         "placeholder": "http://192.168.1.10:4511",
         "default": ""
       },
@@ -14,7 +14,6 @@
         "type": "text",
         "key": "api_token",
         "title": "Access Token",
-        "placeholder": "Leave blank if auth disabled",
         "default": ""
       },
       {
@@ -41,7 +40,7 @@
         "titles": [
           "Default",
           "P2P Fallback",
-          "Debrid-Only",
+          "Debrid-only",
           "Hide Uncached"
         ],
         "default": "default",

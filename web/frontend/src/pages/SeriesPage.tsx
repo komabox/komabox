@@ -379,19 +379,6 @@ export function SeriesPage() {
           const isDownloading = r.availability === "downloading";
           return (
             <>
-              <Link
-                to={`/admin/reader/${encodeURIComponent(r.releaseToken)}${readerQS}`}
-                state={{
-                  backTo: `${location.pathname}${location.search}`,
-                  browseFrom: backTo,
-                  chapterLabel: fmtReleaseChapterLabel(r),
-                  seriesTitle: detail?.title,
-                }}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-brand-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-brand-500"
-              >
-                <BookOpen className="h-3.5 w-3.5" />
-                Read / Stream
-              </Link>
               {r.availability !== "local" && (
                 <button
                   type="button"
@@ -414,6 +401,19 @@ export function SeriesPage() {
                   {isDownloading ? "Downloading" : "Download"}
                 </button>
               )}
+              <Link
+                to={`/admin/reader/${encodeURIComponent(r.releaseToken)}${readerQS}`}
+                state={{
+                  backTo: `${location.pathname}${location.search}`,
+                  browseFrom: backTo,
+                  chapterLabel: fmtReleaseChapterLabel(r),
+                  seriesTitle: detail?.title,
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-brand-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-brand-500"
+              >
+                <BookOpen className="h-3.5 w-3.5" />
+                Read
+              </Link>
               {overview && (
                 <Link
                   to={`/admin/explorer?${new URLSearchParams({

@@ -98,16 +98,17 @@ export function Layout() {
   }, [authRevision]);
 
   useEffect(() => {
-    if (!overview) return;
+    if (!overview || overviewError) return;
     setNowMs(Date.now());
     const id = window.setInterval(() => {
       setNowMs(Date.now());
     }, 1000);
     return () => window.clearInterval(id);
-  }, [overview, overviewUpdatedAt]);
+  }, [overview, overviewUpdatedAt, overviewError]);
 
   const liveUptimeSec = overview
-    ? overview.uptimeSec + Math.max(0, Math.floor((nowMs - overviewUpdatedAt) / 1000))
+    ? overview.uptimeSec +
+      (overviewError ? 0 : Math.max(0, Math.floor((nowMs - overviewUpdatedAt) / 1000)))
     : 0;
   const statusLabel = authRequired
     ? "Auth required"
@@ -168,52 +169,52 @@ export function Layout() {
           <span>{settingsItem.label}</span>
         </NavLink>
         <div className="space-y-2.5 border-t border-neutral-800 pt-3">
-          {overview && (
-            <div className="space-y-1 px-1 text-[11px] text-neutral-400">
-              <div className="flex items-center justify-between">
-                <span>Uptime</span>
-                <span className="flex items-center gap-1.5 text-neutral-300">
-                  {fmtDuration(liveUptimeSec)}
-                  <span
-                    role="status"
-                    title={statusLabel}
-                    aria-label={statusLabel}
-                    className={`h-2 w-2 rounded-full ${
-                      authRequired
-                        ? "bg-amber-400"
-                        : overviewError
-                          ? "bg-red-500"
-                          : overview
-                            ? "bg-emerald-500"
-                            : "bg-amber-400"
-                    }`}
-                  />
-                </span>
-              </div>
-              <div className="flex items-center justify-between">
-                <span>Debrid</span>
-                <span className="truncate pl-2 text-neutral-300">
-                  {overview.debridProviders && overview.debridProviders.length > 0
-                    ? overview.debridProviders.map((p) => fmtProviderName(p)).join(", ")
-                    : fmtProviderName(overview.debridProvider) || "Disabled"}
-                </span>
-              </div>
-              {buildInfo?.version && (
-                <div className="flex items-center justify-between">
-                  <span>Version</span>
-                  <span
-                    className="truncate pl-2 text-neutral-300"
-                    title={buildInfo.commit ? `Commit ${buildInfo.commit}` : undefined}
-                  >
-                    {buildInfo.version === "dev" ? "dev" : `v${buildInfo.version}`}
-                    {buildInfo.commit &&
-                      buildInfo.commit !== "unknown" &&
-                      ` · ${buildInfo.commit.slice(0, 7)}`}
-                  </span>
-                </div>
-              )}
+          <div className="space-y-1 px-1 text-[11px] text-neutral-400">
+            <div className="flex items-center justify-between">
+              <span>Uptime</span>
+              <span className="flex items-center gap-1.5 text-neutral-300">
+                {overview ? fmtDuration(liveUptimeSec) : "—"}
+                <span
+                  role="status"
+                  title={statusLabel}
+                  aria-label={statusLabel}
+                  className={`h-2 w-2 rounded-full ${
+                    authRequired
+                      ? "bg-amber-400"
+                      : overviewError
+                        ? "bg-red-500"
+                        : overview
+                          ? "bg-emerald-500"
+                          : "bg-amber-400"
+                  }`}
+                />
+              </span>
             </div>
-          )}
+            <div className="flex items-center justify-between">
+              <span>Debrid</span>
+              <span className="truncate pl-2 text-neutral-300">
+                {overview
+                  ? overview.debridProviders && overview.debridProviders.length > 0
+                    ? overview.debridProviders.map((p) => fmtProviderName(p)).join(", ")
+                    : fmtProviderName(overview.debridProvider) || "Disabled"
+                  : "—"}
+              </span>
+            </div>
+            {buildInfo?.version && (
+              <div className="flex items-center justify-between">
+                <span>Version</span>
+                <span
+                  className="truncate pl-2 text-neutral-300"
+                  title={buildInfo.commit ? `Commit ${buildInfo.commit}` : undefined}
+                >
+                  {buildInfo.version === "dev" ? "dev" : `v${buildInfo.version}`}
+                  {buildInfo.commit &&
+                    buildInfo.commit !== "unknown" &&
+                    ` · ${buildInfo.commit.slice(0, 7)}`}
+                </span>
+              </div>
+            )}
+          </div>
         </div>
       </div>
     </div>

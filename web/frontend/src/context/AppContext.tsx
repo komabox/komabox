@@ -96,13 +96,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       return true;
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Failed to connect";
-      setOverview(null);
       setOverviewError(msg);
       if (err instanceof ApiError && err.status === 403) {
+        setOverview(null);
         setAdminDisabled(true);
         setAuthRequired(false);
         setTokenDialog((prev) => (prev?.kind === "admin" ? null : prev));
       } else if (err instanceof ApiError && err.status === 401) {
+        setOverview(null);
         setAdminDisabled(false);
         setAuthRequired(true);
       }

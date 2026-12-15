@@ -109,6 +109,13 @@ export function Layout() {
   const liveUptimeSec = overview
     ? overview.uptimeSec + Math.max(0, Math.floor((nowMs - overviewUpdatedAt) / 1000))
     : 0;
+  const statusLabel = authRequired
+    ? "Auth required"
+    : overviewError
+      ? "Disconnected"
+      : overview
+        ? "Connected"
+        : "Connecting...";
 
   const sidebarContent = (
     <div className="flex h-full flex-col gap-5 p-4">
@@ -165,7 +172,23 @@ export function Layout() {
             <div className="space-y-1 px-1 text-[11px] text-neutral-400">
               <div className="flex items-center justify-between">
                 <span>Uptime</span>
-                <span className="text-neutral-300">{fmtDuration(liveUptimeSec)}</span>
+                <span className="flex items-center gap-1.5 text-neutral-300">
+                  {fmtDuration(liveUptimeSec)}
+                  <span
+                    role="status"
+                    title={statusLabel}
+                    aria-label={statusLabel}
+                    className={`h-2 w-2 rounded-full ${
+                      authRequired
+                        ? "bg-amber-400"
+                        : overviewError
+                          ? "bg-red-500"
+                          : overview
+                            ? "bg-emerald-500"
+                            : "bg-amber-400"
+                    }`}
+                  />
+                </span>
               </div>
               <div className="flex items-center justify-between">
                 <span>Debrid</span>
@@ -191,28 +214,6 @@ export function Layout() {
               )}
             </div>
           )}
-          <div className="flex items-center justify-between gap-2 px-1">
-            <span className="flex items-center gap-1.5 text-xs text-neutral-400">
-              <span
-                className={`h-2 w-2 rounded-full ${
-                  authRequired
-                    ? "bg-amber-400"
-                    : overviewError
-                      ? "bg-red-500"
-                      : overview
-                        ? "bg-emerald-500"
-                        : "bg-amber-400"
-                }`}
-              />
-              {authRequired
-                ? "Auth required"
-                : overviewError
-                  ? "Disconnected"
-                  : overview
-                    ? "Connected"
-                    : "Connecting..."}
-            </span>
-          </div>
         </div>
       </div>
     </div>

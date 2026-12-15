@@ -3,7 +3,7 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
-import { Check, Download, MoreVertical, Search, Shield, Smartphone } from "lucide-react";
+import { Check, Download, LogOut, MoreVertical, Search, Shield, Smartphone } from "lucide-react";
 import { useReaderAuth } from "../context/ReaderAuthContext";
 import { shouldShowIndexerSetupGate } from "../lib/readerIndexerGate";
 import { usePwaInstall } from "../lib/usePwaInstall";
@@ -162,8 +162,9 @@ export function ReaderLayout() {
                       setMenuOpen(false);
                       clearToken();
                     }}
-                    className="block w-full rounded-md px-3 py-2 text-left text-xs text-neutral-200 hover:bg-neutral-800"
+                    className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-xs text-neutral-200 hover:bg-neutral-800"
                   >
+                    <LogOut className="h-3.5 w-3.5 shrink-0 text-neutral-400" />
                     Clear token
                   </button>
                 )}

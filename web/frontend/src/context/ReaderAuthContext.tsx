@@ -75,6 +75,7 @@ export function ReaderAuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     setClientUnauthorizedHandler(() => {
+      if (!getStoredAccessToken()) return;
       setGateMessage(INVALID_MESSAGE);
       setCanDismissGate(false);
       setGateOpen(true);
@@ -201,10 +202,13 @@ export function ReaderAuthProvider({ children }: { children: ReactNode }) {
         Checking server…
       </div>
     );
-  } else if (gateOpen) {
-    content = <ReaderTokenGate />;
   } else {
-    content = children;
+    content = (
+      <>
+        {children}
+        {gateOpen && <ReaderTokenGate />}
+      </>
+    );
   }
 
   return <ReaderAuthContext.Provider value={value}>{content}</ReaderAuthContext.Provider>;

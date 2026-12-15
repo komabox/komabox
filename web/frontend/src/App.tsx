@@ -5,7 +5,7 @@ import { BrowserRouter, Navigate, Outlet, Route, Routes } from "react-router-dom
 import { Layout } from "./components/Layout";
 import { ReaderLayout } from "./components/ReaderLayout";
 import { AppProvider } from "./context/AppContext";
-import { ReaderAuthProvider } from "./context/ReaderAuthContext";
+import { ReaderAuthProvider, useReaderAuth } from "./context/ReaderAuthContext";
 import { BrowsePage } from "./pages/BrowsePage";
 import { DownloadsPage } from "./pages/DownloadsPage";
 import { ExplorerPage } from "./pages/ExplorerPage";
@@ -31,6 +31,12 @@ function ReaderAuthLayout() {
       <Outlet />
     </ReaderAuthProvider>
   );
+}
+
+function ReaderStandaloneLayout() {
+  const { gateOpen } = useReaderAuth();
+  if (gateOpen) return <div className="min-h-screen bg-neutral-950" />;
+  return <Outlet />;
 }
 
 export function App() {
@@ -74,8 +80,10 @@ export function App() {
             <Route path="browse" element={<ReaderBrowsePage />} />
             <Route path="manga/:seriesId" element={<ReaderSeriesPage />} />
           </Route>
-          <Route path="read/:releaseToken" element={<ReaderPlayPage />} />
-          <Route path="manga/release/:releaseToken" element={<MangaReleaseRedirectPage />} />
+          <Route element={<ReaderStandaloneLayout />}>
+            <Route path="read/:releaseToken" element={<ReaderPlayPage />} />
+            <Route path="manga/release/:releaseToken" element={<MangaReleaseRedirectPage />} />
+          </Route>
         </Route>
 
         <Route path="*" element={<Navigate to="/" replace />} />

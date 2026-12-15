@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useParams, useSearchParams } from "react-router-dom";
 import {
   ArrowLeft,
   BookOpen,
@@ -25,6 +25,7 @@ import { useApp } from "../context/AppContext";
 import { apiJSON, DEFAULT_PAGE_CACHE_TTL_MS, peekCachedJSON } from "../lib/api";
 import { useDocumentTitle } from "../lib/documentTitle";
 import { fmtReleaseChapterLabel } from "../lib/format";
+import { useBackNavigation } from "../lib/useBackNavigation";
 import { useWebReaderDownscale } from "../lib/useWebReaderPrefs";
 import type { ReleaseItem, ReleasesResponse, SeriesDetail } from "../types/api";
 
@@ -32,11 +33,11 @@ export function SeriesPage() {
   const { seriesId = "" } = useParams();
   const decodedId = decodeURIComponent(seriesId);
   const location = useLocation();
-  const navigate = useNavigate();
   const { overview, notify } = useApp();
   const [downscale, setDownscale] = useWebReaderDownscale();
   const [searchParams, setSearchParams] = useSearchParams();
   const backTo = (location.state as { from?: string } | null)?.from || "/admin/browse";
+  const goBack = useBackNavigation("/admin/browse");
 
   const uncached = searchParams.get("uncached") || "";
   const category = searchParams.get("category") || "";
@@ -213,7 +214,7 @@ export function SeriesPage() {
     const next = new URLSearchParams(searchParams);
     if (val) next.set(key, val);
     else next.delete(key);
-    setSearchParams(next);
+    setSearchParams(next, { replace: true });
   };
 
   const readerQS = useMemo(() => {
@@ -233,7 +234,7 @@ export function SeriesPage() {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <button
           type="button"
-          onClick={() => navigate(backTo)}
+          onClick={goBack}
           className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-700 bg-neutral-800 px-3 py-1.5 text-xs text-neutral-200 hover:border-neutral-500"
         >
           <ArrowLeft className="h-3.5 w-3.5" />

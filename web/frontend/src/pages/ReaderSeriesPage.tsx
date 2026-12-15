@@ -11,12 +11,14 @@ import { apiJSON, DEFAULT_PAGE_CACHE_TTL_MS, fetchHealthz } from "../lib/api";
 import { useDocumentTitle } from "../lib/documentTitle";
 import { buildReadPath } from "../lib/readerPaths";
 import { getReadingProgress } from "../lib/readingProgress";
+import { useBackNavigation } from "../lib/useBackNavigation";
 import type { ReleaseItem, ReleasesResponse, SeriesDetail } from "../types/api";
 
 export function ReaderSeriesPage() {
   const { seriesId = "" } = useParams();
   const decodedId = decodeURIComponent(seriesId);
   const navigate = useNavigate();
+  const goBack = useBackNavigation("/browse");
   const [searchParams, setSearchParams] = useSearchParams();
   const { accessToken, gateOpen } = useReaderAuth();
 
@@ -144,19 +146,20 @@ export function ReaderSeriesPage() {
     next.delete("token");
     if (showAll) next.delete("view");
     else next.set("view", "all");
-    setSearchParams(next);
+    setSearchParams(next, { replace: true });
   };
 
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <Link
-          to="/browse"
+        <button
+          type="button"
+          onClick={goBack}
           className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-700 bg-neutral-800 px-3 py-1.5 text-xs text-neutral-200 hover:border-neutral-500"
         >
           <ArrowLeft className="h-3.5 w-3.5" />
-          Browse
-        </Link>
+          Back
+        </button>
         {showAdminLink && (
           <Link
             to={`/admin/series/${encodeURIComponent(decodedId)}`}

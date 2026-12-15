@@ -8,6 +8,7 @@ import { Reader } from "komabox-reader";
 import type { ChapterRef, ReaderHostActionEvent } from "komabox-reader";
 import { useApp } from "../context/AppContext";
 import { formatReaderTitle, useDocumentTitle } from "../lib/documentTitle";
+import { canGoBackInApp } from "../lib/navigation";
 import {
   READER_MESSAGES,
   useReaderExperience,
@@ -93,6 +94,10 @@ export function ReaderPage() {
   );
 
   const goBack = () => {
+    if (canGoBackInApp()) {
+      navigate(-1);
+      return;
+    }
     if (navState?.backTo) {
       navigate(
         navState.backTo,

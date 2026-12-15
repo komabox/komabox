@@ -102,6 +102,12 @@ func DownloadToFile(ctx context.Context, httpClient *http.Client, targetURL, dst
 // DownloadToFileWithLimit streams a remote archive URL to dstPath atomically via a temporary
 // sibling file, rejecting downloads that exceed maxBytes (defaults to 2 GiB when maxBytes <= 0).
 func DownloadToFileWithLimit(ctx context.Context, httpClient *http.Client, targetURL, dstPath string, maxBytes int64) error {
+	return DownloadToFileWithLimitProgress(ctx, httpClient, targetURL, dstPath, maxBytes, nil)
+}
+
+// DownloadToFileWithLimitProgress is DownloadToFileWithLimit with optional byte progress callbacks.
+// total is the response Content-Length, or -1 when unknown.
+func DownloadToFileWithLimitProgress(ctx context.Context, httpClient *http.Client, targetURL, dstPath string, maxBytes int64, onProgress func(written, total int64)) error {
 	if httpClient == nil {
 		httpClient = &http.Client{Timeout: 60 * time.Second}
 	}
@@ -133,7 +139,12 @@ func DownloadToFileWithLimit(ctx context.Context, httpClient *http.Client, targe
 	if err != nil {
 		return err
 	}
-	written, err := io.Copy(f, io.LimitReader(resp.Body, maxBytes+1))
+	dst := io.Writer(f)
+	if onProgress != nil {
+		onProgress(0, resp.ContentLength)
+		dst = &progressWriter{w: f, total: resp.ContentLength, onProgress: onProgress}
+	}
+	written, err := io.Copy(dst, io.LimitReader(resp.Body, maxBytes+1))
 	if err != nil {
 		_ = f.Close()
 		_ = os.Remove(tmpPath)
@@ -149,6 +160,22 @@ func DownloadToFileWithLimit(ctx context.Context, httpClient *http.Client, targe
 		return err
 	}
 	return os.Rename(tmpPath, dstPath)
+}
+
+type progressWriter struct {
+	w          io.Writer
+	written    int64
+	total      int64
+	onProgress func(written, total int64)
+}
+
+func (p *progressWriter) Write(b []byte) (int, error) {
+	n, err := p.w.Write(b)
+	if n > 0 {
+		p.written += int64(n)
+		p.onProgress(p.written, p.total)
+	}
+	return n, err
 }
 
 // ReadAt reads len(p) bytes starting at offset off using block-aligned HTTP Range requests.

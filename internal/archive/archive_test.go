@@ -385,6 +385,50 @@ func TestDownloadToFileWithLimit(t *testing.T) {
 	}
 }
 
+func TestDownloadToFileWithLimitProgress(t *testing.T) {
+	dir := t.TempDir()
+	payload := bytes.Repeat([]byte("p"), 96*1024)
+	client := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode:    http.StatusOK,
+				ContentLength: int64(len(payload)),
+				Body:          io.NopCloser(bytes.NewReader(payload)),
+			}, nil
+		}),
+	}
+	dest := filepath.Join(dir, "progress.rar")
+	var calls int
+	var lastWritten, lastTotal int64
+	err := DownloadToFileWithLimitProgress(context.Background(), client, "https://cdn.example.test/progress.rar", dest, int64(len(payload)), func(written, total int64) {
+		calls++
+		if written < lastWritten {
+			t.Fatalf("progress went backwards: %d < %d", written, lastWritten)
+		}
+		if total != int64(len(payload)) {
+			t.Fatalf("expected total %d, got %d", len(payload), total)
+		}
+		lastWritten = written
+		lastTotal = total
+	})
+	if err != nil {
+		t.Fatalf("expected download to succeed, got %v", err)
+	}
+	if calls == 0 {
+		t.Fatal("expected progress callbacks")
+	}
+	if lastWritten != int64(len(payload)) || lastTotal != int64(len(payload)) {
+		t.Fatalf("expected final progress %d/%d, got %d/%d", len(payload), len(payload), lastWritten, lastTotal)
+	}
+	got, err := os.ReadFile(dest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, payload) {
+		t.Fatal("downloaded file contents differ")
+	}
+}
+
 func TestValidateLocalArchiveRejectsMissingPageHeader(t *testing.T) {
 	valid := buildStoredZIP(t, map[string][]byte{
 		"001.png": []byte("first-page"),

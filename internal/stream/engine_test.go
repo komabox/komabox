@@ -7,14 +7,20 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"encoding/binary"
+	"errors"
 	"fmt"
+	"hash/crc32"
 	"image/png"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -413,6 +419,491 @@ func TestStreamEngineDebridRangeAndP2PPlaceholder(t *testing.T) {
 	if _, err := png.Decode(bytes.NewReader(phBlankBytes)); err != nil {
 		t.Fatalf("invalid blank PNG: %v", err)
 	}
+}
+
+// buildStoredRAR4Bytes builds a minimal RAR 4 archive with stored entries.
+func buildStoredRAR4Bytes(t *testing.T, entries map[string][]byte) []byte {
+	t.Helper()
+	var out bytes.Buffer
+	out.Write([]byte("Rar!\x1a\x07\x00"))
+
+	writeBlock := func(blockType byte, flags uint16, headerData, data []byte) {
+		var body bytes.Buffer
+		body.WriteByte(blockType)
+		_ = binary.Write(&body, binary.LittleEndian, flags)
+		size := 7 + len(headerData)
+		if flags&0x8000 != 0 {
+			size += 4
+		}
+		_ = binary.Write(&body, binary.LittleEndian, uint16(size))
+		if flags&0x8000 != 0 {
+			_ = binary.Write(&body, binary.LittleEndian, uint32(len(data)))
+		}
+		body.Write(headerData)
+		_ = binary.Write(&out, binary.LittleEndian, uint16(crc32.ChecksumIEEE(body.Bytes())))
+		_, _ = out.Write(body.Bytes())
+		_, _ = out.Write(data)
+	}
+
+	writeBlock(0x73, 0, make([]byte, 6), nil) // main archive header
+	names := make([]string, 0, len(entries))
+	for name := range entries {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		data := entries[name]
+		var hdr bytes.Buffer
+		_ = binary.Write(&hdr, binary.LittleEndian, uint32(len(data)))
+		hdr.WriteByte(0) // HostOS: MSDOS
+		_ = binary.Write(&hdr, binary.LittleEndian, crc32.ChecksumIEEE(data))
+		_ = binary.Write(&hdr, binary.LittleEndian, uint32(0))
+		hdr.WriteByte(20)   // unpack version
+		hdr.WriteByte(0x30) // stored
+		_ = binary.Write(&hdr, binary.LittleEndian, uint16(len(name)))
+		_ = binary.Write(&hdr, binary.LittleEndian, uint32(0))
+		hdr.WriteString(name)
+		writeBlock(0x74, 0x8000, hdr.Bytes(), data)
+	}
+	writeBlock(0x7b, 0, nil, nil) // end of archive
+	return out.Bytes()
+}
+
+type delayedBody struct {
+	data   []byte
+	ctx    context.Context
+	delay  time.Duration
+	offset int
+	waited bool
+}
+
+func (b *delayedBody) Read(p []byte) (int, error) {
+	if !b.waited {
+		b.waited = true
+		select {
+		case <-time.After(b.delay):
+		case <-b.ctx.Done():
+			return 0, b.ctx.Err()
+		}
+	}
+	if b.offset >= len(b.data) {
+		return 0, io.EOF
+	}
+	n := copy(p, b.data[b.offset:])
+	b.offset += n
+	return n, nil
+}
+
+func (b *delayedBody) Close() error { return nil }
+
+type gatedBody struct {
+	data    []byte
+	ctx     context.Context
+	release <-chan struct{}
+	offset  int
+	waited  bool
+}
+
+func (b *gatedBody) Read(p []byte) (int, error) {
+	if !b.waited {
+		b.waited = true
+		select {
+		case <-b.release:
+		case <-b.ctx.Done():
+			return 0, b.ctx.Err()
+		}
+	}
+	if b.offset >= len(b.data) {
+		return 0, io.EOF
+	}
+	n := copy(p, b.data[b.offset:])
+	b.offset += n
+	return n, nil
+}
+
+func (b *gatedBody) Close() error { return nil }
+
+type stagedBody struct {
+	data          []byte
+	ctx           context.Context
+	release       <-chan struct{}
+	firstReturned chan struct{}
+	offset        int
+	waited        bool
+}
+
+func (b *stagedBody) Read(p []byte) (int, error) {
+	if b.offset == 0 && len(b.data) > 1 {
+		half := len(b.data) / 2
+		if half > len(p) {
+			half = len(p)
+		}
+		n := copy(p, b.data[:half])
+		b.offset = n
+		close(b.firstReturned)
+		return n, nil
+	}
+	if b.offset > 0 && !b.waited {
+		b.waited = true
+		select {
+		case <-b.release:
+		case <-b.ctx.Done():
+			return 0, b.ctx.Err()
+		}
+	}
+	if b.offset >= len(b.data) {
+		return 0, io.EOF
+	}
+	n := copy(p, b.data[b.offset:])
+	b.offset += n
+	return n, nil
+}
+
+func (b *stagedBody) Close() error { return nil }
+
+func newDebridRAREngine(t *testing.T, rarBytes []byte, hash string, httpClient *http.Client) (*Engine, string) {
+	t.Helper()
+	tmp := t.TempDir()
+	st, err := store.Open(filepath.Join(tmp, "rar.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+
+	cfg := config.Load()
+	cfg.DataDir = filepath.Join(tmp, "data")
+	cfg.TorrentDir = filepath.Join(tmp, "torrents")
+
+	if err := st.UpsertTorrents(context.Background(), []store.TorrentRecord{{
+		InfoHash: hash,
+		NyaaID:   9100,
+		Title:    "Sample Series (2026)",
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ReplaceTorrentFiles(context.Background(), hash, []store.TorrentFileRecord{{
+		InfoHash:  hash,
+		FileIndex: 0,
+		Path:      "Sample Series v01.rar",
+		Size:      int64(len(rarBytes)),
+		IsArchive: true,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+
+	debClient := &stubStreamDebridClient{
+		cached: map[string]debrid.CachedTorrent{hash: {Hash: hash, Name: "Sample Series v01.rar"}},
+		cdnURL: "https://cdn.example.test/archive.rar",
+	}
+	p2pMgr, err := p2p.NewManager(cfg, st, p2p.Options{DisableNetwork: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = p2pMgr.Close() })
+
+	eng := NewEngine(cfg, st, debrid.NewManager(debClient, st), p2pMgr, httpClient)
+	eng.graceWindow = 200 * time.Millisecond
+	t.Cleanup(func() { eng.Close() })
+
+	tok, err := catalog.EncodeReleaseToken(catalog.ReleaseTokenPayload{
+		InfoHash:  hash,
+		FileIndex: 0,
+		Torrent:   "Sample Series v01.rar",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return eng, tok
+}
+
+func waitForReadyPages(t *testing.T, eng *Engine, tok, uncached string) PagesResult {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	var last PagesResult
+	var lastErr error
+	for time.Now().Before(deadline) {
+		last, lastErr = eng.GetPages(context.Background(), tok, uncached)
+		if lastErr == nil && last.Ready {
+			return last
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for ready pages: last=%+v err=%v", last, lastErr)
+	return PagesResult{}
+}
+
+func TestStreamEngineDebridRARDownloadIgnoresClientTimeout(t *testing.T) {
+	rarBytes := buildStoredRAR4Bytes(t, map[string][]byte{"001.jpg": []byte("rar-page-one")})
+	hash := "dddddddddddddddddddddddddddddddddddddddd"
+	httpClient := &http.Client{
+		Timeout: 40 * time.Millisecond,
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode:    http.StatusOK,
+				ContentLength: int64(len(rarBytes)),
+				Body:          &delayedBody{ctx: r.Context(), delay: 100 * time.Millisecond, data: rarBytes},
+			}, nil
+		}),
+	}
+	eng, tok := newDebridRAREngine(t, rarBytes, hash, httpClient)
+
+	res, err := eng.GetPages(context.Background(), tok, "debrid")
+	if err != nil {
+		t.Fatalf("expected immediate debrid placeholder, got %v", err)
+	}
+	if res.Ready || !res.IsPlaceholder || res.Provider != "stub" || res.State != "Downloading" {
+		t.Fatalf("expected immediate debrid placeholder while caching rar, got %+v", res)
+	}
+	ready := waitForReadyPages(t, eng, res.ReleaseToken, "debrid")
+	if ready.PageCount != 1 {
+		t.Fatalf("expected one ready rar page, got %+v", ready)
+	}
+	rc, _, _, isPlaceholder, err := eng.OpenPage(context.Background(), ready.ReleaseToken, 0, "debrid")
+	if err != nil || isPlaceholder {
+		t.Fatalf("unexpected rar page open: placeholder=%v err=%v", isPlaceholder, err)
+	}
+	body, _ := io.ReadAll(rc)
+	_ = rc.Close()
+	if string(body) != "rar-page-one" {
+		t.Fatalf("unexpected rar page body: %q", body)
+	}
+}
+
+func TestStreamEngineDebridRARDownloadSurvivesRequestCancellation(t *testing.T) {
+	rarBytes := buildStoredRAR4Bytes(t, map[string][]byte{"001.jpg": []byte("rar-page-one")})
+	hash := "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var startOnce sync.Once
+	var releaseOnce sync.Once
+	releaseGate := func() { releaseOnce.Do(func() { close(release) }) }
+	defer releaseGate()
+	httpClient := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			startOnce.Do(func() { close(started) })
+			return &http.Response{
+				StatusCode:    http.StatusOK,
+				ContentLength: int64(len(rarBytes)),
+				Body:          &gatedBody{ctx: r.Context(), release: release, data: rarBytes},
+			}, nil
+		}),
+	}
+	eng, tok := newDebridRAREngine(t, rarBytes, hash, httpClient)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	resultCh := make(chan struct {
+		res PagesResult
+		err error
+	}, 1)
+	go func() {
+		res, err := eng.GetPages(ctx, tok, "debrid")
+		resultCh <- struct {
+			res PagesResult
+			err error
+		}{res, err}
+	}()
+
+	var res PagesResult
+	select {
+	case out := <-resultCh:
+		if out.err != nil {
+			t.Fatalf("expected immediate debrid placeholder, got %v", out.err)
+		}
+		res = out.res
+	case <-time.After(500 * time.Millisecond):
+		t.Fatal("expected GetPages to return a placeholder while rar download is in progress")
+	}
+	if res.Ready || !res.IsPlaceholder || res.Provider != "stub" {
+		t.Fatalf("expected debrid placeholder while caching rar, got %+v", res)
+	}
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("download did not start")
+	}
+	cancel()
+	releaseGate()
+
+	ready := waitForReadyPages(t, eng, res.ReleaseToken, "debrid")
+	if ready.PageCount != 1 {
+		t.Fatalf("expected ready rar pages after request cancellation, got %+v", ready)
+	}
+}
+
+func TestStreamEngineDebridRARDownloadIsSharedAcrossConcurrentRequests(t *testing.T) {
+	rarBytes := buildStoredRAR4Bytes(t, map[string][]byte{"001.jpg": []byte("rar-page-one")})
+	hash := "ffffffffffffffffffffffffffffffffffffffff"
+	var requests atomic.Int32
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var startOnce sync.Once
+	var releaseOnce sync.Once
+	releaseGate := func() { releaseOnce.Do(func() { close(release) }) }
+	defer releaseGate()
+	httpClient := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			requests.Add(1)
+			startOnce.Do(func() { close(started) })
+			return &http.Response{
+				StatusCode:    http.StatusOK,
+				ContentLength: int64(len(rarBytes)),
+				Body:          &gatedBody{ctx: r.Context(), release: release, data: rarBytes},
+			}, nil
+		}),
+	}
+	eng, tok := newDebridRAREngine(t, rarBytes, hash, httpClient)
+
+	type result struct {
+		res PagesResult
+		err error
+	}
+	results := make(chan result, 2)
+	for i := 0; i < 2; i++ {
+		go func() {
+			res, err := eng.GetPages(context.Background(), tok, "debrid")
+			results <- result{res: res, err: err}
+		}()
+	}
+	var placeholderToken string
+	for i := 0; i < 2; i++ {
+		select {
+		case out := <-results:
+			if out.err != nil || out.res.Ready || !out.res.IsPlaceholder || out.res.Provider != "stub" {
+				t.Fatalf("expected debrid placeholder for both requests, got res=%+v err=%v", out.res, out.err)
+			}
+			placeholderToken = out.res.ReleaseToken
+		case <-time.After(500 * time.Millisecond):
+			t.Fatal("expected both requests to return placeholders while download is gated")
+		}
+	}
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("download did not start")
+	}
+	time.Sleep(50 * time.Millisecond)
+	if got := requests.Load(); got != 1 {
+		t.Fatalf("expected one CDN download for concurrent requests, got %d", got)
+	}
+	releaseGate()
+	ready := waitForReadyPages(t, eng, placeholderToken, "debrid")
+	if ready.PageCount != 1 {
+		t.Fatalf("expected ready rar pages, got %+v", ready)
+	}
+	if got := requests.Load(); got != 1 {
+		t.Fatalf("expected one CDN download for concurrent requests, got %d", got)
+	}
+}
+
+func TestStreamEngineDebridRARPlaceholderTracksProgress(t *testing.T) {
+	rarBytes := buildStoredRAR4Bytes(t, map[string][]byte{"001.jpg": []byte("rar-page-one")})
+	hash := "abababababababababababababababababababab"
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseGate := func() { releaseOnce.Do(func() { close(release) }) }
+	defer releaseGate()
+	firstReturned := make(chan struct{})
+	httpClient := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode:    http.StatusOK,
+				ContentLength: int64(len(rarBytes)),
+				Body:          &stagedBody{ctx: r.Context(), release: release, firstReturned: firstReturned, data: rarBytes},
+			}, nil
+		}),
+	}
+	eng, tok := newDebridRAREngine(t, rarBytes, hash, httpClient)
+
+	type outcome struct {
+		res PagesResult
+		err error
+	}
+	initialCh := make(chan outcome, 1)
+	go func() {
+		res, err := eng.GetPages(context.Background(), tok, "debrid")
+		initialCh <- outcome{res: res, err: err}
+	}()
+	var res PagesResult
+	var err error
+	select {
+	case out := <-initialCh:
+		res, err = out.res, out.err
+	case <-time.After(500 * time.Millisecond):
+		t.Fatal("expected GetPages to return a placeholder while rar download is in progress")
+	}
+	if err != nil || res.Ready || !res.IsPlaceholder || res.Provider != "stub" {
+		t.Fatalf("expected initial debrid placeholder, got %+v err=%v", res, err)
+	}
+	select {
+	case <-firstReturned:
+	case <-time.After(time.Second):
+		t.Fatal("download did not start reading body")
+	}
+
+	var pending PagesResult
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		pending, err = eng.GetPages(context.Background(), res.ReleaseToken, "debrid")
+		if err == nil && !pending.Ready && pending.Progress > 0 && pending.Progress < 1 {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if err != nil || pending.Ready || !pending.IsPlaceholder || pending.Provider != "stub" || pending.State != "Downloading" || pending.Progress <= 0 || pending.Progress >= 1 {
+		t.Fatalf("expected in-progress debrid placeholder with progress, got %+v err=%v", pending, err)
+	}
+
+	rc, name, ct, isPlaceholder, err := eng.OpenPage(context.Background(), res.ReleaseToken, 0, "debrid")
+	if err != nil || !isPlaceholder || name != "status.png" || ct != "image/png" {
+		t.Fatalf("expected status PNG while caching rar, name=%q ct=%q placeholder=%v err=%v", name, ct, isPlaceholder, err)
+	}
+	pngBytes, _ := io.ReadAll(rc)
+	_ = rc.Close()
+	if _, err := png.Decode(bytes.NewReader(pngBytes)); err != nil {
+		t.Fatalf("invalid status placeholder PNG: %v", err)
+	}
+
+	releaseGate()
+	ready := waitForReadyPages(t, eng, res.ReleaseToken, "debrid")
+	if ready.PageCount != 1 {
+		t.Fatalf("expected one ready rar page, got %+v", ready)
+	}
+	pageRC, _, _, isPlaceholder, err := eng.OpenPage(context.Background(), ready.ReleaseToken, 0, "debrid")
+	if err != nil || isPlaceholder {
+		t.Fatalf("unexpected final rar page open: placeholder=%v err=%v", isPlaceholder, err)
+	}
+	body, _ := io.ReadAll(pageRC)
+	_ = pageRC.Close()
+	if string(body) != "rar-page-one" {
+		t.Fatalf("unexpected rar page body: %q", body)
+	}
+}
+
+func TestStreamEngineDebridRARBackgroundFailureFallsBackToP2P(t *testing.T) {
+	rarBytes := buildStoredRAR4Bytes(t, map[string][]byte{"001.jpg": []byte("rar-page-one")})
+	hash := "babababababababababababababababababababa"
+	httpClient := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			return nil, errors.New("cdn unavailable")
+		}),
+	}
+	eng, tok := newDebridRAREngine(t, rarBytes, hash, httpClient)
+
+	res, err := eng.GetPages(context.Background(), tok, "")
+	if err != nil || res.Ready || !res.IsPlaceholder || res.Provider != "stub" {
+		t.Fatalf("expected debrid placeholder while background download starts, got %+v err=%v", res, err)
+	}
+	deadline := time.Now().Add(time.Second)
+	var last PagesResult
+	var lastErr error
+	for time.Now().Before(deadline) {
+		last, lastErr = eng.GetPages(context.Background(), res.ReleaseToken, "")
+		if lastErr == nil && last.IsPlaceholder && last.Provider == "P2P" {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatalf("expected fallback to P2P placeholder after failed RAR download, got %+v err=%v", last, lastErr)
 }
 
 type stubStreamDebridClient struct {

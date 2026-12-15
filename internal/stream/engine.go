@@ -33,8 +33,10 @@ import (
 var logger = logging.Module("stream")
 
 const (
-	defaultGraceWindow   = 6 * time.Second
-	placeholderPageCount = 100
+	defaultGraceWindow     = 6 * time.Second
+	placeholderPageCount   = 100
+	rarDownloadRetryDelay  = 30 * time.Second
+	rarProgressMinInterval = 500 * time.Millisecond
 )
 
 // PageInfo describes one streamable page in a release.
@@ -60,16 +62,44 @@ type PagesResult struct {
 
 // Engine resolves release tokens across local storage, Debrid, and P2P.
 type Engine struct {
-	mu          sync.RWMutex
-	cfg         config.Config
-	store       *store.Store
-	debrid      *debrid.Manager
-	p2p         *p2p.Manager
-	archives    *archive.Cache
-	http        *http.Client
-	graceWindow time.Duration
-	nonceSeq    atomic.Uint64
+	mu           sync.RWMutex
+	cfg          config.Config
+	store        *store.Store
+	debrid       *debrid.Manager
+	p2p          *p2p.Manager
+	archives     *archive.Cache
+	http         *http.Client
+	downloadHTTP *http.Client
+	graceWindow  time.Duration
+	nonceSeq     atomic.Uint64
+
+	downloadsMu  sync.Mutex
+	rarDownloads map[string]*rarCacheDownload
 }
+
+type rarCacheDownload struct {
+	err               error
+	finished          bool
+	finishedAt        time.Time
+	lastProgressAt    time.Time
+	lastProgressBytes int64
+	written           int64
+	total             int64
+	speedBps          int64
+}
+
+type rarDownloadProgress struct {
+	Progress float64
+	SpeedBps int64
+}
+
+// rarCacheError marks an error already logged by the background RAR cache download.
+type rarCacheError struct {
+	err error
+}
+
+func (e rarCacheError) Error() string { return e.err.Error() }
+func (e rarCacheError) Unwrap() error { return e.err }
 
 // UpdateConfig refreshes the stream engine's active runtime configuration.
 func (e *Engine) UpdateConfig(cfg config.Config) {
@@ -96,12 +126,18 @@ func NewEngine(
 		httpClient = &http.Client{Timeout: 60 * time.Second}
 	}
 	return &Engine{
-		cfg:         cfg,
-		store:       st,
-		debrid:      deb,
-		p2p:         p2pMgr,
-		archives:    archive.NewCache(32),
-		http:        httpClient,
+		cfg:      cfg,
+		store:    st,
+		debrid:   deb,
+		p2p:      p2pMgr,
+		archives: archive.NewCache(32),
+		http:     httpClient,
+		// Full archive cache downloads must not inherit the short API request timeout.
+		downloadHTTP: &http.Client{
+			Transport:     httpClient.Transport,
+			CheckRedirect: httpClient.CheckRedirect,
+			Jar:           httpClient.Jar,
+		},
 		graceWindow: defaultGraceWindow,
 	}
 }
@@ -376,12 +412,32 @@ func (e *Engine) resolveArchive(ctx context.Context, releaseToken, uncachedOverr
 						}, nil
 					}
 				} else {
-					arc, openErr := e.openDebridURL(ctx, payload.InfoHash, filePath, res.URL)
+					arc, pending, openErr := e.openDebridURL(providerName, payload.InfoHash, filePath, res.URL)
 					if openErr != nil {
-						logger.WarnContext(ctx, "failed to open debrid archive", "title", displayTitle, "provider", providerName, "infoHash", payload.InfoHash, "err", openErr)
+						var cacheErr rarCacheError
+						if !errors.As(openErr, &cacheErr) {
+							logger.WarnContext(ctx, "failed to open debrid archive", "title", displayTitle, "provider", providerName, "infoHash", payload.InfoHash, "err", openErr)
+						}
 						if policy == config.UncachedPolicyDebrid {
 							return resolvedArchive{}, openErr
 						}
+					} else if pending != nil {
+						logger.DebugContext(ctx, "debrid rar caching in progress, serving placeholder", "title", displayTitle, "provider", providerName, "infoHash", payload.InfoHash, "progress", pending.Progress)
+						return resolvedArchive{
+							status: placeholder.Status{
+								Provider: providerName,
+								Title:    displayTitle,
+								State:    "Downloading",
+								Progress: pending.Progress,
+								SpeedBps: pending.SpeedBps,
+								Detail:   "Caching full archive from debrid",
+							},
+							canonicalToken: canonicalToken,
+							payload:        payload,
+							hasNonce:       hasNonce,
+							provider:       providerName,
+							displayTitle:   displayTitle,
+						}, nil
 					} else {
 						logger.InfoContext(ctx, "stream resolved via debrid", "title", displayTitle, "provider", providerName, "infoHash", payload.InfoHash, "fileIndex", payload.FileIndex)
 						e.archives.Put(canonicalToken, arc)
@@ -456,10 +512,93 @@ func (e *Engine) resolveArchive(ctx context.Context, releaseToken, uncachedOverr
 	return resolvedArchive{}, err
 }
 
-func (e *Engine) openDebridURL(ctx context.Context, infoHash, filePath, cdnURL string) (archive.PageArchive, error) {
+// startDebridRARDownload starts (or joins) a background RAR/CBR cache download.
+// A nil progress result means the archive is already cached on disk.
+func (e *Engine) startDebridRARDownload(providerName, infoHash, dst, cdnURL string, maxBytes int64) (*rarDownloadProgress, error) {
+	now := time.Now()
+	e.downloadsMu.Lock()
+	if _, err := os.Stat(dst); err == nil {
+		e.downloadsMu.Unlock()
+		return nil, nil
+	}
+	if existing := e.rarDownloads[dst]; existing != nil {
+		if !existing.finished {
+			snap := rarProgressSnapshot(existing)
+			e.downloadsMu.Unlock()
+			return snap, nil
+		}
+		if existing.err != nil && now.Sub(existing.finishedAt) < rarDownloadRetryDelay {
+			err := existing.err
+			e.downloadsMu.Unlock()
+			return nil, rarCacheError{err: err}
+		}
+		delete(e.rarDownloads, dst)
+	}
+	if e.rarDownloads == nil {
+		e.rarDownloads = make(map[string]*rarCacheDownload)
+	}
+	entry := &rarCacheDownload{
+		lastProgressAt: now,
+		total:          -1,
+	}
+	e.rarDownloads[dst] = entry
+	snap := rarProgressSnapshot(entry)
+	e.downloadsMu.Unlock()
+
+	go e.runRARDownload(providerName, infoHash, dst, cdnURL, maxBytes, entry)
+	return snap, nil
+}
+
+func (e *Engine) runRARDownload(providerName, infoHash, dst, cdnURL string, maxBytes int64, entry *rarCacheDownload) {
+	err := archive.DownloadToFileWithLimitProgress(context.Background(), e.downloadHTTP, cdnURL, dst, maxBytes, func(written, total int64) {
+		e.updateRARProgress(entry, written, total)
+	})
+	if err == nil && e.p2p != nil {
+		e.p2p.NotifyDebridCacheWrite()
+	}
+
+	e.downloadsMu.Lock()
+	entry.finished = true
+	entry.finishedAt = time.Now()
+	entry.err = err
+	if err == nil {
+		delete(e.rarDownloads, dst)
+	}
+	e.downloadsMu.Unlock()
+
+	if err != nil {
+		logger.Warn("debrid rar cache download failed", "infoHash", infoHash, "provider", providerName, "err", err)
+	}
+}
+
+func (e *Engine) updateRARProgress(entry *rarCacheDownload, written, total int64) {
+	now := time.Now()
+	e.downloadsMu.Lock()
+	entry.written = written
+	entry.total = total
+	if elapsed := now.Sub(entry.lastProgressAt); elapsed >= rarProgressMinInterval {
+		delta := written - entry.lastProgressBytes
+		if delta >= 0 {
+			entry.speedBps = int64(float64(delta) / elapsed.Seconds())
+		}
+		entry.lastProgressAt = now
+		entry.lastProgressBytes = written
+	}
+	e.downloadsMu.Unlock()
+}
+
+func rarProgressSnapshot(entry *rarCacheDownload) *rarDownloadProgress {
+	progress := 0.0
+	if entry.total > 0 {
+		progress = min(0.99, float64(entry.written)/float64(entry.total))
+	}
+	return &rarDownloadProgress{Progress: progress, SpeedBps: entry.speedBps}
+}
+
+func (e *Engine) openDebridURL(providerName, infoHash, filePath, cdnURL string) (archive.PageArchive, *rarDownloadProgress, error) {
 	normHash := strings.ToLower(strings.TrimSpace(infoHash))
 	if !nyaa.IsValidInfoHash(normHash) {
-		return nil, errors.New("invalid infoHash")
+		return nil, nil, errors.New("invalid infoHash")
 	}
 	ext := strings.ToLower(path.Ext(filePath))
 	if ext == ".cbr" || ext == ".rar" {
@@ -470,19 +609,20 @@ func (e *Engine) openDebridURL(ctx context.Context, infoHash, filePath, cdnURL s
 		cacheDir := filepath.Clean(e.getConfig().DebridCacheDir())
 		dst := filepath.Clean(filepath.Join(cacheDir, normHash, baseName))
 		if dst == cacheDir || !strings.HasPrefix(dst, cacheDir+string(filepath.Separator)) {
-			return nil, errors.New("invalid debrid cache destination")
+			return nil, nil, errors.New("invalid debrid cache destination")
 		}
-		if _, err := os.Stat(dst); err != nil {
-			if dlErr := archive.DownloadToFileWithLimit(ctx, e.http, cdnURL, dst, e.getConfig().DebridCacheLimitBytes); dlErr != nil {
-				return nil, fmt.Errorf("download debrid rar archive: %w", dlErr)
-			}
-			if e.p2p != nil {
-				e.p2p.NotifyDebridCacheWrite()
-			}
+		pending, dlErr := e.startDebridRARDownload(providerName, normHash, dst, cdnURL, e.getConfig().DebridCacheLimitBytes)
+		if dlErr != nil {
+			return nil, nil, fmt.Errorf("download debrid rar archive: %w", dlErr)
 		}
-		return archive.OpenRAR(dst)
+		if pending != nil {
+			return nil, pending, nil
+		}
+		arc, err := archive.OpenRAR(dst)
+		return arc, nil, err
 	}
 	// The range reader keeps its context for every later page read, so this must not be
 	// tied to the current request's lifetime.
-	return archive.OpenRemoteArchive(context.Background(), e.http, cdnURL, path.Base(strings.ReplaceAll(filePath, "\\", "/")))
+	arc, err := archive.OpenRemoteArchive(context.Background(), e.http, cdnURL, path.Base(strings.ReplaceAll(filePath, "\\", "/")))
+	return arc, nil, err
 }

@@ -89,7 +89,7 @@ function CatalogSection({
           </button>
         </div>
       ) : loading ? (
-        <div className="flex gap-3 overflow-hidden pb-2">
+        <div className="-mx-4 flex gap-3 overflow-hidden px-4 pb-2">
           {Array.from({ length: 6 }).map((_, i) => (
             <div key={i} className="w-36 shrink-0 space-y-2 sm:w-40">
               <div className="aspect-[2/3] animate-pulse rounded-lg bg-neutral-900" />
@@ -102,7 +102,7 @@ function CatalogSection({
           Nothing here yet.
         </div>
       ) : (
-        <div className="flex gap-3 overflow-x-auto pb-2">
+        <div className="scrollbar-inset-x -mx-4 flex gap-3 overflow-x-auto px-4 pb-2">
           {result.items.map((series) => (
             <ReaderSeriesCard key={series.id} series={series} />
           ))}
@@ -121,7 +121,7 @@ export function ReaderHomePage() {
       {continueEntries.length > 0 && (
         <section>
           <SectionHeader title="Continue Reading" to="/browse?view=continue" />
-          <div className="flex gap-3 overflow-x-auto pb-2">
+          <div className="scrollbar-inset-x -mx-4 flex gap-3 overflow-x-auto px-4 pb-2">
             {continueEntries.map((entry) => (
               <ReaderProgressCard key={entry.seriesId} entry={entry} />
             ))}

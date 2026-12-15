@@ -75,6 +75,16 @@
   *::-webkit-scrollbar-corner {
     background: transparent;
   }
+
+  /* Edge-to-edge horizontal strips keep cards flush to the viewport while the
+     scrollbar track stays inset to match the page padding. */
+  .scrollbar-inset-x {
+    scrollbar-width: auto;
+    scrollbar-color: auto;
+  }
+  .scrollbar-inset-x::-webkit-scrollbar-track:horizontal {
+    margin: 0 1rem;
+  }
 }
 
 select {

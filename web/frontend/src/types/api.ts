@@ -38,6 +38,39 @@ export interface StorageUsage {
   debridBytes: number;
 }
 
+export type StorageIssueKind = "incomplete" | "unreadable" | "missing" | "size_mismatch";
+
+export interface StorageIssue {
+  infoHash: string;
+  title: string;
+  fileIndex: number;
+  path: string;
+  kind: StorageIssueKind;
+  sizeBytes: number;
+  completedBytes?: number;
+  detail?: string;
+  pinned: boolean;
+  external: boolean;
+}
+
+export interface StorageAnalysis {
+  scannedTorrents: number;
+  scannedFiles: number;
+  issues: StorageIssue[];
+  incompleteCount: number;
+  unreadableCount: number;
+  missingCount: number;
+  sizeMismatchCount: number;
+  reclaimableBytes: number;
+}
+
+export interface StorageCleanupResult {
+  cleanedIssues: number;
+  removedFiles: number;
+  removedBytes: number;
+  skippedProtected: number;
+}
+
 export interface AdminOverview {
   service: string;
   uptimeSec: number;

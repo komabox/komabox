@@ -3,15 +3,33 @@
 
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { RefreshCw, Settings, Trash2 } from "lucide-react";
+import { RefreshCw, Search, Settings, Trash2 } from "lucide-react";
 import { useApp } from "../context/AppContext";
 import { apiJSON } from "../lib/api";
 import { fmtBytes } from "../lib/format";
+import type { StorageAnalysis, StorageCleanupResult, StorageIssue, StorageIssueKind } from "../types/api";
+
+const issueKindLabel: Record<StorageIssueKind, string> = {
+  incomplete: "Incomplete",
+  unreadable: "Unreadable",
+  missing: "Missing",
+  size_mismatch: "Size mismatch",
+};
+
+const issueKindClass: Record<StorageIssueKind, string> = {
+  incomplete: "border-amber-500/40 bg-amber-500/10 text-amber-300",
+  unreadable: "border-red-500/40 bg-red-500/10 text-red-300",
+  missing: "border-orange-500/40 bg-orange-500/10 text-orange-300",
+  size_mismatch: "border-yellow-500/40 bg-yellow-500/10 text-yellow-300",
+};
 
 export function StoragePage() {
   const { overview, refreshOverview, notify, confirm } = useApp();
   const [scanning, setScanning] = useState(false);
   const [purgingScope, setPurgingScope] = useState<string | null>(null);
+  const [analyzing, setAnalyzing] = useState(false);
+  const [analysis, setAnalysis] = useState<StorageAnalysis | null>(null);
+  const [cleaningIssues, setCleaningIssues] = useState(false);
 
   const st = overview?.stats;
   const storage = overview?.storage;
@@ -46,6 +64,92 @@ export function StoragePage() {
     } finally {
       setScanning(false);
     }
+  };
+
+  const analyzeStorage = async () => {
+    setAnalyzing(true);
+    try {
+      const res = await apiJSON<StorageAnalysis>("/admin/api/storage/analyze", { method: "POST" });
+      setAnalysis(res);
+      notify(
+        res.issues.length === 0
+          ? "No storage issues found"
+          : `Found ${res.issues.length} storage ${res.issues.length === 1 ? "issue" : "issues"}`,
+        res.issues.length === 0 ? "success" : "info",
+      );
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Analysis failed", "error");
+    } finally {
+      setAnalyzing(false);
+    }
+  };
+
+  const cleanupStorage = async (
+    body: { infoHash?: string; fileIndex?: number; kinds?: string[]; includeProtected: boolean },
+    title: string,
+    message: string,
+  ) => {
+    const ok = await confirm({
+      title,
+      message,
+      confirmLabel: "Remove",
+      danger: true,
+    });
+    if (!ok) return;
+
+    setCleaningIssues(true);
+    try {
+      const res = await apiJSON<StorageCleanupResult>("/admin/api/storage/cleanup", {
+        method: "POST",
+        body: JSON.stringify(body),
+      });
+      const parts: string[] = [];
+      if (res.removedFiles > 0) {
+        parts.push(
+          `Removed ${res.removedFiles} ${res.removedFiles === 1 ? "file" : "files"} (${fmtBytes(res.removedBytes)})`,
+        );
+      } else if (res.cleanedIssues > 0) {
+        parts.push(`Updated ${res.cleanedIssues} affected ${res.cleanedIssues === 1 ? "entry" : "entries"}`);
+      }
+      if (res.skippedProtected > 0) {
+        parts.push(`skipped ${res.skippedProtected} protected`);
+      }
+      notify(parts.length > 0 ? parts.join(" · ") : "Nothing to remove", "success");
+      const next = await apiJSON<StorageAnalysis>("/admin/api/storage/analyze", { method: "POST" });
+      setAnalysis(next);
+      await refreshOverview();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Cleanup failed", "error");
+    } finally {
+      setCleaningIssues(false);
+    }
+  };
+
+  const removeAllIssues = () => {
+    if (!analysis || analysis.issues.length === 0) return;
+    const kinds = Array.from(new Set(analysis.issues.map((issue) => issue.kind)));
+    const protectedCount = analysis.issues.filter((issue) => issue.pinned || issue.external).length;
+    const protectedNote =
+      protectedCount > 0
+        ? ` This includes ${protectedCount} pinned/adopted ${protectedCount === 1 ? "issue" : "issues"} and cannot be recovered automatically.`
+        : "";
+    void cleanupStorage(
+      { kinds, includeProtected: true },
+      "Remove All Files with Issues",
+      `Remove all ${analysis.issues.length} ${analysis.issues.length === 1 ? "file" : "files"} with issues? Affected files are permanently deleted from disk.${protectedNote}`,
+    );
+  };
+
+  const removeIssue = (issue: StorageIssue) => {
+    const protectedNote =
+      issue.pinned || issue.external
+        ? " This entry is pinned/adopted and deleting it cannot be recovered automatically."
+        : "";
+    void cleanupStorage(
+      { infoHash: issue.infoHash, fileIndex: issue.fileIndex, includeProtected: true },
+      `Remove ${issueKindLabel[issue.kind]} File`,
+      `Remove "${issue.path}"? Affected files are permanently deleted from disk.${protectedNote}`,
+    );
   };
 
   const purgeScope = async (
@@ -125,6 +229,140 @@ export function StoragePage() {
           Configure Limits
         </Link>
       </div>
+
+      {/* Storage Analysis */}
+      <section className="rounded-xl border border-neutral-800 bg-neutral-900/80 p-4 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-semibold text-neutral-100">
+              Storage Analysis
+            </h3>
+            <p className="text-[11px] text-neutral-400">
+              Scan managed storage for incomplete P2P files, unreadable archives, missing selections, and size mismatches
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={analyzing}
+              onClick={() => void analyzeStorage()}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-brand-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-brand-500 disabled:opacity-60"
+            >
+              <Search className={`h-3.5 w-3.5 ${analyzing ? "animate-pulse" : ""}`} />
+              {analyzing ? "Analyzing..." : "Analyze Storage"}
+            </button>
+            {analysis && analysis.issues.length > 0 && (
+              <button
+                type="button"
+                disabled={cleaningIssues}
+                onClick={() => removeAllIssues()}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-red-500/40 bg-red-500/15 px-3 py-1.5 text-xs font-medium text-red-300 hover:bg-red-500/25 disabled:opacity-50"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                Remove All
+              </button>
+            )}
+          </div>
+        </div>
+
+        {analysis && (
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-[11px] text-neutral-400">
+                Scanned {analysis.scannedTorrents} torrents · {analysis.scannedFiles} files on disk
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                {analysis.reclaimableBytes > 0 && (
+                  <span className="rounded-full border border-neutral-700 bg-neutral-900 px-2 py-0.5 text-neutral-300">
+                    Reclaimable {fmtBytes(analysis.reclaimableBytes)}
+                  </span>
+                )}
+                {analysis.incompleteCount > 0 && (
+                  <span className="rounded-full border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-amber-300">
+                    Incomplete {analysis.incompleteCount}
+                  </span>
+                )}
+                {analysis.unreadableCount > 0 && (
+                  <span className="rounded-full border border-red-500/40 bg-red-500/10 px-2 py-0.5 text-red-300">
+                    Unreadable {analysis.unreadableCount}
+                  </span>
+                )}
+                {analysis.missingCount > 0 && (
+                  <span className="rounded-full border border-orange-500/40 bg-orange-500/10 px-2 py-0.5 text-orange-300">
+                    Missing {analysis.missingCount}
+                  </span>
+                )}
+                {analysis.sizeMismatchCount > 0 && (
+                  <span className="rounded-full border border-yellow-500/40 bg-yellow-500/10 px-2 py-0.5 text-yellow-300">
+                    Size mismatch {analysis.sizeMismatchCount}
+                  </span>
+                )}
+              </div>
+            </div>
+
+            {analysis.issues.length === 0 ? (
+              <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-300">
+                No incomplete or unreadable files found in managed storage.
+              </div>
+            ) : (
+              <div className="max-h-96 divide-y divide-neutral-800/70 overflow-y-auto rounded-lg border border-neutral-800 bg-neutral-950/50">
+                {analysis.issues.map((issue) => {
+                  const completed = issue.completedBytes || 0;
+                  const pct =
+                    issue.kind === "incomplete" && completed > 0 && completed < issue.sizeBytes
+                      ? Math.min(99, Math.round((completed / issue.sizeBytes) * 100))
+                      : null;
+                  return (
+                    <div
+                      key={`${issue.infoHash}:${issue.fileIndex}:${issue.kind}`}
+                      className="flex flex-wrap items-start justify-between gap-2 px-3 py-2"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span
+                            className={`rounded-full border px-1.5 py-0.5 text-[10px] font-medium ${issueKindClass[issue.kind]}`}
+                          >
+                            {issueKindLabel[issue.kind]}
+                          </span>
+                          <span className="truncate text-xs font-medium text-neutral-100" title={issue.path}>
+                            {issue.path}
+                          </span>
+                          {issue.pinned && (
+                            <span className="rounded-full border border-neutral-700 bg-neutral-900 px-1.5 py-0.5 text-[10px] text-neutral-300">
+                              Pinned
+                            </span>
+                          )}
+                          {issue.external && (
+                            <span className="rounded-full border border-neutral-700 bg-neutral-900 px-1.5 py-0.5 text-[10px] text-neutral-300">
+                              Adopted
+                            </span>
+                          )}
+                        </div>
+                        <div className="mt-1 text-[11px] text-neutral-400">
+                          {issue.title} · {fmtBytes(issue.sizeBytes)}
+                          {pct !== null ? ` · ${pct}% downloaded` : ""}
+                        </div>
+                        {issue.detail && (
+                          <div className="mt-1 text-[11px] text-neutral-500">{issue.detail}</div>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        disabled={cleaningIssues}
+                        onClick={() => removeIssue(issue)}
+                        className="inline-flex shrink-0 items-center gap-1 rounded-md border border-red-500/40 bg-red-500/10 px-2 py-1 text-[11px] font-medium text-red-300 hover:bg-red-500/20 disabled:opacity-50"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                        Remove
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+      </section>
 
       {/* Torrent Library */}
       <section className="rounded-xl border border-neutral-800 bg-neutral-900/80 p-4 space-y-4">

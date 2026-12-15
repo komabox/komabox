@@ -121,6 +121,8 @@ func NewRouterWithDeps(deps Dependencies) http.Handler {
 	mux.HandleFunc("DELETE /admin/api/downloads/{infoHash}", s.withAdminAuth(s.handleAdminRemove))
 	mux.HandleFunc("DELETE /admin/api/downloads/debrid/{provider}/{id}", s.withAdminAuth(s.handleAdminRemoveDebrid))
 	mux.HandleFunc("POST /admin/api/storage/scan", s.withAdminAuth(s.handleAdminStorageScan))
+	mux.HandleFunc("POST /admin/api/storage/analyze", s.withAdminAuth(s.handleAdminStorageAnalyze))
+	mux.HandleFunc("POST /admin/api/storage/cleanup", s.withAdminAuth(s.handleAdminStorageCleanup))
 	mux.HandleFunc("POST /admin/api/cache/purge", s.withAdminAuth(s.handleAdminCachePurge))
 	mux.HandleFunc("GET /admin/api/mappings", s.withAdminAuth(s.handleAdminListMappings))
 	mux.HandleFunc("PUT /admin/api/mappings", s.withAdminAuth(s.handleAdminUpsertMapping))

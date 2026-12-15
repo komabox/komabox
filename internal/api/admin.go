@@ -608,6 +608,101 @@ func (s *Server) handleAdminStorageScan(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, http.StatusOK, res)
 }
 
+func (s *Server) handleAdminStorageAnalyze(w http.ResponseWriter, r *http.Request) {
+	if s.p2p == nil {
+		writeError(w, http.StatusServiceUnavailable, "p2p engine unavailable")
+		return
+	}
+	analysis, err := s.p2p.AnalyzeStorage(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	adminLogger.InfoContext(r.Context(), "admin storage analyze completed",
+		"torrents", analysis.ScannedTorrents,
+		"files", analysis.ScannedFiles,
+		"issues", len(analysis.Issues),
+		"incomplete", analysis.IncompleteCount,
+		"unreadable", analysis.UnreadableCount,
+		"missing", analysis.MissingCount,
+		"sizeMismatch", analysis.SizeMismatchCount,
+	)
+	writeJSON(w, http.StatusOK, analysis)
+}
+
+func (s *Server) handleAdminStorageCleanup(w http.ResponseWriter, r *http.Request) {
+	if s.p2p == nil {
+		writeError(w, http.StatusServiceUnavailable, "p2p engine unavailable")
+		return
+	}
+	var body struct {
+		InfoHash         string   `json:"infoHash"`
+		FileIndex        *int     `json:"fileIndex"`
+		Kinds            []string `json:"kinds"`
+		IncludeProtected bool     `json:"includeProtected"`
+	}
+	if err := decodeJSONBody(w, r, &body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json body")
+		return
+	}
+	single := strings.TrimSpace(body.InfoHash) != "" && body.FileIndex != nil
+	allowedKinds := map[string]bool{
+		p2p.StorageIssueIncomplete:   true,
+		p2p.StorageIssueUnreadable:   true,
+		p2p.StorageIssueMissing:      true,
+		p2p.StorageIssueSizeMismatch: true,
+	}
+	selectedKinds := make(map[string]bool, len(body.Kinds))
+	if !single {
+		for _, kind := range body.Kinds {
+			kind = strings.ToLower(strings.TrimSpace(kind))
+			if kind == "" {
+				continue
+			}
+			if !allowedKinds[kind] {
+				writeError(w, http.StatusBadRequest, "unknown storage issue kind: "+kind)
+				return
+			}
+			selectedKinds[kind] = true
+		}
+		if len(selectedKinds) == 0 {
+			writeError(w, http.StatusBadRequest, "provide infoHash+fileIndex or at least one kind")
+			return
+		}
+	}
+
+	analysis, err := s.p2p.AnalyzeStorage(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	var targets []p2p.StorageIssue
+	for _, issue := range analysis.Issues {
+		if single {
+			if strings.EqualFold(issue.InfoHash, body.InfoHash) && issue.FileIndex == *body.FileIndex {
+				targets = append(targets, issue)
+			}
+			continue
+		}
+		if selectedKinds[issue.Kind] {
+			targets = append(targets, issue)
+		}
+	}
+	result, err := s.p2p.CleanupStorageIssues(r.Context(), targets, body.IncludeProtected)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	adminLogger.InfoContext(r.Context(), "admin storage cleanup completed",
+		"matched", len(targets),
+		"cleaned", result.CleanedIssues,
+		"removedFiles", result.RemovedFiles,
+		"removedBytes", result.RemovedBytes,
+		"skippedProtected", result.SkippedProtected,
+	)
+	writeJSON(w, http.StatusOK, result)
+}
+
 func (s *Server) handleAdminCachePurge(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Scope string `json:"scope"`

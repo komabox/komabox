@@ -384,3 +384,34 @@ func TestDownloadToFileWithLimit(t *testing.T) {
 		t.Fatalf("expected download within limit to succeed, got %v", err)
 	}
 }
+
+func TestValidateLocalArchiveRejectsMissingPageHeader(t *testing.T) {
+	valid := buildStoredZIP(t, map[string][]byte{
+		"001.png": []byte("first-page"),
+		"002.png": []byte("second-page"),
+	})
+	validPath := filepath.Join(t.TempDir(), "valid.cbz")
+	if err := os.WriteFile(validPath, valid, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := ValidateLocalArchive(validPath); err != nil {
+		t.Fatalf("expected valid archive to pass validation, got %v", err)
+	}
+
+	partial := append([]byte(nil), valid...)
+	firstLocal := bytes.Index(partial, []byte("PK\x03\x04"))
+	secondLocal := bytes.Index(partial[firstLocal+1:], []byte("PK\x03\x04"))
+	centralDir := bytes.Index(partial, []byte("PK\x01\x02"))
+	if firstLocal < 0 || secondLocal < 0 || centralDir <= 0 {
+		t.Fatalf("expected sample zip layout")
+	}
+	secondLocal += firstLocal + 1
+	clear(partial[secondLocal:centralDir])
+	partialPath := filepath.Join(t.TempDir(), "partial.cbz")
+	if err := os.WriteFile(partialPath, partial, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := ValidateLocalArchive(partialPath); err == nil {
+		t.Fatalf("expected partial archive to fail validation")
+	}
+}

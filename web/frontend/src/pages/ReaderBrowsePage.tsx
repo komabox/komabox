@@ -26,6 +26,8 @@ export function ReaderBrowsePage() {
   const page = Math.max(1, Number(searchParams.get("page") || "1") || 1);
 
   const [queryInput, setQueryInput] = useState(q);
+  const [categoryInput, setCategoryInput] = useState(category);
+  const [sortInput, setSortInput] = useState(sort);
   const [result, setResult] = useState<BrowseResult | null>(null);
   const [loading, setLoading] = useState(!isContinue);
   const [error, setError] = useState<string | null>(null);
@@ -36,6 +38,14 @@ export function ReaderBrowsePage() {
   useEffect(() => {
     setQueryInput(q);
   }, [q]);
+
+  useEffect(() => {
+    setCategoryInput(category);
+  }, [category]);
+
+  useEffect(() => {
+    setSortInput(sort);
+  }, [sort]);
 
   useEffect(() => {
     if (gateOpen) return;
@@ -153,7 +163,12 @@ export function ReaderBrowsePage() {
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            updateParams({ q: queryInput.trim(), page: "1" });
+            updateParams({
+              q: queryInput.trim(),
+              category: categoryInput,
+              sort: sortInput,
+              page: "1",
+            });
           }}
           className="flex flex-wrap gap-2"
         >
@@ -170,8 +185,8 @@ export function ReaderBrowsePage() {
           <label className="inline-flex items-center gap-2 rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm focus-within:border-brand-500">
             <span className="text-xs text-neutral-400">Category</span>
             <select
-              value={category}
-              onChange={(e) => updateParams({ category: e.target.value, page: "1" })}
+              value={categoryInput}
+              onChange={(e) => setCategoryInput(e.target.value)}
               aria-label="Category"
               className="bg-transparent text-neutral-100 outline-none"
             >
@@ -195,8 +210,8 @@ export function ReaderBrowsePage() {
           <label className="inline-flex items-center gap-2 rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm focus-within:border-brand-500">
             <span className="text-xs text-neutral-400">Sort</span>
             <select
-              value={sort}
-              onChange={(e) => updateParams({ sort: e.target.value, page: "1" })}
+              value={sortInput}
+              onChange={(e) => setSortInput(e.target.value)}
               aria-label="Sort"
               className="bg-transparent text-neutral-100 outline-none"
             >

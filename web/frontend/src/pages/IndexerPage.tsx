@@ -45,6 +45,9 @@ export function IndexerPage() {
   const checkDebrid = searchParams.get("checkDebrid") === "1";
 
   const [queryInput, setQueryInput] = useState(q);
+  const [categoryInput, setCategoryInput] = useState(category);
+  const [sortInput, setSortInput] = useState(sort);
+  const [checkDebridInput, setCheckDebridInput] = useState(checkDebrid);
   const [pageJumpInput, setPageJumpInput] = useState(String(page));
   const [hideDisregarded, setHideDisregarded] = useState(false);
   const [healthz, setHealthz] = useState<HealthzResponse | null>(null);
@@ -70,6 +73,18 @@ export function IndexerPage() {
   useEffect(() => {
     setQueryInput(q);
   }, [q]);
+
+  useEffect(() => {
+    setCategoryInput(category);
+  }, [category]);
+
+  useEffect(() => {
+    setSortInput(sort);
+  }, [sort]);
+
+  useEffect(() => {
+    setCheckDebridInput(checkDebrid);
+  }, [checkDebrid]);
 
   useEffect(() => {
     setPageJumpInput(String(page));
@@ -402,7 +417,13 @@ export function IndexerPage() {
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            updateParams({ q: queryInput.trim(), page: "1" });
+            updateParams({
+              q: queryInput.trim(),
+              category: categoryInput,
+              sort: sortInput,
+              checkDebrid: checkDebridInput ? "1" : "",
+              page: "1",
+            });
           }}
           className="flex flex-wrap gap-2"
         >
@@ -418,8 +439,8 @@ export function IndexerPage() {
           </div>
 
           <select
-            value={category}
-            onChange={(e) => updateParams({ category: e.target.value, page: "1" })}
+            value={categoryInput}
+            onChange={(e) => setCategoryInput(e.target.value)}
             aria-label="Category"
             className="rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100 outline-none focus:border-brand-500"
           >
@@ -433,8 +454,8 @@ export function IndexerPage() {
           </select>
 
           <select
-            value={sort}
-            onChange={(e) => updateParams({ sort: e.target.value, page: "1" })}
+            value={sortInput}
+            onChange={(e) => setSortInput(e.target.value)}
             aria-label="Sort order"
             className="rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100 outline-none focus:border-brand-500"
           >
@@ -456,10 +477,8 @@ export function IndexerPage() {
           <label className="inline-flex cursor-pointer items-center gap-2">
             <input
               type="checkbox"
-              checked={checkDebrid}
-              onChange={(e) =>
-                updateParams({ checkDebrid: e.target.checked ? "1" : "" })
-              }
+              checked={checkDebridInput}
+              onChange={(e) => setCheckDebridInput(e.target.checked)}
               className="h-3.5 w-3.5 rounded border-neutral-600 bg-neutral-900 text-brand-500"
             />
             <span className="inline-flex items-center gap-1">

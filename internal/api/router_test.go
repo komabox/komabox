@@ -1880,6 +1880,47 @@ func TestHealthzExposesAccessTokenRequired(t *testing.T) {
 	}
 }
 
+func TestHealthzExposesIndexerConfigured(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "healthz-indexer.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	cfg := config.Load()
+	cfg.AdminKey = testAdminKey
+	cfg.APIToken = "client-token-xyz"
+	cfg.NyaaURL = ""
+	cfg.SetupCompleted = true
+	router := NewRouter(cfg, st, catalog.NewService(st, nil, nil), nil)
+
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on /healthz, got %d body=%s", rec.Code, rec.Body.String())
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, `"indexerConfigured":false`) {
+		t.Fatalf("expected indexerConfigured=false for skipped setup with empty URL, got %s", body)
+	}
+
+	cfg.NyaaURL = "https://mirror.example.test"
+	cfg.SetupCompleted = false
+	configuredRouter := NewRouter(cfg, st, catalog.NewService(st, nil, nil), nil)
+	rec = httptest.NewRecorder()
+	configuredRouter.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on configured /healthz, got %d body=%s", rec.Code, rec.Body.String())
+	}
+	body = rec.Body.String()
+	if !strings.Contains(body, `"indexerConfigured":true`) {
+		t.Fatalf("expected unauthenticated /healthz to include indexerConfigured=true, got %s", body)
+	}
+	if strings.Contains(body, "mirror.example.test") || strings.Contains(body, `"nyaaUrl"`) {
+		t.Fatalf("expected unauthenticated /healthz to keep nyaaUrl hidden, got %s", body)
+	}
+}
+
 func TestP2PDisabledBlocksUncachedFallbackAndAdminDownload(t *testing.T) {
 	tmp := t.TempDir()
 	st, err := store.Open(filepath.Join(tmp, "p2p-disabled.db"))

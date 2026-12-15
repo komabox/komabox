@@ -18,6 +18,7 @@ import {
   setStoredAccessToken,
 } from "../lib/api";
 import { ReaderTokenGate } from "../components/ReaderTokenGate";
+import { indexerConfiguredFromHealthz } from "../lib/readerIndexerGate";
 
 const REQUIRED_MESSAGE = "Enter the Komabox access token to continue.";
 const INVALID_MESSAGE = "Invalid access token. Enter a valid token to continue.";
@@ -26,6 +27,8 @@ export interface ReaderAuthValue {
   accessToken: string;
   tokenRequired: boolean;
   authReady: boolean;
+  indexerConfigured: boolean;
+  adminEnabled: boolean;
   gateOpen: boolean;
   gateMessage: string;
   canDismissGate: boolean;
@@ -62,6 +65,8 @@ export function ReaderAuthProvider({ children }: { children: ReactNode }) {
     return getStoredAccessToken();
   });
   const [tokenRequired, setTokenRequired] = useState(false);
+  const [indexerConfigured, setIndexerConfigured] = useState(true);
+  const [adminEnabled, setAdminEnabled] = useState(false);
   const [authReady, setAuthReady] = useState(false);
   const [gateOpen, setGateOpen] = useState(false);
   const [gateMessage, setGateMessage] = useState("");
@@ -103,6 +108,8 @@ export function ReaderAuthProvider({ children }: { children: ReactNode }) {
       if (cancelled) return;
       const required = Boolean(h?.accessTokenRequired);
       setTokenRequired(required);
+      setIndexerConfigured(indexerConfiguredFromHealthz(h));
+      setAdminEnabled(Boolean(h?.adminEnabled));
       if (required && !hasToken) {
         setGateMessage(REQUIRED_MESSAGE);
         setCanDismissGate(false);
@@ -159,6 +166,8 @@ export function ReaderAuthProvider({ children }: { children: ReactNode }) {
       accessToken,
       tokenRequired,
       authReady,
+      indexerConfigured,
+      adminEnabled,
       gateOpen,
       gateMessage,
       canDismissGate,
@@ -171,6 +180,8 @@ export function ReaderAuthProvider({ children }: { children: ReactNode }) {
       accessToken,
       tokenRequired,
       authReady,
+      indexerConfigured,
+      adminEnabled,
       gateOpen,
       gateMessage,
       canDismissGate,

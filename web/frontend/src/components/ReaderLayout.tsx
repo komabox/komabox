@@ -2,12 +2,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Link, NavLink, Outlet, useNavigate } from "react-router-dom";
+import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { Check, Download, KeyRound, MoreVertical, Search, Shield, Smartphone } from "lucide-react";
 import { useReaderAuth } from "../context/ReaderAuthContext";
+import { shouldShowIndexerSetupGate } from "../lib/readerIndexerGate";
 import { usePwaInstall } from "../lib/usePwaInstall";
 import { useWebReaderDownscale } from "../lib/useWebReaderPrefs";
 import { GetKomaboxDialog } from "./GetKomaboxDialog";
+import { ReaderIndexerSetupGate } from "./ReaderIndexerSetupGate";
 
 const navLinkClass = ({ isActive }: { isActive: boolean }) =>
   `rounded-lg px-2 py-1.5 text-sm transition-colors sm:px-3 ${
@@ -17,9 +19,11 @@ const navLinkClass = ({ isActive }: { isActive: boolean }) =>
   }`;
 
 export function ReaderLayout() {
-  const { accessToken, openTokenGate, clearToken } = useReaderAuth();
+  const { accessToken, openTokenGate, clearToken, indexerConfigured, adminEnabled } =
+    useReaderAuth();
   const [downscale, setDownscale] = useWebReaderDownscale();
   const navigate = useNavigate();
+  const location = useLocation();
   const [query, setQuery] = useState("");
   const [menuOpen, setMenuOpen] = useState(false);
   const [getOpen, setGetOpen] = useState(false);
@@ -50,6 +54,8 @@ export function ReaderLayout() {
     const q = query.trim();
     navigate(q ? `/browse?q=${encodeURIComponent(q)}` : "/browse");
   };
+
+  const showIndexerSetupGate = shouldShowIndexerSetupGate(location.pathname, indexerConfigured);
 
   return (
     <div className="flex min-h-screen flex-col bg-neutral-950 text-neutral-100">
@@ -179,7 +185,11 @@ export function ReaderLayout() {
       </header>
 
       <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6">
-        <Outlet />
+        {showIndexerSetupGate ? (
+          <ReaderIndexerSetupGate adminEnabled={adminEnabled} />
+        ) : (
+          <Outlet />
+        )}
       </main>
 
       <GetKomaboxDialog

@@ -14,6 +14,7 @@ export interface HealthzResponse {
   seriesAdminMode?: "admin" | "show" | "hide" | string;
   accessTokenRequired?: boolean;
   adminEnabled?: boolean;
+  indexerConfigured?: boolean;
 }
 
 export interface CacheStats {

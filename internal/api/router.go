@@ -180,6 +180,7 @@ func (s *Server) handleHealthz(w http.ResponseWriter, r *http.Request) {
 		"seriesAdminMode":     seriesAdminMode,
 		"adminEnabled":        cfg.AdminKey != "",
 		"accessTokenRequired": cfg.APIToken != "",
+		"indexerConfigured":   cfg.NyaaURL != "",
 	}
 	if isAuthorizedForHealthzDetails(cfg, r) {
 		payload["uptimeSec"] = int64(time.Since(s.startedAt).Seconds())

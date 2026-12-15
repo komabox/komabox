@@ -1,11 +1,11 @@
 // Copyright 2026 The Komabox Authors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { useCallback } from "react";
+import { useCallback, useMemo } from "react";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { ArrowLeft, Files, Terminal } from "lucide-react";
 import { Reader } from "komabox-reader";
-import type { ChapterRef } from "komabox-reader";
+import type { ChapterRef, ReaderHostActionEvent } from "komabox-reader";
 import { useApp } from "../context/AppContext";
 import { useReaderExperience, type ReaderNavState } from "../lib/useReaderExperience";
 
@@ -102,14 +102,23 @@ export function ReaderPage() {
     navigate("/admin/browse");
   };
 
-  const openBookDetails = useCallback(() => {
-    if (!seriesId) return;
+  const bookHref = useMemo(() => {
+    if (!seriesId) return undefined;
     const qs = new URLSearchParams();
     if (uncached) qs.set("uncached", uncached);
     if (category) qs.set("category", category);
     const query = qs.toString();
-    navigate(`/admin/series/${encodeURIComponent(seriesId)}${query ? `?${query}` : ""}`);
-  }, [navigate, seriesId, uncached, category]);
+    return `/admin/series/${encodeURIComponent(seriesId)}${query ? `?${query}` : ""}`;
+  }, [seriesId, uncached, category]);
+
+  const openBookDetails = useCallback(
+    (event: ReaderHostActionEvent) => {
+      if (!bookHref) return;
+      event.preventDefault();
+      navigate(bookHref);
+    },
+    [navigate, bookHref],
+  );
 
   return (
     <div className="flex h-[calc(100dvh-1.5rem)] min-h-[520px] flex-col gap-3 sm:h-[calc(100dvh-2.5rem)]">
@@ -185,7 +194,8 @@ export function ReaderPage() {
               recordPage(page);
             }}
             onChapterRequest={requestChapter}
-            onBook={seriesId ? openBookDetails : undefined}
+            bookHref={bookHref}
+            onBook={bookHref ? openBookDetails : undefined}
             onNotify={(message, level) => notify(message, level)}
             onError={(error) => notify(error.message, "error")}
           />

@@ -89,6 +89,7 @@ Komabox is a self-hosted **manga torrent aggregation and streaming server** writ
 
 ### Web Frontend & Reader
 - **The browser reader is the external [`komabox-reader`](https://github.com/komabox/reader) package (MIT, same org), not in-repo code.** `web/frontend/src/pages/ReaderPage.tsx` is only a host: it maps `/api/v1` releases to `ChapterRef`s and delegates rendering to `<Reader>` with `createKomaboxSource`. Fix reader UI/behavior upstream and bump the dependency; do not fork reader internals into this repo.
+- Pass reader toolbar destinations as `homeHref` / `bookHref` so the actions render as links. Pair them with `onHome` / `onBook` only when in-app routing requires intercepting the click with `event.preventDefault()` before navigating.
 - Keep `komabox-reader` pinned in `web/frontend/package.json` and listed in `web/frontend/pnpm-workspace.yaml` `minimumReleaseAgeExclude` so pnpm installs the fresh release instead of blocking it.
 - Keep `import "komabox-reader/styles.css"` in `web/frontend/src/main.tsx`; the `--kx-*` CSS tokens are the only supported reader theming surface.
 - Local reader development: set `KOMABOX_READER_SRC=<path-to-reader-checkout>` in an untracked `web/frontend/.env.local`. `vite.config.ts` aliases the package to that checkout's `src/`, allows the extra fs root, and rewrites `__KOMABOX_VERSION__` itself because Vite's top-level `define` does not reach files outside the project root. Production builds always use the published package. Never commit `.env.local`.

@@ -1,10 +1,10 @@
 // Copyright 2026 The Komabox Authors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { Reader } from "komabox-reader";
-import type { ChapterRef } from "komabox-reader";
+import type { ChapterRef, ReaderHostActionEvent } from "komabox-reader";
 import { useReaderAuth } from "../context/ReaderAuthContext";
 import { buildReadPath } from "../lib/readerPaths";
 import { useReaderExperience, type ReaderNavState } from "../lib/useReaderExperience";
@@ -96,14 +96,31 @@ export function ReaderPlayPage() {
     [navigate, seriesId, seriesTitle, uncached, category, viewAll, navState?.backTo, navState?.browseFrom],
   );
 
-  const openBookDetails = useCallback(() => {
-    if (!seriesId) return;
+  const openHome = useCallback(
+    (event: ReaderHostActionEvent) => {
+      event.preventDefault();
+      navigate("/");
+    },
+    [navigate],
+  );
+
+  const bookHref = useMemo(() => {
+    if (!seriesId) return undefined;
     const qs = new URLSearchParams();
     if (uncached) qs.set("uncached", uncached);
     if (category) qs.set("category", category);
     const query = qs.toString();
-    navigate(`/manga/${encodeURIComponent(seriesId)}${query ? `?${query}` : ""}`);
-  }, [navigate, seriesId, uncached, category]);
+    return `/manga/${encodeURIComponent(seriesId)}${query ? `?${query}` : ""}`;
+  }, [seriesId, uncached, category]);
+
+  const openBookDetails = useCallback(
+    (event: ReaderHostActionEvent) => {
+      if (!bookHref) return;
+      event.preventDefault();
+      navigate(bookHref);
+    },
+    [navigate, bookHref],
+  );
 
   if (!labelReady) {
     return (
@@ -127,8 +144,10 @@ export function ReaderPlayPage() {
           recordPage(page);
         }}
         onChapterRequest={requestChapter}
-        onHome={() => navigate("/")}
-        onBook={seriesId ? openBookDetails : undefined}
+        homeHref="/"
+        onHome={openHome}
+        bookHref={bookHref}
+        onBook={bookHref ? openBookDetails : undefined}
         onNotify={(message) => notifyUser(message)}
         onError={(error) => notifyUser(error.message)}
       />

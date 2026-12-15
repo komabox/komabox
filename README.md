@@ -16,7 +16,7 @@ Read manga directly from **[Nyaa](https://en.wikipedia.org/wiki/Nyaa_Torrents)**
 - Nyaa mirror indexing with series matching and grouping enriched with AniList metadata
 - Reads `.cbz`, `.zip`, `.cbr`, `.rar`, and loose image folders out of the box
 - Managed local storage with disk limits, automatic cleanup, pinning, and existing file adoption
-- Built-in web dashboard with a browser reader (built on the open-source [`komabox-reader`](https://github.com/komabox/reader) library) for downloads, storage, live logs, and runtime settings
+- Built-in web dashboard with a browser reader (built on the open-source [komabox-reader](https://github.com/komabox/reader) library) for downloads, storage, live logs, and runtime settings
 - Optional server-side page downscaling in web reader and client extension to save bandwidth
 
 ## Quick Start
@@ -81,11 +81,11 @@ Binaries read configuration from `KOMABOX_*` environment variables (See [.env.ex
 
 ## Web Reader
 
-The dashboard's **Reader** page is powered by [`komabox-reader`](https://github.com/komabox/reader), a standalone React manga reader library (MIT-licensed) that Komabox also maintains. It provides paged and long-strip layouts, RTL progression, gestures, keyboard shortcuts, and settings/progress persistence, and talks to this server through its Komabox adapter (`komabox-reader/komabox`) plus the streaming `/api/v1` endpoints.
+The dashboard's **Reader** page is powered by [komabox-reader](https://github.com/komabox/reader), a standalone React manga reader library (MIT-licensed) that Komabox also maintains. It provides paged and long-strip layouts, RTL progression, gestures, keyboard shortcuts, and settings/progress persistence, and talks to this server through its Komabox adapter (`komabox-reader/komabox`) plus the streaming `/api/v1` endpoints.
 
 Optional page downscaling (WebP, 1080px wide pages and 2160px wide double spreads) can be enabled from the reader's top-right menu on the public web UI or the series actions menu in the admin dashboard; the same toggle is available in each client extension's settings. It is off by default.
 
-The reader lives in a separate repository, so reader UI and behavior changes belong upstream in [`komabox/reader`](https://github.com/komabox/reader). To iterate on it locally, point Vite at a source checkout in an untracked `web/frontend/.env.local`:
+The reader lives in a separate repository, so reader UI and behavior changes belong upstream in [komabox/reader](https://github.com/komabox/reader). To iterate on it locally, point Vite at a source checkout in an untracked `web/frontend/.env.local`:
 
 ```sh
 KOMABOX_READER_SRC=/path/to/reader-checkout

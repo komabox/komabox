@@ -23,7 +23,7 @@ import { useDocumentTitle } from "../lib/documentTitle";
 import { fmtDuration, fmtProviderName } from "../lib/format";
 
 const navItems = [
-  { to: "/admin", label: "Home", icon: Home, end: true },
+  { to: "/admin", label: "Dashboard", icon: Home, end: true },
   { to: "/admin/library", label: "Library", icon: Library, end: false },
   { to: "/admin/browse", label: "Browse & Search", icon: Compass, end: false },
   { to: "/admin/indexer", label: "Indexer Search", icon: Search, end: false },
@@ -122,7 +122,7 @@ export function Layout() {
     <div className="flex h-full flex-col gap-5 p-4">
       <div className="flex items-center justify-between px-1">
         <Link
-          to="/admin"
+          to="/"
           onClick={() => setMobileOpen(false)}
           className="flex items-center gap-3 hover:opacity-90"
         >

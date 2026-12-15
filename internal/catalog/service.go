@@ -538,7 +538,7 @@ func (s *Service) expandCandidateTorrents(
 
 	prefetchedFiles := s.prefetchTorrentFiles(ctx, filtered, params.inspected)
 
-	var items []ReleaseItem
+	items := make([]ReleaseItem, 0)
 	for _, t := range filtered {
 		p2pState, _ := s.store.GetP2PTorrent(ctx, t.InfoHash)
 		isDebrid := debridCached[t.InfoHash]
@@ -785,7 +785,7 @@ func (s *Service) ImportIndexerTorrent(ctx context.Context, rec store.TorrentRec
 	}
 	avail := classifyFallbackAvailability(stored, isDebrid)
 
-	var releases []ReleaseItem
+	releases := make([]ReleaseItem, 0)
 	if len(files) > 0 {
 		releases = s.expandFilesToReleases(ctx, stored, files, avail, nil)
 	} else if item, ok := s.releaseFromTorrentOnly(ctx, stored, avail); ok {
@@ -1529,7 +1529,7 @@ func (s *Service) expandFilesToReleases(
 	isMultiSeries := torrentMeta.SeriesTitle == "" || len(distinctNorms) > 1
 	includeSeriesTitle := isMultiSeries && len(filterNorms) == 0
 
-	var items []ReleaseItem
+	items := make([]ReleaseItem, 0)
 	for _, ae := range archives {
 		if len(filterNorms) > 0 {
 			if _, ok := filterNorms[ae.seriesNorm]; !ok {

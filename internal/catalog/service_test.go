@@ -1605,6 +1605,46 @@ func TestSearchIndexerAndImport(t *testing.T) {
 	}
 }
 
+func TestImportIndexerTorrentReturnsEmptyReleasesArray(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "import-empty.db"))
+	if err != nil {
+		t.Fatalf("Open store failed: %v", err)
+	}
+	defer st.Close()
+
+	const hash = "e111111111111111111111111111111111111111"
+	rec := store.TorrentRecord{
+		InfoHash: hash,
+		NyaaID:   5501,
+		Title:    "[NovelGroup] Sample Anthology Vol. 01 (EPUB)",
+		Category: nyaa.CategoryEnglish,
+		Size:     1024,
+	}
+	if err := st.UpsertTorrents(context.Background(), []store.TorrentRecord{rec}); err != nil {
+		t.Fatalf("UpsertTorrents failed: %v", err)
+	}
+	if err := st.ReplaceTorrentFiles(context.Background(), hash, []store.TorrentFileRecord{{
+		InfoHash:  hash,
+		FileIndex: 0,
+		Path:      "Sample Anthology Vol. 01.epub",
+		Size:      1024,
+	}}); err != nil {
+		t.Fatalf("ReplaceTorrentFiles failed: %v", err)
+	}
+
+	svc := NewService(st, nil, nil)
+	imp, err := svc.ImportIndexerTorrent(context.Background(), rec, false)
+	if err != nil {
+		t.Fatalf("ImportIndexerTorrent failed: %v", err)
+	}
+	if imp.Releases == nil {
+		t.Fatal("expected non-nil empty releases slice so JSON encodes [] instead of null")
+	}
+	if len(imp.Releases) != 0 {
+		t.Fatalf("expected 0 releases for EPUB-only torrent, got %d", len(imp.Releases))
+	}
+}
+
 func TestDedupVolumeReleasesPrefersRegularOverCompilation(t *testing.T) {
 	items := []ReleaseItem{
 		{

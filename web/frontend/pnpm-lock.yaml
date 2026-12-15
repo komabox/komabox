@@ -9,8 +9,8 @@ importers:
   .:
     dependencies:
       komabox-reader:
-        specifier: ^0.1.0
-        version: 0.1.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+        specifier: ^0.2.0
+        version: 0.2.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       lucide-react:
         specifier: ^1.88.0
         version: 1.88.0(@types/react@19.3.3)(react@19.3.1)
@@ -47,13 +47,6 @@ importers:
         version: 8.4.1(jiti@2.7.0)
 
 packages:
-
-  komabox-reader@0.1.0:
-    resolution: {integrity: sha512-dJrL7dyQqoZi3fsDu/htYLBNm8AVBn2Ot46+nuOkui6wFArQBM3T8sfhjkI9CYtq+L50iMzNctleydpPzxsf+w==}
-    engines: {node: '>=22.18.0'}
-    peerDependencies:
-      react: '>=19'
-      react-dom: '>=19'
 
   '@jridgewell/gen-mapping@0.3.13':
     resolution: {integrity: sha512-2kkt/7niJ6MgEPxF0bYdQ6etZaA+fQvDcLKckhy1yIQOzaoKjBBjSj63/aLVjYE3qhRt5dvM+uUyfCg6UKCBbA==}
@@ -451,6 +444,13 @@ packages:
     resolution: {integrity: sha512-AC/7JofJvZGrrneWNaEnJeOLUx+JlGt7tNa0wZiRPT4MY1wmfKjt2+6O2p2uz2+skll8OZZmJMNqeke7kKbNgQ==}
     hasBin: true
 
+  komabox-reader@0.2.0:
+    resolution: {integrity: sha512-YoYQHld/vmlJJ5twTu0pjOcAErG1eVnv9w8+VEqrOpL0Wu3MIa2C5uNaxQcJURvlZDeOgAj6BnRhlbVSaKPzFA==}
+    engines: {node: '>=22.18.0'}
+    peerDependencies:
+      react: '>=19'
+      react-dom: '>=19'
+
   lightningcss-android-arm64@1.33.0:
     resolution: {integrity: sha512-gEpRTalKdosp4Bb8qWtc2iOgE5SeIHlpS1up9bFq2wAyYhl1UdTObYiHe98zEM9SQvSoqQZ1IQD0JNpg3Ml5pg==}
     engines: {node: '>= 12.0.0'}
@@ -663,11 +663,6 @@ packages:
         optional: true
 
 snapshots:
-
-  komabox-reader@0.1.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1):
-    dependencies:
-      react: 19.3.1
-      react-dom: 19.3.1(react@19.3.1)
 
   '@jridgewell/gen-mapping@0.3.13':
     dependencies:
@@ -904,6 +899,11 @@ snapshots:
   graceful-fs@4.2.12: {}
 
   jiti@2.7.0: {}
+
+  komabox-reader@0.2.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1):
+    dependencies:
+      react: 19.3.1
+      react-dom: 19.3.1(react@19.3.1)
 
   lightningcss-android-arm64@1.33.0:
     optional: true

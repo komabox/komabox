@@ -107,6 +107,7 @@ func NewRouterWithDeps(deps Dependencies) http.Handler {
 	mux.HandleFunc("GET /api/v1/release/{releaseToken}/series", s.withAPIAuth(s.handleResolveReleaseSeries))
 	mux.HandleFunc("GET /api/v1/stream/{releaseToken}/pages", s.withAPIAuth(s.handleStreamPages))
 	mux.HandleFunc("GET /api/v1/stream/{releaseToken}/pages/{pageIndex}", s.withPageStreamAuth(s.handleStreamPage))
+	mux.HandleFunc("GET /api/v1/repos", s.withAPIAuth(s.handleRepos))
 
 	// Extension repository host.
 	mux.HandleFunc("GET /repo/{client}/{path...}", s.handleRepoFile)

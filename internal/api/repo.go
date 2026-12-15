@@ -12,6 +12,13 @@ import (
 	"strings"
 )
 
+func (s *Server) handleRepos(w http.ResponseWriter, r *http.Request) {
+	cfg := s.getConfig()
+	writeJSON(w, http.StatusOK, map[string]any{
+		"repos": repoURLs(cfg.RepoDir, s.resolveBaseURL(r)),
+	})
+}
+
 func (s *Server) handleRepoFile(w http.ResponseWriter, r *http.Request) {
 	clientName := strings.TrimSpace(r.PathValue("client"))
 	switch clientName {

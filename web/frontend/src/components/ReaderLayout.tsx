@@ -3,9 +3,11 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, NavLink, Outlet, useNavigate } from "react-router-dom";
-import { Check, KeyRound, MoreVertical, Search, Shield } from "lucide-react";
+import { Check, Download, KeyRound, MoreVertical, Search, Shield, Smartphone } from "lucide-react";
 import { useReaderAuth } from "../context/ReaderAuthContext";
+import { usePwaInstall } from "../lib/usePwaInstall";
 import { useWebReaderDownscale } from "../lib/useWebReaderPrefs";
+import { GetKomaboxDialog } from "./GetKomaboxDialog";
 
 const navLinkClass = ({ isActive }: { isActive: boolean }) =>
   `rounded-lg px-2 py-1.5 text-sm transition-colors sm:px-3 ${
@@ -20,7 +22,10 @@ export function ReaderLayout() {
   const navigate = useNavigate();
   const [query, setQuery] = useState("");
   const [menuOpen, setMenuOpen] = useState(false);
+  const [getOpen, setGetOpen] = useState(false);
+  const [getSection, setGetSection] = useState<"all" | "clients">("all");
   const menuRef = useRef<HTMLDivElement | null>(null);
+  const install = usePwaInstall();
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -78,6 +83,21 @@ export function ReaderLayout() {
             </div>
           </form>
 
+          {!install.installed && (
+            <button
+              type="button"
+              onClick={() => {
+                setGetSection("all");
+                setGetOpen(true);
+              }}
+              aria-label="Get Komabox"
+              title="Get Komabox"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-neutral-700 bg-neutral-800 p-0 text-neutral-200 hover:border-neutral-500"
+            >
+              <Download className="h-4 w-4" />
+            </button>
+          )}
+
           <div className="relative" ref={menuRef}>
             <button
               type="button"
@@ -107,6 +127,20 @@ export function ReaderLayout() {
                   </span>
                   Downscale images
                 </button>
+                {install.installed && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      setGetSection("clients");
+                      setGetOpen(true);
+                    }}
+                    className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-xs text-neutral-200 hover:bg-neutral-800"
+                  >
+                    <Smartphone className="h-3.5 w-3.5 shrink-0 text-neutral-400" />
+                    Connect a client
+                  </button>
+                )}
                 <Link
                   to="/admin"
                   onClick={() => setMenuOpen(false)}
@@ -147,6 +181,13 @@ export function ReaderLayout() {
       <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6">
         <Outlet />
       </main>
+
+      <GetKomaboxDialog
+        open={getOpen}
+        onClose={() => setGetOpen(false)}
+        initialSection={getSection}
+        install={install}
+      />
     </div>
   );
 }

@@ -42,6 +42,14 @@ func Handler() http.Handler {
 		}
 
 		if info, statErr := fs.Stat(distFS, clean); statErr == nil && !info.IsDir() {
+			switch clean {
+			case "manifest.webmanifest":
+				w.Header().Set("Content-Type", "application/manifest+json")
+				w.Header().Set("Cache-Control", "no-cache")
+			case "sw.js":
+				w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+				w.Header().Set("Cache-Control", "no-cache")
+			}
 			if strings.HasPrefix(clean, "assets/") {
 				w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 			}

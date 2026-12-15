@@ -4,6 +4,7 @@
 package api
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -34,6 +35,107 @@ func TestRepoURLsIncludesPaperbackVersions(t *testing.T) {
 	}
 	if got["mihon"] != publicRepoBaseURL+"/mihon/index.min.json" {
 		t.Fatalf("mihon fallback url = %q", got["mihon"])
+	}
+}
+
+func TestHandleReposEndpoint(t *testing.T) {
+	dir := t.TempDir()
+	mihonDir := filepath.Join(dir, "mihon")
+	if err := os.MkdirAll(mihonDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(mihonDir, "index.min.json"), []byte(`{}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	srv := &Server{
+		cfg: config.Config{
+			RepoDir:             dir,
+			ExtensionDefaultURL: "https://komabox.example.test",
+		},
+	}
+	handler := srv.withAPIAuth(srv.handleRepos)
+
+	req := httptest.NewRequest(http.MethodGet, "http://internal.local/api/v1/repos", nil)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 body=%s", rec.Code, rec.Body.String())
+	}
+	var payload struct {
+		Repos map[string]string `json:"repos"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("unmarshal repos: %v", err)
+	}
+	if got := payload.Repos["mihon"]; got != "https://komabox.example.test/repo/mihon/index.min.json" {
+		t.Fatalf("mihon url = %q", got)
+	}
+	if got := payload.Repos["aidoku"]; got != publicRepoBaseURL+"/aidoku/index.json" {
+		t.Fatalf("aidoku url = %q", got)
+	}
+}
+
+func TestHandleReposEndpointRequestHost(t *testing.T) {
+	dir := t.TempDir()
+	mihonDir := filepath.Join(dir, "mihon")
+	if err := os.MkdirAll(mihonDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(mihonDir, "index.min.json"), []byte(`{}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	srv := &Server{cfg: config.Config{RepoDir: dir}}
+	handler := srv.withAPIAuth(srv.handleRepos)
+
+	for _, tc := range []struct {
+		name   string
+		host   string
+		proto  string
+		expect string
+	}{
+		{name: "http", host: "lan.example.test:4511", expect: "http://lan.example.test:4511/repo/mihon/index.min.json"},
+		{name: "forwarded https", host: "lan.example.test:4511", proto: "https", expect: "https://lan.example.test:4511/repo/mihon/index.min.json"},
+	} {
+		req := httptest.NewRequest(http.MethodGet, "http://"+tc.host+"/api/v1/repos", nil)
+		req.Host = tc.host
+		if tc.proto != "" {
+			req.Header.Set("X-Forwarded-Proto", tc.proto)
+		}
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s: status = %d", tc.name, rec.Code)
+		}
+		var payload struct {
+			Repos map[string]string `json:"repos"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+			t.Fatalf("%s: unmarshal: %v", tc.name, err)
+		}
+		if got := payload.Repos["mihon"]; got != tc.expect {
+			t.Fatalf("%s: mihon url = %q, want %q", tc.name, got, tc.expect)
+		}
+	}
+}
+
+func TestHandleReposEndpointRequiresAPIToken(t *testing.T) {
+	srv := &Server{cfg: config.Config{APIToken: "secret-access-token"}}
+	handler := srv.withAPIAuth(srv.handleRepos)
+
+	req := httptest.NewRequest(http.MethodGet, "http://localhost/api/v1/repos", nil)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated status = %d, want 401", rec.Code)
+	}
+
+	req2 := httptest.NewRequest(http.MethodGet, "http://localhost/api/v1/repos", nil)
+	req2.Header.Set("Authorization", "Bearer secret-access-token")
+	rec2 := httptest.NewRecorder()
+	handler.ServeHTTP(rec2, req2)
+	if rec2.Code != http.StatusOK {
+		t.Fatalf("authenticated status = %d, want 200", rec2.Code)
 	}
 }
 

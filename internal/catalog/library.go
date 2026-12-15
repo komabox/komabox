@@ -168,11 +168,12 @@ type LibrarySeries struct {
 
 // LibraryPage is a paginated Library listing for the admin UI.
 type LibraryPage struct {
-	Items       []LibrarySeries `json:"items"`
-	Total       int             `json:"total"`
-	Page        int             `json:"page"`
-	Limit       int             `json:"limit"`
-	HasNextPage bool            `json:"hasNextPage"`
+	Items              []LibrarySeries `json:"items"`
+	Total              int             `json:"total"`
+	Page               int             `json:"page"`
+	Limit              int             `json:"limit"`
+	HasNextPage        bool            `json:"hasNextPage"`
+	UncategorizedCount int             `json:"uncategorizedCount"`
 }
 
 type libraryGroup struct {
@@ -340,6 +341,12 @@ func (s *Service) ListLibrary(ctx context.Context, entries []LibraryEntry, q Lib
 	} else if limit > 200 {
 		limit = 200
 	}
+	uncategorizedCount := 0
+	for _, e := range entries {
+		if strings.TrimSpace(e.Category) == "" {
+			uncategorizedCount++
+		}
+	}
 	total := len(filtered)
 	start := (page - 1) * limit
 	if start > total {
@@ -350,11 +357,12 @@ func (s *Service) ListLibrary(ctx context.Context, entries []LibraryEntry, q Lib
 		end = total
 	}
 	return LibraryPage{
-		Items:       filtered[start:end],
-		Total:       total,
-		Page:        page,
-		Limit:       limit,
-		HasNextPage: end < total,
+		Items:              filtered[start:end],
+		Total:              total,
+		Page:               page,
+		Limit:              limit,
+		HasNextPage:        end < total,
+		UncategorizedCount: uncategorizedCount,
 	}, nil
 }
 

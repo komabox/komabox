@@ -324,6 +324,7 @@ export interface LibraryResponse {
   page: number;
   limit: number;
   hasNextPage: boolean;
+  uncategorizedCount: number;
 }
 
 export interface AdminSettings {

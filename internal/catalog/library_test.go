@@ -354,8 +354,8 @@ func TestListLibraryGroupsByMappedAniListAndFallback(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListLibrary failed: %v", err)
 	}
-	if page.Total != 2 || len(page.Items) != 2 {
-		t.Fatalf("expected 2 groups, got %+v", page)
+	if page.Total != 2 || len(page.Items) != 2 || page.UncategorizedCount != 1 {
+		t.Fatalf("expected 2 groups and 1 uncategorized torrent, got %+v", page)
 	}
 	matched := page.Items[0]
 	if matched.ID != "al:555" || !matched.Matched || !matched.ManualOverride || !matched.HasMapping {

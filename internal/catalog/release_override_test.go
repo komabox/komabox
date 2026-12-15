@@ -155,6 +155,54 @@ func TestReleaseUnitOverridesPersistAndExpand(t *testing.T) {
 	}
 }
 
+func TestGetReleasesHidesUncategorizedTorrents(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "catalog-uncategorized.db"))
+	if err != nil {
+		t.Fatalf("Open store failed: %v", err)
+	}
+	defer st.Close()
+
+	ctx := context.Background()
+	hash := "2323232323232323232323232323232323232323"
+	if err := st.UpsertTorrents(ctx, []store.TorrentRecord{{
+		InfoHash: hash,
+		Title:    "[GroupA] Sample Series Vol. 01 (CBZ)",
+		Category: "",
+		Size:     100,
+	}}); err != nil {
+		t.Fatalf("UpsertTorrents failed: %v", err)
+	}
+	if err := st.ReplaceTorrentFiles(ctx, hash, []store.TorrentFileRecord{{
+		InfoHash:     hash,
+		FileIndex:    0,
+		Path:         "Sample Series Vol. 01.cbz",
+		Size:         100,
+		ParsedVolume: "1",
+		IsArchive:    true,
+	}}); err != nil {
+		t.Fatalf("ReplaceTorrentFiles failed: %v", err)
+	}
+	if err := st.UpsertTitleMapping(ctx, store.TitleMappingRecord{
+		NormalizedTitle: "sample series",
+		AniListID:       555,
+		ManualOverride:  true,
+	}); err != nil {
+		t.Fatalf("UpsertTitleMapping failed: %v", err)
+	}
+	if err := st.UpsertMetadata(ctx, store.MetadataRecord{
+		AniListID: 555,
+		Title:     "Sample Series",
+		ExpiresAt: 1<<62 - 1,
+	}); err != nil {
+		t.Fatalf("UpsertMetadata failed: %v", err)
+	}
+	svc := NewService(st, nil, nil)
+	releases, err := svc.GetReleases(ctx, "al:555", ReleasesOptions{})
+	if err != nil || len(releases) != 0 {
+		t.Fatalf("expected uncategorized torrent hidden from series releases, got %+v err=%v", releases, err)
+	}
+}
+
 func releaseNumberPtr(v string) *string {
 	return &v
 }

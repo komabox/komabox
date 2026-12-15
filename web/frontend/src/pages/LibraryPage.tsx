@@ -3,7 +3,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { ChevronLeft, ChevronRight, Loader2, RefreshCw, Search } from "lucide-react";
+import { AlertTriangle, ChevronLeft, ChevronRight, Loader2, RefreshCw, Search } from "lucide-react";
 import { LibrarySeriesCard } from "../components/LibrarySeriesCard";
 import { LibrarySeriesEditor } from "../components/LibrarySeriesEditor";
 import { useApp } from "../context/AppContext";
@@ -28,6 +28,7 @@ const EMPTY_RESPONSE: LibraryResponse = {
   page: 1,
   limit: 50,
   hasNextPage: false,
+  uncategorizedCount: 0,
 };
 
 export function LibraryPage() {
@@ -70,6 +71,7 @@ export function LibraryPage() {
           page: res.page || page,
           limit: res.limit || 50,
           hasNextPage: Boolean(res.hasNextPage),
+          uncategorizedCount: res.uncategorizedCount || 0,
         });
         setLoadSucceeded(true);
       } catch (err) {
@@ -289,6 +291,35 @@ export function LibraryPage() {
           </select>
         </div>
       </section>
+
+      {data.uncategorizedCount > 0 && (
+        <div className="flex flex-wrap items-start justify-between gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-200">
+          <div className="flex items-start gap-2">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-300" />
+            <div>
+              <div className="font-medium">Uncategorized items are hidden</div>
+              <div className="mt-0.5 text-amber-200/80">
+                {data.uncategorizedCount}{" "}
+                {data.uncategorizedCount === 1 ? "item is" : "items are"} uncategorized. Assign a
+                category to make {data.uncategorizedCount === 1 ? "it" : "them"} visible.
+              </div>
+            </div>
+          </div>
+          {(scope !== "local" || filter !== "uncategorized") && (
+            <button
+              type="button"
+              onClick={() => {
+                setScope("local");
+                setFilter("uncategorized");
+                setPage(1);
+              }}
+              className="rounded-md border border-amber-500/50 bg-amber-500/15 px-2.5 py-1 text-xs font-medium text-amber-100 hover:bg-amber-500/25"
+            >
+              Show uncategorized
+            </button>
+          )}
+        </div>
+      )}
 
       {standaloneTarget && (
         <section className="rounded-xl border border-brand-500/30 bg-neutral-900/80 p-4">

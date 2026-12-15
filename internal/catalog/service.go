@@ -441,7 +441,10 @@ func (s *Service) GetReleases(ctx context.Context, seriesID string, opts Release
 	var chapterReadyLocal []store.TorrentRecord
 	var chapterUninspected []store.TorrentRecord
 	for _, t := range torrents {
-		if catFilter != "" && t.Category != "" && t.Category != catFilter {
+		if strings.TrimSpace(t.Category) == "" {
+			continue
+		}
+		if catFilter != "" && t.Category != catFilter {
 			continue
 		}
 		pm := nyaa.ParseTitleWithCategory(t.Title, t.Category)

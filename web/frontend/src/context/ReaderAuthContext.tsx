@@ -11,6 +11,7 @@ import {
   type ReactNode,
 } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
+import { Loader2 } from "lucide-react";
 import {
   fetchHealthz,
   getStoredAccessToken,
@@ -195,7 +196,8 @@ export function ReaderAuthProvider({ children }: { children: ReactNode }) {
   let content: ReactNode;
   if (!authReady) {
     content = (
-      <div className="flex min-h-screen items-center justify-center bg-neutral-950 text-sm text-neutral-400">
+      <div className="flex min-h-screen flex-col items-center justify-center gap-3 bg-neutral-950 text-sm text-neutral-400">
+        <Loader2 className="h-5 w-5 animate-spin text-brand-400" aria-hidden="true" />
         Checking server…
       </div>
     );

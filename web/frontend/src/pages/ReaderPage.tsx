@@ -183,9 +183,9 @@ export function ReaderPage() {
       <div className="min-h-0 flex-1 overflow-hidden rounded-xl border border-neutral-800 bg-black/70">
         {labelReady ? (
           <Reader
-            key={`${decodedToken}:${viewAll ? "all" : "files"}`}
+            key={viewAll ? "all" : "files"}
             source={source}
-            initialChapterId={decodedToken}
+            chapterId={decodedToken}
             initialPage={initialPage}
             theme="dark"
             pollIntervalMs={2500}

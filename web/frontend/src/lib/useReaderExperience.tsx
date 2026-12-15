@@ -123,6 +123,13 @@ export function useReaderExperience(opts: ReaderExperienceOptions): ReaderExperi
     seriesIdRef.current = seriesParam || resolvedSeriesId;
   }, [seriesParam, resolvedSeriesId]);
 
+  useEffect(() => {
+    const nextLabel = navState?.chapterLabel?.trim();
+    if (!nextLabel) return;
+    setChapterLabel(nextLabel);
+    setLabelReady(true);
+  }, [decodedToken, navState?.chapterLabel]);
+
   const ensureSeriesId = useCallback(async (): Promise<string> => {
     if (seriesIdRef.current) return seriesIdRef.current;
     const res = await apiJSON<{ seriesId?: string }>(
@@ -233,11 +240,13 @@ export function useReaderExperience(opts: ReaderExperienceOptions): ReaderExperi
   // release token. Decorate it from the series release list: display name,
   // prev/next neighbours, and the chapter panel's refs and rich rows.
   const source = useMemo<ReaderSource>(() => {
-    const label = chapterLabel.trim();
+    const fallbackLabel = chapterLabel.trim();
 
     const decorate = (chapter: ReaderChapter, releases: ReleaseItem[]): ReaderChapter => {
       const ordered = orderReleases(releases);
       const position = ordered.findIndex((release) => release.releaseToken === chapter.id);
+      const release = position >= 0 ? ordered[position] : undefined;
+      const label = release ? fmtReleaseChapterLabel(release) : fallbackLabel;
       const prev = position > 0 ? releaseToRef(ordered[position - 1]) : null;
       const next =
         position >= 0 && position < ordered.length - 1

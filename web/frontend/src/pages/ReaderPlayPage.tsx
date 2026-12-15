@@ -133,9 +133,9 @@ export function ReaderPlayPage() {
   return (
     <div className="relative h-dvh w-full overflow-hidden bg-black text-neutral-100">
       <Reader
-        key={`${decodedToken}:${viewAll ? "all" : "files"}`}
+        key={viewAll ? "all" : "files"}
         source={source}
-        initialChapterId={decodedToken}
+        chapterId={decodedToken}
         initialPage={initialPage}
         theme="dark"
         pollIntervalMs={2500}

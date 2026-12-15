@@ -519,6 +519,9 @@ export function IndexerPage() {
             const imported = importedByHash[item.infoHash];
             const firstRelease = imported?.releases?.[0];
             const canOpenSeries = Boolean(item.inCatalog && item.seriesId);
+            const seriesQs = item.category
+              ? `?${new URLSearchParams({ category: item.category }).toString()}`
+              : "";
             return (
               <div
                 key={item.infoHash}
@@ -692,7 +695,7 @@ export function IndexerPage() {
 
                       {canOpenSeries && (
                         <Link
-                          to={`/admin/series/${encodeURIComponent(item.seriesId)}`}
+                          to={`/admin/series/${encodeURIComponent(item.seriesId)}${seriesQs}`}
                           state={{ from: currentRoute }}
                           title="Open series page"
                           className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-700 bg-neutral-800 px-2.5 py-1.5 text-xs text-neutral-200 hover:border-neutral-500"

@@ -1,18 +1,44 @@
 // Copyright 2026 The Komabox Authors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { useCallback, useEffect, useRef, useState } from "react";
-import { hasStoredPwaInstalled, isStandaloneMode, markPwaInstalled } from "./pwa";
+import { useCallback, useEffect, useState } from "react";
+import { isStandaloneMode } from "./pwa";
+
+const STANDALONE_QUERY = "(display-mode: standalone)";
 
 interface BeforeInstallPromptEvent extends Event {
   prompt(): Promise<void>;
   userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
 }
 
+let deferredPrompt: BeforeInstallPromptEvent | null = null;
+const promptListeners = new Set<() => void>();
+
+function notifyPromptListeners(): void {
+  for (const listener of promptListeners) listener();
+}
+
+// Capture the event as early as possible (module load, before React mounts).
+// Otherwise a prompt fired early in page load is lost and the explicit
+// Install button never appears.
+if (typeof window !== "undefined") {
+  window.addEventListener("beforeinstallprompt", (event) => {
+    event.preventDefault();
+    deferredPrompt = event as BeforeInstallPromptEvent;
+    notifyPromptListeners();
+  });
+  window.addEventListener("appinstalled", () => {
+    deferredPrompt = null;
+    notifyPromptListeners();
+  });
+}
+
 function currentInstalledState(): boolean {
-  if (hasStoredPwaInstalled()) return true;
   const nav = window.navigator as Navigator & { standalone?: boolean };
-  return isStandaloneMode((query) => window.matchMedia(query).matches, Boolean(nav.standalone));
+  return isStandaloneMode(
+    (query) => window.matchMedia(query).matches,
+    Boolean(nav.standalone),
+  );
 }
 
 export interface PwaInstallState {
@@ -23,49 +49,40 @@ export interface PwaInstallState {
 
 export function usePwaInstall(): PwaInstallState {
   const [installed, setInstalled] = useState(currentInstalledState);
-  const [canPrompt, setCanPrompt] = useState(false);
-  const promptRef = useRef<BeforeInstallPromptEvent | null>(null);
+  const [canPrompt, setCanPrompt] = useState(() => deferredPrompt !== null);
 
   useEffect(() => {
-    const onBeforeInstallPrompt = (event: Event) => {
-      event.preventDefault();
-      promptRef.current = event as BeforeInstallPromptEvent;
-      setCanPrompt(true);
-    };
+    const syncPrompt = () => setCanPrompt(deferredPrompt !== null);
     const onAppInstalled = () => {
-      markPwaInstalled();
-      promptRef.current = null;
       setCanPrompt(false);
-      setInstalled(true);
+      setInstalled(currentInstalledState());
     };
 
-    window.addEventListener("beforeinstallprompt", onBeforeInstallPrompt);
+    promptListeners.add(syncPrompt);
     window.addEventListener("appinstalled", onAppInstalled);
+    syncPrompt();
 
-    const media = window.matchMedia("(display-mode: standalone)");
-    const onMediaChange = () => {
-      if (currentInstalledState()) setInstalled(true);
-    };
+    const media = window.matchMedia(STANDALONE_QUERY);
+    const onMediaChange = () => setInstalled(currentInstalledState());
     media.addEventListener?.("change", onMediaChange);
 
     return () => {
-      window.removeEventListener("beforeinstallprompt", onBeforeInstallPrompt);
+      promptListeners.delete(syncPrompt);
       window.removeEventListener("appinstalled", onAppInstalled);
       media.removeEventListener?.("change", onMediaChange);
     };
   }, []);
 
   const promptInstall = useCallback(async () => {
-    const event = promptRef.current;
+    const event = deferredPrompt;
     if (!event) return false;
-    promptRef.current = null;
-    setCanPrompt(false);
+    deferredPrompt = null;
+    notifyPromptListeners();
     try {
       await event.prompt();
       const choice = await event.userChoice;
       if (choice.outcome === "accepted") {
-        markPwaInstalled();
-        setInstalled(true);
+        setInstalled(currentInstalledState());
         return true;
       }
       return false;

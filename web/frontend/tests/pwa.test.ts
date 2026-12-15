@@ -1,11 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {
-  hasStoredPwaInstalled,
-  isIosDevice,
-  isStandaloneMode,
-  markPwaInstalled,
-} from "../src/lib/pwa.ts";
+import { isIosDevice, isStandaloneMode } from "../src/lib/pwa.ts";
 
 test("isStandaloneMode detects standalone display mode", () => {
   assert.equal(
@@ -48,15 +43,4 @@ test("isIosDevice identifies iPhone/iPad including iPad desktop UA", () => {
   );
 });
 
-test("installed flag persists in storage", () => {
-  const store = new Map<string, string>();
-  const storage = {
-    getItem: (key: string) => store.get(key) ?? null,
-    setItem: (key: string, value: string) => {
-      store.set(key, value);
-    },
-  };
-  assert.equal(hasStoredPwaInstalled(storage), false);
-  markPwaInstalled(storage);
-  assert.equal(hasStoredPwaInstalled(storage), true);
-});
+

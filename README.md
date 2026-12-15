@@ -111,14 +111,15 @@ Then restart `pnpm --dir web/frontend run dev` to hot-reload the reader source. 
 
 ## Adding Your Own Torrents
 
-Already have manga downloaded? Komabox can adopt it into its managed library so it shows up in Browse/Series and streams to your clients.
+Already have manga downloaded? Komabox can adopt it into its managed library so you can organize it in Library and stream it to your clients.
 
 1. **Copy your files into the torrent directory** (`./torrents` on the host with Docker Compose, mounted at `/torrents`; or whatever `KOMABOX_TORRENT_DIR` points to). Supported layouts:
    - a `.torrent` file (Komabox reads its metainfo and verifies existing data), or
    - a folder (or single file) of `.cbz` / `.zip` / `.cbr` / `.rar` archives or loose images.
 2. Make sure the container user can read/write them (UID/GID `65532` by default; see the permissions note above).
 3. Open the Web Admin Dashboard → **Library** and click **Rescan & Adopt**.
-4. The entries appear in the library as **pinned**, so they are never auto-evicted. Use **Library** to unpin, assign an AniList match, edit a fallback display title, or change the torrent category (adopted entries default to **Uncategorized**).
+4. The entries appear in the library as **pinned**, so they are never auto-evicted. Use **Library** to unpin, match with AniList, override volume/chapter numbers, or assign its category.
+   - Adopted entries default to **Uncategorized** and are hidden from Series pages until you assign a category.
 
 Notes:
 - The `.torrent` file is optional. Place it next to its payload (same folder name as in the torrent) and Komabox will verify the data, seed it, and track the exact torrent. Without it, the files are adopted as a plain local entry that is only served, not verified or seeded.

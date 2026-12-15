@@ -385,18 +385,20 @@ func (m *Manager) openRelease(
 
 	// Fast path: check if an already-adopted local path exists on disk, or prune if it disappeared.
 	if rec, err := m.store.GetP2PTorrent(dbCtx, hash); err == nil && rec != nil && rec.StoragePath != "" {
-		if arc, ok := openFromKnownPath(m.torrentDir(), rec.StoragePath, fileIndex, dirPrefix, m.store, dbCtx, hash); ok {
-			_ = m.touchAccess(dbCtx, rec)
-			return arc, TransferStatus{
-				InfoHash:      hash,
-				Name:          filepath.Base(rec.StoragePath),
-				State:         rec.State,
-				StoragePath:   rec.StoragePath,
-				External:      rec.External,
-				Pinned:        rec.Pinned,
-				SelectedFiles: rec.SelectedFiles,
-				Progress:      1,
-			}, nil
+		if m.knownPathComplete(rec, fileIndex, dirPrefix) {
+			if arc, ok := openFromKnownPath(m.torrentDir(), rec.StoragePath, fileIndex, dirPrefix, m.store, dbCtx, hash); ok {
+				_ = m.touchAccess(dbCtx, rec)
+				return arc, TransferStatus{
+					InfoHash:      hash,
+					Name:          filepath.Base(rec.StoragePath),
+					State:         rec.State,
+					StoragePath:   rec.StoragePath,
+					External:      rec.External,
+					Pinned:        rec.Pinned,
+					SelectedFiles: rec.SelectedFiles,
+					Progress:      1,
+				}, nil
+			}
 		}
 		if m.shouldPruneMissingRecord(dbCtx, rec) {
 			synthetic := isSyntheticExternalHash(dbCtx, m.store, hash)
@@ -1500,7 +1502,7 @@ func (m *Manager) CheckReleaseAvailability(ctx context.Context, infoHash string,
 			select {
 			case <-t.GotInfo():
 			default:
-				if rec != nil && isStoredReleaseLocal(ctx, m.store, baseDir, rec, fileIndex, dirPrefix) {
+				if rec != nil && recordTrustsDiskCompletion(rec) && isStoredReleaseLocal(ctx, m.store, baseDir, rec, fileIndex, dirPrefix) {
 					return catalog.LocalReleaseState{
 						Availability: catalog.AvailLocal,
 						Progress:     1,
@@ -1549,9 +1551,9 @@ func (m *Manager) CheckReleaseAvailability(ctx context.Context, infoHash string,
 					Progress:     prog,
 				}
 			}
-			// Not tracked as selected/complete, but the chapter may already be fully on
-			// disk from an earlier interrupted download: verify it before reporting nothing.
-			if rec != nil && isStoredReleaseLocal(ctx, m.store, baseDir, rec, fileIndex, dirPrefix) {
+			// Adopted and debrid-managed files are written atomically and can be trusted
+			// by size, unlike P2P files whose storage preallocates full-length zeroes.
+			if rec != nil && recordTrustsDiskCompletion(rec) && isStoredReleaseLocal(ctx, m.store, baseDir, rec, fileIndex, dirPrefix) {
 				return catalog.LocalReleaseState{
 					Availability: catalog.AvailLocal,
 					Progress:     1,
@@ -1570,6 +1572,63 @@ func (m *Manager) CheckReleaseAvailability(ctx context.Context, infoHash string,
 		}
 	}
 	return catalog.LocalReleaseState{}
+}
+
+// recordTrustsDiskCompletion reports whether a record's on-disk files can be trusted
+// based on size alone. Adopted libraries and debrid downloads are written in full,
+// while P2P storage preallocates full-length files before pieces are downloaded.
+func recordTrustsDiskCompletion(rec *store.P2PTorrentRecord) bool {
+	if rec == nil {
+		return false
+	}
+	return rec.External || strings.EqualFold(strings.TrimSpace(rec.Source), "debrid")
+}
+
+// knownPathComplete reports whether a stored release path may be opened through the
+// local fast path. For live P2P torrents, piece completion state is authoritative.
+func (m *Manager) knownPathComplete(rec *store.P2PTorrentRecord, fileIndex int, dirPrefix string) bool {
+	if recordTrustsDiskCompletion(rec) {
+		return true
+	}
+	complete, known := m.liveTorrentFileComplete(rec.InfoHash, fileIndex, dirPrefix)
+	if !known {
+		return true
+	}
+	return complete
+}
+
+// liveTorrentFileComplete checks live piece completion for a file or loose-image folder.
+// known is false when no matching torrent with metadata is loaded.
+func (m *Manager) liveTorrentFileComplete(hash string, fileIndex int, dirPrefix string) (complete, known bool) {
+	if m == nil || m.client == nil {
+		return false, false
+	}
+	for _, t := range m.client.Torrents() {
+		if !strings.EqualFold(t.InfoHash().HexString(), hash) {
+			continue
+		}
+		select {
+		case <-t.GotInfo():
+		default:
+			return false, false
+		}
+		var targetFiles []*torrent.File
+		if dirPrefix != "" {
+			targetFiles, _ = matchingLooseDirFiles(t, dirPrefix)
+		} else if files := t.Files(); fileIndex >= 0 && fileIndex < len(files) {
+			targetFiles = []*torrent.File{files[fileIndex]}
+		}
+		if len(targetFiles) == 0 {
+			return false, true
+		}
+		for _, f := range targetFiles {
+			if f == nil || f.BytesCompleted() < f.Length() {
+				return false, true
+			}
+		}
+		return true, true
+	}
+	return false, false
 }
 
 func isStoredReleaseLocal(ctx context.Context, st *store.Store, baseDir string, rec *store.P2PTorrentRecord, fileIndex int, dirPrefix string) bool {

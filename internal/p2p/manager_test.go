@@ -568,6 +568,139 @@ func TestCheckReleaseAvailabilityRejectsWrongSize(t *testing.T) {
 	}
 }
 
+func makePartialTestCBZ(t *testing.T) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for _, name := range []string{"001.png", "002.png"} {
+		w, err := zw.CreateHeader(&zip.FileHeader{Name: name, Method: zip.Store})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write(bytes.Repeat([]byte("png"), 32)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	data := append([]byte(nil), buf.Bytes()...)
+	firstLocal := bytes.Index(data, []byte("PK\x03\x04"))
+	secondLocal := bytes.Index(data[firstLocal+1:], []byte("PK\x03\x04"))
+	if firstLocal < 0 || secondLocal < 0 {
+		t.Fatalf("expected two local headers in sample zip")
+	}
+	secondLocal += firstLocal + 1
+	centralDir := bytes.Index(data, []byte("PK\x01\x02"))
+	if centralDir < 0 || centralDir <= secondLocal {
+		t.Fatalf("expected central directory after local headers")
+	}
+	// Simulate a partial P2P download: the second page's local header/data were
+	// never fetched, while the tail central directory is present.
+	clear(data[secondLocal:centralDir])
+	return data
+}
+
+func makePartialP2PTestSetup(t *testing.T) (*Manager, string, []byte) {
+	t.Helper()
+	tmp := t.TempDir()
+	torrentDir := filepath.Join(tmp, "torrents")
+	st, err := store.Open(filepath.Join(tmp, "p2p-partial-file.db"))
+	if err != nil {
+		t.Fatalf("Open store failed: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+
+	cfg := config.Load()
+	cfg.TorrentDir = torrentDir
+	cfg.DataDir = filepath.Join(tmp, "data")
+	mgr, err := NewManager(cfg, st, Options{DisableNetwork: true})
+	if err != nil {
+		t.Fatalf("NewManager failed: %v", err)
+	}
+	t.Cleanup(func() { _ = mgr.Close() })
+
+	partial := makePartialTestCBZ(t)
+	batchDir := filepath.Join(torrentDir, "Sample Batch")
+	if err := os.MkdirAll(batchDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	filesList := "l" +
+		"d6:lengthi" + fmt.Sprintf("%d", len(partial)) + "e4:pathl7:001.cbzee" +
+		"d6:lengthi64e4:pathl7:002.cbzee" +
+		"e"
+	pieces := "01234567890123456789"
+	infoDict := "d" +
+		"5:files" + filesList +
+		"4:name" + bencodeTestStr("Sample Batch") +
+		"12:piece lengthi16384e" +
+		"6:pieces" + bencodeTestStr(pieces) +
+		"e"
+	rawMetainfo := []byte("d4:info" + infoDict + "e")
+	sum := sha1.Sum([]byte(infoDict))
+	infoHash := hex.EncodeToString(sum[:])
+
+	ctx := context.Background()
+	_ = st.UpsertTorrents(ctx, []store.TorrentRecord{{
+		InfoHash:    infoHash,
+		Title:       "Sample Batch",
+		RawMetainfo: rawMetainfo,
+		Size:        int64(len(partial) + 64),
+	}})
+	_ = st.ReplaceTorrentFiles(ctx, infoHash, []store.TorrentFileRecord{
+		{InfoHash: infoHash, FileIndex: 0, Path: "Sample Batch/001.cbz", Size: int64(len(partial)), IsArchive: true},
+		{InfoHash: infoHash, FileIndex: 1, Path: "Sample Batch/002.cbz", Size: 64, IsArchive: true},
+	})
+	_ = st.UpsertP2PTorrent(ctx, store.P2PTorrentRecord{
+		InfoHash:      infoHash,
+		State:         "completed",
+		StoragePath:   batchDir,
+		SelectedFiles: []int{1},
+	})
+	tor, err := mgr.addOrGetTorrent(ctx, infoHash, "", rawMetainfo)
+	if err != nil {
+		t.Fatalf("addOrGetTorrent failed: %v", err)
+	}
+	select {
+	case <-tor.GotInfo():
+	case <-time.After(2 * time.Second):
+		t.Fatalf("timed out waiting for torrent info")
+	}
+	_ = tor.VerifyDataContext(ctx)
+	applySelectedFiles(tor, []int{1})
+	if err := os.WriteFile(filepath.Join(batchDir, "001.cbz"), partial, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return mgr, infoHash, rawMetainfo
+}
+
+func TestCheckReleaseAvailabilityRejectsFullSizePartialP2PFile(t *testing.T) {
+	mgr, infoHash, _ := makePartialP2PTestSetup(t)
+	ctx := context.Background()
+
+	if state := mgr.CheckReleaseAvailability(ctx, infoHash, 0, ""); state.Availability == catalog.AvailLocal {
+		t.Fatalf("expected incomplete full-size p2p file not to report local, got %+v", state)
+	}
+	if arc, ok := mgr.TryOpenLocalRelease(ctx, infoHash, 0, ""); ok || arc != nil {
+		t.Fatalf("expected TryOpenLocalRelease to reject incomplete full-size p2p file, ok=%v arc=%v", ok, arc)
+	}
+}
+
+func TestTryOpenReleaseDoesNotOpenFullSizePartialP2PFile(t *testing.T) {
+	mgr, infoHash, rawMetainfo := makePartialP2PTestSetup(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+
+	arc, _, err := mgr.TryOpenRelease(ctx, infoHash, "", rawMetainfo, 0, "")
+	if arc != nil {
+		_ = arc.Close()
+	}
+	if !errors.Is(err, ErrTransferInProgress) {
+		t.Fatalf("expected ErrTransferInProgress for incomplete full-size p2p file, got arc=%v err=%v", arc, err)
+	}
+}
+
 func TestCheckReleaseAvailabilityRecoversCompletedPartialDownload(t *testing.T) {
 	tmp := t.TempDir()
 	torrentDir := filepath.Join(tmp, "torrents")

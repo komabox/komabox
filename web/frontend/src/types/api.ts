@@ -12,6 +12,8 @@ export interface HealthzResponse {
   defaultSort?: string;
   defaultCategory?: string;
   seriesAdminMode?: "admin" | "show" | "hide" | string;
+  accessTokenRequired?: boolean;
+  adminEnabled?: boolean;
 }
 
 export interface CacheStats {

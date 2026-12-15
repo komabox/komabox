@@ -1,41 +1,74 @@
 // Copyright 2026 The Komabox Authors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { BrowserRouter, Navigate, Route, Routes, useParams } from "react-router-dom";
+import { BrowserRouter, Navigate, Outlet, Route, Routes, useParams } from "react-router-dom";
 import { Layout } from "./components/Layout";
+import { ReaderLayout } from "./components/ReaderLayout";
 import { AppProvider } from "./context/AppContext";
+import { ReaderAuthProvider } from "./context/ReaderAuthContext";
 import { BrowsePage } from "./pages/BrowsePage";
 import { DownloadsPage } from "./pages/DownloadsPage";
 import { ExplorerPage } from "./pages/ExplorerPage";
 import { HomePage } from "./pages/HomePage";
 import { IndexerPage } from "./pages/IndexerPage";
 import { LogsPage } from "./pages/LogsPage";
+import { MangaReleaseRedirectPage } from "./pages/MangaReleaseRedirectPage";
 import { MappingsPage } from "./pages/MappingsPage";
-import { MangaPage, MangaReleaseRedirectPage } from "./pages/MangaPage";
+import { ReaderBrowsePage } from "./pages/ReaderBrowsePage";
+import { ReaderHomePage } from "./pages/ReaderHomePage";
 import { ReaderPage } from "./pages/ReaderPage";
+import { ReaderPlayPage } from "./pages/ReaderPlayPage";
+import { ReaderSeriesPage } from "./pages/ReaderSeriesPage";
 import { SeriesPage } from "./pages/SeriesPage";
 import { ServicesPage } from "./pages/ServicesPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { SetupPage } from "./pages/SetupPage";
 import { StoragePage } from "./pages/StoragePage";
 
-function ReaderRoute() {
+function AdminReaderRoute() {
   const { releaseToken = "" } = useParams<{ releaseToken: string }>();
   return <ReaderPage key={releaseToken} />;
 }
 
-function AdminRoutes() {
+function ReaderRoute() {
+  const { releaseToken = "" } = useParams<{ releaseToken: string }>();
+  return <ReaderPlayPage key={releaseToken} />;
+}
+
+function ReaderAuthLayout() {
   return (
-    <AppProvider>
+    <ReaderAuthProvider>
+      <Outlet />
+    </ReaderAuthProvider>
+  );
+}
+
+export function App() {
+  return (
+    <BrowserRouter>
       <Routes>
-        <Route path="/admin/setup" element={<SetupPage />} />
-        <Route path="/admin" element={<Layout />}>
+        <Route
+          path="/admin/setup"
+          element={
+            <AppProvider>
+              <SetupPage />
+            </AppProvider>
+          }
+        />
+        <Route
+          path="/admin"
+          element={
+            <AppProvider>
+              <Layout />
+            </AppProvider>
+          }
+        >
           <Route index element={<HomePage />} />
           <Route path="downloads" element={<DownloadsPage />} />
           <Route path="browse" element={<BrowsePage />} />
           <Route path="indexer" element={<IndexerPage />} />
           <Route path="series/:seriesId" element={<SeriesPage />} />
-          <Route path="reader/:releaseToken" element={<ReaderRoute />} />
+          <Route path="reader/:releaseToken" element={<AdminReaderRoute />} />
           <Route path="explorer" element={<ExplorerPage />} />
           <Route path="logs" element={<LogsPage />} />
           <Route path="mappings" element={<MappingsPage />} />
@@ -44,19 +77,18 @@ function AdminRoutes() {
           <Route path="settings" element={<SettingsPage />} />
           <Route path="*" element={<Navigate to="/admin" replace />} />
         </Route>
-        <Route path="*" element={<Navigate to="/admin" replace />} />
-      </Routes>
-    </AppProvider>
-  );
-}
 
-export function App() {
-  return (
-    <BrowserRouter>
-      <Routes>
-        <Route path="/manga/release/:releaseToken" element={<MangaReleaseRedirectPage />} />
-        <Route path="/manga/:seriesId" element={<MangaPage />} />
-        <Route path="*" element={<AdminRoutes />} />
+        <Route element={<ReaderAuthLayout />}>
+          <Route element={<ReaderLayout />}>
+            <Route index element={<ReaderHomePage />} />
+            <Route path="browse" element={<ReaderBrowsePage />} />
+            <Route path="manga/:seriesId" element={<ReaderSeriesPage />} />
+          </Route>
+          <Route path="read/:releaseToken" element={<ReaderRoute />} />
+          <Route path="manga/release/:releaseToken" element={<MangaReleaseRedirectPage />} />
+        </Route>
+
+        <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </BrowserRouter>
   );

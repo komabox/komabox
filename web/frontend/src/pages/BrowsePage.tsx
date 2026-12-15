@@ -5,6 +5,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { ChevronLeft, ChevronRight, Search, Terminal } from "lucide-react";
 import { useApp } from "../context/AppContext";
+import { SeriesCard } from "../components/SeriesCard";
 import { apiJSON, DEFAULT_PAGE_CACHE_TTL_MS, fetchHealthz, peekCachedJSON } from "../lib/api";
 import { ANILIST_LOGO_URL, fmtCatalogSource, fmtCategory, fmtDate } from "../lib/format";
 import type { BrowseResult, HealthzResponse } from "../types/api";
@@ -325,28 +326,16 @@ export function BrowsePage() {
             }`}
           >
             {result.items.map((item) => (
-              <Link
+              <SeriesCard
                 key={item.id}
                 to={`/admin/series/${encodeURIComponent(item.id)}`}
                 state={{ from: currentRoute }}
-                className="group flex flex-col overflow-hidden rounded-xl border border-neutral-800 bg-neutral-900/80 transition hover:border-brand-500/60"
-              >
-                <div className="relative aspect-[2/3] w-full overflow-hidden bg-neutral-950">
-                  {item.coverUrl ? (
-                    <img
-                      src={item.coverUrl}
-                      alt={item.title}
-                      loading="lazy"
-                      className="h-full w-full object-cover"
-                      onError={(e) => {
-                        (e.currentTarget as HTMLImageElement).style.display = "none";
-                      }}
-                    />
-                  ) : (
-                    <div className="flex h-full items-center justify-center p-3 text-center text-xs text-neutral-500">
-                      No Cover
-                    </div>
-                  )}
+                coverUrl={item.coverUrl}
+                title={item.title}
+                className="flex flex-col overflow-hidden rounded-xl border border-neutral-800 bg-neutral-900/80 transition hover:border-brand-500/60"
+                coverClassName="border-b border-neutral-800"
+                bodyClassName="flex flex-1 flex-col gap-1.5 p-2.5"
+                coverOverlay={
                   <span
                     className={`absolute left-2 top-2 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium backdrop-blur ${
                       item.matched
@@ -365,29 +354,26 @@ export function BrowsePage() {
                       "Indexer Fallback"
                     )}
                   </span>
-                </div>
-
-                <div className="flex flex-1 flex-col gap-1.5 p-2.5">
-                  <div className="line-clamp-2 text-xs font-semibold leading-snug text-neutral-100">
-                    {item.title}
-                  </div>
-                  {item.genres && item.genres.length > 0 && (
-                    <div className="flex flex-wrap gap-1">
-                      {item.genres.slice(0, 2).map((g) => (
-                        <span
-                          key={g}
-                          className="rounded bg-neutral-800 px-1.5 py-0.5 text-[10px] text-neutral-300"
-                        >
-                          {g}
-                        </span>
-                      ))}
-                    </div>
-                  )}
+                }
+                footer={
                   <div className="mt-auto pt-1 text-[11px] text-neutral-400">
                     {item.releaseCount} rel • {item.maxSeeders} seeds • {fmtDate(item.latestAt)}
                   </div>
-                </div>
-              </Link>
+                }
+              >
+                {item.genres && item.genres.length > 0 && (
+                  <div className="flex flex-wrap gap-1">
+                    {item.genres.slice(0, 2).map((g) => (
+                      <span
+                        key={g}
+                        className="rounded bg-neutral-800 px-1.5 py-0.5 text-[10px] text-neutral-300"
+                      >
+                        {g}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </SeriesCard>
             ))}
           </div>
 

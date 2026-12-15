@@ -171,10 +171,11 @@ func (s *Server) handleHealthz(w http.ResponseWriter, r *http.Request) {
 		seriesAdminMode = config.SeriesAdminModeHide
 	}
 	payload := map[string]any{
-		"service":         "komabox",
-		"status":          dbState,
-		"seriesAdminMode": seriesAdminMode,
-		"adminEnabled":    cfg.AdminKey != "",
+		"service":             "komabox",
+		"status":              dbState,
+		"seriesAdminMode":     seriesAdminMode,
+		"adminEnabled":        cfg.AdminKey != "",
+		"accessTokenRequired": cfg.APIToken != "",
 	}
 	if isAuthorizedForHealthzDetails(cfg, r) {
 		payload["uptimeSec"] = int64(time.Since(s.startedAt).Seconds())

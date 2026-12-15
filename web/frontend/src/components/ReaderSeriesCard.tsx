@@ -1,0 +1,31 @@
+// Copyright 2026 The Komabox Authors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+import type { ReactNode } from "react";
+import { SeriesCard } from "./SeriesCard";
+import { fmtSeriesStatus } from "../lib/format";
+import type { SeriesSummary } from "../types/api";
+
+export interface ReaderSeriesCardProps {
+  series: SeriesSummary;
+  subtitle?: ReactNode;
+}
+
+export function ReaderSeriesCard({ series, subtitle }: ReaderSeriesCardProps) {
+  return (
+    <SeriesCard
+      to={`/manga/${encodeURIComponent(series.id)}`}
+      coverUrl={series.coverUrl}
+      title={series.title}
+      className="w-36 shrink-0 sm:w-40"
+      subtitle={
+        subtitle ?? (
+          <div className="flex items-center justify-between gap-2 text-[11px] text-neutral-400">
+            <span className="truncate">{fmtSeriesStatus(series.status)}</span>
+            <span className="shrink-0">{series.releaseCount} files</span>
+          </div>
+        )
+      }
+    />
+  );
+}

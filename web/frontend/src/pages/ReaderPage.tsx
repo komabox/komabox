@@ -1,68 +1,13 @@
 // Copyright 2026 The Komabox Authors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback } from "react";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { ArrowLeft, Files, Terminal } from "lucide-react";
 import { Reader } from "komabox-reader";
-import type { ChapterRef, ReaderChapter, ReaderSource } from "komabox-reader";
-import { createKomaboxSource } from "komabox-reader/komabox";
+import type { ChapterRef } from "komabox-reader";
 import { useApp } from "../context/AppContext";
-import { apiJSON, DEFAULT_PAGE_CACHE_TTL_MS } from "../lib/api";
-import { fmtAvailability, fmtReleaseChapterLabel } from "../lib/format";
-import type { ReleaseItem, ReleasesResponse, SeriesDetail } from "../types/api";
-
-/** Ascending reading order; volume-only releases follow numbered chapters. */
-function chapterSortKey(release: ReleaseItem): number {
-  if (release.chapterNumber >= 0) return release.chapterNumber;
-  if (release.volumeNumber > 0) return release.volumeNumber;
-  return Number.POSITIVE_INFINITY;
-}
-
-function orderReleases(releases: readonly ReleaseItem[]): ReleaseItem[] {
-  return [...releases].sort((a, b) => {
-    const left = chapterSortKey(a);
-    const right = chapterSortKey(b);
-    if (left !== right) return left - right;
-    return a.publishedAt - b.publishedAt;
-  });
-}
-
-function ChapterRow({ release }: { release: ReleaseItem }) {
-  return (
-    <span className="flex min-w-0 items-center justify-between gap-2">
-      <span className="truncate">{fmtReleaseChapterLabel(release)}</span>
-      <span className="flex shrink-0 items-center gap-1">
-        {release.group && (
-          <span className="rounded-full bg-neutral-800 px-1.5 py-0.5 text-[10px] text-neutral-300">
-            {release.group}
-          </span>
-        )}
-        <span className="rounded-full bg-neutral-800 px-1.5 py-0.5 text-[10px] text-neutral-400">
-          {fmtAvailability(release.availability)}
-        </span>
-      </span>
-    </span>
-  );
-}
-
-function releaseToRef(release: ReleaseItem): ChapterRef {
-  // The panel sorts by `number`. The Files list is often volume-only
-  // (chapterNumber = -1), so fall back to the volume number; without it every
-  // row is unnumbered and the newest/oldest toggle cannot reorder anything.
-  const sortNumber =
-    release.chapterNumber >= 0
-      ? release.chapterNumber
-      : release.volumeNumber > 0
-        ? release.volumeNumber
-        : undefined;
-  return {
-    id: release.releaseToken,
-    ...(sortNumber !== undefined ? { number: sortNumber } : {}),
-    name: fmtReleaseChapterLabel(release),
-    content: <ChapterRow release={release} />,
-  };
-}
+import { useReaderExperience, type ReaderNavState } from "../lib/useReaderExperience";
 
 export function ReaderPage() {
   const { releaseToken = "" } = useParams();
@@ -71,200 +16,28 @@ export function ReaderPage() {
   const navigate = useNavigate();
   const { token, accessToken, notify } = useApp();
   const [searchParams, setSearchParams] = useSearchParams();
-  const navState = location.state as
-    | { backTo?: string; browseFrom?: string; chapterLabel?: string; seriesTitle?: string }
-    | null;
+  const navState = location.state as ReaderNavState | null;
 
   const uncached = searchParams.get("uncached") || "";
   const category = searchParams.get("category") || "";
   const seriesParam = searchParams.get("series") || "";
-  const initialPage = Math.max(0, Number(searchParams.get("page") || "0") || 0);
   const viewAll = searchParams.get("view") === "all" || searchParams.get("view") === "web";
-  const [resolvedSeriesId, setResolvedSeriesId] = useState(seriesParam);
-  const [chapterLabel, setChapterLabel] = useState(navState?.chapterLabel ?? "");
-  const [labelReady, setLabelReady] = useState(Boolean(navState?.chapterLabel));
-  const [seriesTitle, setSeriesTitle] = useState(navState?.seriesTitle ?? "");
 
-  const seriesIdRef = useRef(seriesParam);
-  useEffect(() => {
-    seriesIdRef.current = seriesParam || resolvedSeriesId;
-  }, [seriesParam, resolvedSeriesId]);
-
-  const ensureSeriesId = useCallback(async (): Promise<string> => {
-    if (seriesIdRef.current) return seriesIdRef.current;
-    const res = await apiJSON<{ seriesId?: string }>(
-      `/api/v1/release/${encodeURIComponent(decodedToken)}/series`,
-      { cacheTtlMs: DEFAULT_PAGE_CACHE_TTL_MS },
-    );
-    const seriesId = res.seriesId || "";
-    if (seriesId) {
-      seriesIdRef.current = seriesId;
-      setResolvedSeriesId(seriesId);
-    }
-    return seriesId;
-  }, [decodedToken]);
-
-  // Shared metadata, so it is intentionally not tied to a caller's abort
-  // signal: StrictMode remounts abort the first signal, and apiJSON dedupes
-  // concurrent GETs, which would otherwise reject the shared promise for the
-  // surviving mount too and leave prev/next (and the panel) empty.
-  const loadReleases = useCallback(
-    async (all = viewAll): Promise<ReleaseItem[]> => {
-      const seriesId = await ensureSeriesId();
-      if (!seriesId) return [];
-      // The default response is the manga page's Files list (dedup and
-      // hide-chapters policy applied); "show all files" adds view=all.
-      const qs = new URLSearchParams();
-      if (all) qs.set("view", "all");
-      if (uncached) qs.set("uncached", uncached);
-      if (category) qs.set("category", category);
-      const query = qs.toString();
-      const res = await apiJSON<ReleasesResponse>(
-        `/api/v1/manga/${encodeURIComponent(seriesId)}/releases${query ? `?${query}` : ""}`,
-        { cacheTtlMs: DEFAULT_PAGE_CACHE_TTL_MS },
-      );
-      return res.releases ?? [];
-    },
-    [ensureSeriesId, uncached, category, viewAll],
-  );
-
-  useEffect(() => {
-    if (!decodedToken) return;
-    let cancelled = false;
-
-    const resolve = async () => {
-      try {
-        // Resolve the series and warm the release list before mounting, so the
-        // chapter panel and prev/next are available on the first render.
-        let releases = await loadReleases();
-        let release = releases.find((item) => item.releaseToken === decodedToken);
-        if (!release && !viewAll) {
-          // A release hidden from the Files list (for example a chapter when
-          // hide-chapters is on) still needs its label in the reader.
-          releases = await loadReleases(true);
-          release = releases.find((item) => item.releaseToken === decodedToken);
-        }
-        if (!cancelled && release) setChapterLabel(fmtReleaseChapterLabel(release));
-      } catch {
-        // Fall back to the generic label below.
-      } finally {
-        if (!cancelled) {
-          setChapterLabel((prev) => prev || "Chapter");
-          setLabelReady(true);
-        }
-      }
-    };
-
-    void resolve();
-    return () => {
-      cancelled = true;
-    };
-  }, [chapterLabel, decodedToken, loadReleases, viewAll]);
-
-  // The title lives on the series detail, not on a release. Router state from
-  // the series page supplies it instantly; direct links fetch it.
-  useEffect(() => {
-    if (seriesTitle) return;
-    const seriesId = seriesParam || resolvedSeriesId;
-    if (!seriesId) return;
-    let cancelled = false;
-    apiJSON<SeriesDetail>(`/api/v1/manga/${encodeURIComponent(seriesId)}`, {
-      cacheTtlMs: DEFAULT_PAGE_CACHE_TTL_MS,
-    })
-      .then((detail) => {
-        if (!cancelled && detail.title) setSeriesTitle(detail.title);
-      })
-      .catch(() => {
-        // Keep the neutral fallback title.
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [seriesParam, resolvedSeriesId, seriesTitle]);
-
-  // The adapter owns the reader contract: it loads chapter metadata, polls the
-  // placeholder state, and fetches page bytes with the client API token. Tokens
-  // stay in Authorization headers; the reader turns the bytes into blob URLs.
-  const baseSource = useMemo(
-    () =>
-      createKomaboxSource({
-        releaseToken: decodedToken,
-        apiToken: accessToken || token,
-        ...(uncached ? { uncached } : {}),
-      }),
-    [decodedToken, uncached, accessToken, token],
-  );
-
-  // The streaming API has no title metadata, so the adapter's chapter id is the
-  // release token. Decorate it from the series release list: display name,
-  // prev/next neighbours, and the chapter panel's refs and rich rows.
-  const source = useMemo<ReaderSource>(() => {
-    const label = chapterLabel.trim();
-
-    const decorate = (chapter: ReaderChapter, releases: ReleaseItem[]): ReaderChapter => {
-      const ordered = orderReleases(releases);
-      const position = ordered.findIndex((release) => release.releaseToken === chapter.id);
-      const prev = position > 0 ? releaseToRef(ordered[position - 1]) : null;
-      const next =
-        position >= 0 && position < ordered.length - 1
-          ? releaseToRef(ordered[position + 1])
-          : null;
-      return {
-        ...chapter,
-        ...(label ? { name: label } : {}),
-        prev,
-        next,
-      };
-    };
-
-    const refresh = baseSource.refreshChapter;
-    return {
-      ...baseSource,
-      loadChapter: async (request) => {
-        const [chapter, releases] = await Promise.all([
-          baseSource.loadChapter(request),
-          loadReleases().catch(() => []),
-        ]);
-        return decorate(chapter, releases);
-      },
-      ...(refresh
-        ? {
-            refreshChapter: async (request) => {
-              const [chapter, releases] = await Promise.all([
-                refresh(request),
-                loadReleases().catch(() => []),
-              ]);
-              return decorate(chapter, releases);
-            },
-          }
-        : {}),
-      loadChapterList: async () => {
-        const releases = await loadReleases().catch(() => []);
-        return releases.map(releaseToRef);
-      },
-    };
-  }, [baseSource, chapterLabel, loadReleases]);
-
-  const requestChapter = useCallback(
-    (ref: ChapterRef) => {
-      const qs = new URLSearchParams();
-      const seriesId = seriesParam || resolvedSeriesId;
-      if (seriesId) qs.set("series", seriesId);
-      if (uncached) qs.set("uncached", uncached);
-      if (category) qs.set("category", category);
-      if (viewAll) qs.set("view", "all");
-      const label = typeof ref.name === "string" && ref.name ? ref.name : undefined;
-      navigate(`/admin/reader/${encodeURIComponent(ref.id)}${qs.size > 0 ? `?${qs}` : ""}`, {
-        state: {
-          ...(navState?.backTo ? { backTo: navState.backTo } : {}),
-          ...(navState?.browseFrom ? { browseFrom: navState.browseFrom } : {}),
-          ...(label ? { chapterLabel: label } : {}),
-          ...(seriesTitle ? { seriesTitle } : {}),
-        },
-      });
-    },
-    [navigate, seriesParam, resolvedSeriesId, uncached, category, viewAll, seriesTitle, navState?.backTo, navState?.browseFrom],
-  );
+  const experience = useReaderExperience({
+    releaseToken: decodedToken,
+    seriesParam,
+    uncached,
+    category,
+    viewAll,
+    pageParam: searchParams.has("page")
+      ? Math.max(0, Number(searchParams.get("page") || "0") || 0)
+      : null,
+    apiToken: accessToken || token,
+    navState,
+    resumeFromProgress: false,
+  });
+  const { seriesId, seriesTitle, chapterLabel, labelReady, source, initialPage, recordPage } =
+    experience;
 
   const updatePageParam = useCallback(
     (page: number) => {
@@ -293,6 +66,26 @@ export function ReaderPage() {
     );
   }, [setSearchParams, viewAll]);
 
+  const requestChapter = useCallback(
+    (ref: ChapterRef) => {
+      const qs = new URLSearchParams();
+      if (seriesId) qs.set("series", seriesId);
+      if (uncached) qs.set("uncached", uncached);
+      if (category) qs.set("category", category);
+      if (viewAll) qs.set("view", "all");
+      const label = typeof ref.name === "string" && ref.name ? ref.name : undefined;
+      navigate(`/admin/reader/${encodeURIComponent(ref.id)}${qs.size > 0 ? `?${qs}` : ""}`, {
+        state: {
+          ...(navState?.backTo ? { backTo: navState.backTo } : {}),
+          ...(navState?.browseFrom ? { browseFrom: navState.browseFrom } : {}),
+          ...(label ? { chapterLabel: label } : {}),
+          ...(seriesTitle ? { seriesTitle } : {}),
+        },
+      });
+    },
+    [navigate, seriesId, seriesTitle, uncached, category, viewAll, navState?.backTo, navState?.browseFrom],
+  );
+
   const goBack = () => {
     if (navState?.backTo) {
       navigate(
@@ -301,26 +94,22 @@ export function ReaderPage() {
       );
       return;
     }
-    const targetSeries = seriesParam || resolvedSeriesId;
-    if (targetSeries) {
+    if (seriesId) {
       const qs = uncached ? `?uncached=${encodeURIComponent(uncached)}` : "";
-      navigate(`/admin/series/${encodeURIComponent(targetSeries)}${qs}`);
+      navigate(`/admin/series/${encodeURIComponent(seriesId)}${qs}`);
       return;
     }
     navigate("/admin/browse");
   };
 
-  // Library "book details" action in the reader toolbar: open the manga/series
-  // page, keeping the current file filters.
   const openBookDetails = useCallback(() => {
-    const seriesId = seriesParam || resolvedSeriesId;
     if (!seriesId) return;
     const qs = new URLSearchParams();
     if (uncached) qs.set("uncached", uncached);
     if (category) qs.set("category", category);
     const query = qs.toString();
     navigate(`/admin/series/${encodeURIComponent(seriesId)}${query ? `?${query}` : ""}`);
-  }, [navigate, seriesParam, resolvedSeriesId, uncached, category]);
+  }, [navigate, seriesId, uncached, category]);
 
   return (
     <div className="flex h-[calc(100dvh-1.5rem)] min-h-[520px] flex-col gap-3 sm:h-[calc(100dvh-2.5rem)]">
@@ -339,6 +128,7 @@ export function ReaderPage() {
             <h2 className="text-sm font-semibold text-neutral-100">
               {seriesTitle || "Stream Reader"}
             </h2>
+            {chapterLabel && <div className="truncate text-[11px] text-neutral-400">{chapterLabel}</div>}
             {uncached && (
               <div className="truncate text-[11px] text-neutral-400">uncached: {uncached}</div>
             )}
@@ -390,9 +180,12 @@ export function ReaderPage() {
             initialPage={initialPage}
             theme="dark"
             pollIntervalMs={2500}
-            onPageChange={updatePageParam}
+            onPageChange={(page) => {
+              updatePageParam(page);
+              recordPage(page);
+            }}
             onChapterRequest={requestChapter}
-            onBook={seriesParam || resolvedSeriesId ? openBookDetails : undefined}
+            onBook={seriesId ? openBookDetails : undefined}
             onNotify={(message, level) => notify(message, level)}
             onError={(error) => notify(error.message, "error")}
           />

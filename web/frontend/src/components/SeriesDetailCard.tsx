@@ -6,6 +6,7 @@ import { ChevronDown, ChevronUp, ExternalLink, Search } from "lucide-react";
 import { ANILIST_LOGO_URL, cleanDescription, fmtSeriesStatus } from "../lib/format";
 import type { SeriesDetail } from "../types/api";
 import { FormattedDescription } from "./FormattedDescription";
+import { SeriesCover } from "./SeriesCover";
 import type { DiscoverSort } from "./SeriesTorrentsCard";
 
 interface SeriesDetailCardProps {
@@ -61,15 +62,11 @@ export function SeriesDetailCard({
       ) : (
         <div className="flex flex-col gap-5 sm:flex-row">
           <div className="w-36 shrink-0 self-center space-y-2 sm:self-start">
-            <div className="overflow-hidden rounded-lg border border-neutral-800 bg-neutral-950 aspect-[2/3]">
-              {detail.coverUrl ? (
-                <img src={detail.coverUrl} alt={detail.title} className="h-full w-full object-cover" />
-              ) : (
-                <div className="flex h-full items-center justify-center p-3 text-center text-xs text-neutral-500">
-                  No Cover
-                </div>
-              )}
-            </div>
+            <SeriesCover
+              src={detail.coverUrl}
+              alt={detail.title}
+              className="rounded-lg border border-neutral-800"
+            />
             {onDiscover && (
               <div className="flex flex-col overflow-hidden rounded-lg border border-brand-500/40 bg-brand-950/30 text-xs">
                 <label className="flex items-center justify-between gap-1 px-2 py-1.5">
@@ -125,7 +122,7 @@ export function SeriesDetailCard({
                   className="inline-flex items-center gap-1.5 rounded-full border border-[#02A9FF]/30 bg-[#152232] px-2.5 py-0.5 text-xs text-sky-300 hover:border-[#02A9FF]/60 hover:bg-[#1b2c42]"
                 >
                   <img src={ANILIST_LOGO_URL} alt="AniList" className="h-3.5 w-3.5" />
-                  {detail.anilistId}
+                  AniList
                   <ExternalLink className="h-3 w-3 text-[#02A9FF]" />
                 </a>
               ) : (

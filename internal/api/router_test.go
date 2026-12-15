@@ -1841,6 +1841,45 @@ func TestHealthzDetailsTrimmingAndClientErrorSanitization(t *testing.T) {
 	}
 }
 
+func TestHealthzExposesAccessTokenRequired(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "healthz-token.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	cfg := config.Load()
+	cfg.AdminKey = testAdminKey
+	cfg.APIToken = "client-token-xyz"
+	cfg.NyaaURL = "https://mirror.example.test"
+	nyaaClient := nyaa.NewClient(cfg.NyaaURL, "test/1", &http.Client{})
+	router := NewRouter(cfg, st, catalog.NewService(st, nyaaClient, nil), nil)
+
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on /healthz, got %d", rec.Code)
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, `"accessTokenRequired":true`) {
+		t.Fatalf("expected accessTokenRequired=true, got %s", body)
+	}
+	if !strings.Contains(body, `"adminEnabled":true`) {
+		t.Fatalf("expected adminEnabled=true, got %s", body)
+	}
+
+	cfg.APIToken = ""
+	routerNoToken := NewRouter(cfg, st, catalog.NewService(st, nyaaClient, nil), nil)
+	rec = httptest.NewRecorder()
+	routerNoToken.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on /healthz without access token, got %d", rec.Code)
+	}
+	if !strings.Contains(rec.Body.String(), `"accessTokenRequired":false`) {
+		t.Fatalf("expected accessTokenRequired=false, got %s", rec.Body.String())
+	}
+}
+
 func TestP2PDisabledBlocksUncachedFallbackAndAdminDownload(t *testing.T) {
 	tmp := t.TempDir()
 	st, err := store.Open(filepath.Join(tmp, "p2p-disabled.db"))

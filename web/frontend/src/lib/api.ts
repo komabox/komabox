@@ -19,28 +19,44 @@ export function setClientUnauthorizedHandler(fn: UnauthorizedListener | null): v
 }
 
 export function getStoredToken(): string {
-  return localStorage.getItem(TOKEN_STORAGE_KEY) || "";
+  try {
+    return localStorage.getItem(TOKEN_STORAGE_KEY) || "";
+  } catch {
+    return "";
+  }
 }
 
 export function setStoredToken(token: string): void {
   const trimmed = token.trim();
-  if (trimmed) {
-    localStorage.setItem(TOKEN_STORAGE_KEY, trimmed);
-  } else {
-    localStorage.removeItem(TOKEN_STORAGE_KEY);
+  try {
+    if (trimmed) {
+      localStorage.setItem(TOKEN_STORAGE_KEY, trimmed);
+    } else {
+      localStorage.removeItem(TOKEN_STORAGE_KEY);
+    }
+  } catch {
+    // Storage may be unavailable (private mode/quota).
   }
 }
 
 export function getStoredAccessToken(): string {
-  return localStorage.getItem(ACCESS_TOKEN_STORAGE_KEY) || "";
+  try {
+    return localStorage.getItem(ACCESS_TOKEN_STORAGE_KEY) || "";
+  } catch {
+    return "";
+  }
 }
 
 export function setStoredAccessToken(token: string): void {
   const trimmed = token.trim();
-  if (trimmed) {
-    localStorage.setItem(ACCESS_TOKEN_STORAGE_KEY, trimmed);
-  } else {
-    localStorage.removeItem(ACCESS_TOKEN_STORAGE_KEY);
+  try {
+    if (trimmed) {
+      localStorage.setItem(ACCESS_TOKEN_STORAGE_KEY, trimmed);
+    } else {
+      localStorage.removeItem(ACCESS_TOKEN_STORAGE_KEY);
+    }
+  } catch {
+    // Storage may be unavailable (private mode/quota).
   }
 }
 
@@ -58,6 +74,8 @@ export interface ApiFetchInit extends RequestInit {
   cacheTtlMs?: number;
   /** Bypass in-memory GET cache for this request. */
   bypassCache?: boolean;
+  /** Use only the stored access token (never the admin key) for auth resolution. */
+  accessTokenOnly?: boolean;
 }
 
 const MAX_JSON_CACHE_ENTRIES = 150;
@@ -71,9 +89,10 @@ interface CachedEntry {
 const jsonCache = new Map<string, CachedEntry>();
 const inflightJsonGets = new Map<string, Promise<unknown>>();
 
-function resolveAuthToken(path: string, headers: Headers): string {
+function resolveAuthToken(path: string, headers: Headers, accessTokenOnly = false): string {
   const existing = headers.get("Authorization") || "";
   if (existing) return existing;
+  if (accessTokenOnly) return getStoredAccessToken();
   const isClientAPI = path.startsWith("/api/v1/");
   return isClientAPI ? getStoredAccessToken() || getStoredToken() : getStoredToken();
 }
@@ -105,18 +124,22 @@ export function invalidateApiCache(pathPrefix?: string): void {
   }
 }
 
+export function notifyClientUnauthorized(): void {
+  onClientUnauthorized?.();
+}
+
 export async function apiFetch(path: string, init: ApiFetchInit = {}): Promise<Response> {
-  const { skipAuthPrompt, cacheTtlMs: _ttl, bypassCache: _bypass, ...fetchInit } = init;
+  const { skipAuthPrompt, cacheTtlMs: _ttl, bypassCache: _bypass, accessTokenOnly, ...fetchInit } = init;
   const headers = new Headers(fetchInit.headers);
   const isClientAPI = path.startsWith("/api/v1/");
-  const token = resolveAuthToken(path, headers);
+  const token = resolveAuthToken(path, headers, accessTokenOnly);
   if (token && !headers.has("Authorization")) {
     headers.set("Authorization", `Bearer ${token}`);
   }
   const resp = await fetch(path, { ...fetchInit, headers });
   if (resp.status === 401 && !skipAuthPrompt) {
     if (isClientAPI) {
-      onClientUnauthorized?.();
+      notifyClientUnauthorized();
     } else {
       onUnauthorized?.();
     }
@@ -134,7 +157,7 @@ export async function apiJSON<T>(path: string, init: ApiFetchInit = {}): Promise
   const isGet = method === "GET";
   const cacheTtlMs = init.cacheTtlMs ?? 0;
   const bypassCache = Boolean(init.bypassCache) || init.cache === "no-store";
-  const authKey = resolveAuthToken(path, headers);
+  const authKey = resolveAuthToken(path, headers, init.accessTokenOnly);
   const key = cacheKeyFor(path, authKey);
 
   if (isGet && cacheTtlMs > 0 && !bypassCache) {
@@ -233,10 +256,14 @@ export async function apiRaw(path: string, signal?: AbortSignal): Promise<RawRes
   };
 }
 
-export async function fetchHealthz(): Promise<HealthzResponse | null> {
+export async function fetchHealthz(options?: {
+  accessTokenOnly?: boolean;
+}): Promise<HealthzResponse | null> {
   try {
     const headers = new Headers();
-    const token = getStoredToken() || getStoredAccessToken();
+    const token = options?.accessTokenOnly
+      ? getStoredAccessToken()
+      : getStoredToken() || getStoredAccessToken();
     if (token) {
       headers.set("Authorization", `Bearer ${token}`);
     }

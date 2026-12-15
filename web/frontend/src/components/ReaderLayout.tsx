@@ -1,0 +1,135 @@
+// Copyright 2026 The Komabox Authors
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { Link, NavLink, Outlet, useNavigate } from "react-router-dom";
+import { KeyRound, MoreVertical, Search, Shield } from "lucide-react";
+import { useReaderAuth } from "../context/ReaderAuthContext";
+
+const navLinkClass = ({ isActive }: { isActive: boolean }) =>
+  `rounded-lg px-3 py-1.5 text-sm transition-colors ${
+    isActive
+      ? "bg-brand-500/15 font-semibold text-white"
+      : "text-neutral-400 hover:bg-neutral-800/70 hover:text-neutral-100"
+  }`;
+
+export function ReaderLayout() {
+  const { accessToken, openTokenGate, clearToken } = useReaderAuth();
+  const navigate = useNavigate();
+  const [query, setQuery] = useState("");
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onMouseDown = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMenuOpen(false);
+    };
+    document.addEventListener("mousedown", onMouseDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onMouseDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [menuOpen]);
+
+  const onSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    const q = query.trim();
+    navigate(q ? `/browse?q=${encodeURIComponent(q)}` : "/browse");
+  };
+
+  return (
+    <div className="flex min-h-screen flex-col bg-neutral-950 text-neutral-100">
+      <header className="sticky top-0 z-30 border-b border-neutral-800/80 bg-neutral-950/95 backdrop-blur">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-3 px-4 py-3">
+          <Link to="/" className="flex shrink-0 items-center gap-2 hover:opacity-90">
+            <img src="/favicon.svg" alt="Komabox" className="h-7 w-7" />
+            <span className="text-sm font-bold tracking-tight text-neutral-100">Komabox</span>
+          </Link>
+
+          <nav className="flex items-center gap-1">
+            <NavLink to="/" end className={navLinkClass}>
+              Home
+            </NavLink>
+            <NavLink to="/browse" className={navLinkClass}>
+              Browse
+            </NavLink>
+          </nav>
+
+          <div className="ml-auto flex items-center gap-2">
+            <form onSubmit={onSubmit} className="w-44 sm:w-64">
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-neutral-500" />
+                <input
+                  type="search"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder="Search manga…"
+                  aria-label="Search manga"
+                  className="h-9 w-full rounded-lg border border-neutral-700 bg-neutral-900 py-0 pl-9 pr-3 text-sm text-neutral-100 outline-none focus:border-brand-500"
+                />
+              </div>
+            </form>
+
+            <div className="relative" ref={menuRef}>
+              <button
+                type="button"
+                onClick={() => setMenuOpen((open) => !open)}
+                aria-label="Menu"
+                aria-expanded={menuOpen}
+                className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-neutral-700 bg-neutral-800 p-0 text-neutral-200 hover:border-neutral-500"
+              >
+                <MoreVertical className="h-4 w-4" />
+              </button>
+              {menuOpen && (
+                <div className="absolute right-0 z-40 mt-2 w-48 rounded-lg border border-neutral-700 bg-neutral-900 p-1 shadow-xl">
+                  <Link
+                    to="/admin"
+                    onClick={() => setMenuOpen(false)}
+                    className="flex items-center gap-2 rounded-md px-3 py-2 text-xs text-neutral-200 hover:bg-neutral-800"
+                  >
+                    <Shield className="h-3.5 w-3.5 shrink-0 text-neutral-400" />
+                    Admin Dashboard
+                  </Link>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      openTokenGate();
+                    }}
+                    className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-xs text-neutral-200 hover:bg-neutral-800"
+                  >
+                    <KeyRound className="h-3.5 w-3.5 shrink-0 text-neutral-400" />
+                    Access token
+                  </button>
+                  {accessToken && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        clearToken();
+                      }}
+                      className="block w-full rounded-md px-3 py-2 text-left text-xs text-neutral-200 hover:bg-neutral-800"
+                    >
+                      Clear token
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6">
+        <Outlet />
+      </main>
+    </div>
+  );
+}

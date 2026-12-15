@@ -7,7 +7,11 @@ import { Reader } from "komabox-reader";
 import type { ChapterRef, ReaderHostActionEvent } from "komabox-reader";
 import { useReaderAuth } from "../context/ReaderAuthContext";
 import { buildReadPath } from "../lib/readerPaths";
-import { useReaderExperience, type ReaderNavState } from "../lib/useReaderExperience";
+import {
+  READER_MESSAGES,
+  useReaderExperience,
+  type ReaderNavState,
+} from "../lib/useReaderExperience";
 
 export function ReaderPlayPage() {
   const { releaseToken = "" } = useParams();
@@ -138,6 +142,7 @@ export function ReaderPlayPage() {
         chapterId={decodedToken}
         initialPage={initialPage}
         theme="dark"
+        messages={READER_MESSAGES}
         pollIntervalMs={2500}
         onPageChange={(page) => {
           updatePageParam(page);

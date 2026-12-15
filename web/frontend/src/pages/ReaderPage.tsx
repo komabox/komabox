@@ -7,7 +7,11 @@ import { ArrowLeft, Files, Terminal } from "lucide-react";
 import { Reader } from "komabox-reader";
 import type { ChapterRef, ReaderHostActionEvent } from "komabox-reader";
 import { useApp } from "../context/AppContext";
-import { useReaderExperience, type ReaderNavState } from "../lib/useReaderExperience";
+import {
+  READER_MESSAGES,
+  useReaderExperience,
+  type ReaderNavState,
+} from "../lib/useReaderExperience";
 
 export function ReaderPage() {
   const { releaseToken = "" } = useParams();
@@ -188,6 +192,7 @@ export function ReaderPage() {
             chapterId={decodedToken}
             initialPage={initialPage}
             theme="dark"
+            messages={READER_MESSAGES}
             pollIntervalMs={2500}
             onPageChange={(page) => {
               updatePageParam(page);

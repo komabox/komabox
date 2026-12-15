@@ -22,6 +22,9 @@ export interface ReaderNavState {
   seriesTitle?: string;
 }
 
+/** Host labels already include volume/chapter numbers, so show the name as-is. */
+export const READER_MESSAGES = { chapterLabel: "{name}" };
+
 export interface ReaderExperienceOptions {
   releaseToken: string;
   seriesParam: string;

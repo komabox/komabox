@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { useApp } from "../context/AppContext";
 import { apiFetch, apiJSON } from "../lib/api";
+import { useDocumentTitle } from "../lib/documentTitle";
 import { copyToClipboard } from "../lib/clipboard";
 import { fmtBytes } from "../lib/format";
 import type { LogEntry, LogStatusConfig, LogsQueryResult } from "../types/api";
@@ -140,6 +141,7 @@ function buildFilterParams(opts: {
 
 export function LogsPage() {
   const { notify } = useApp();
+  useDocumentTitle("Logs", "Komabox Admin");
 
   const [entries, setEntries] = useState<LogEntry[]>([]);
   const [enabled, setEnabled] = useState(true);

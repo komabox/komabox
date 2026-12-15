@@ -6,6 +6,7 @@ import { useLocation, useNavigate, useParams, useSearchParams } from "react-rout
 import { Reader } from "komabox-reader";
 import type { ChapterRef, ReaderHostActionEvent } from "komabox-reader";
 import { useReaderAuth } from "../context/ReaderAuthContext";
+import { formatReaderTitle, useDocumentTitle } from "../lib/documentTitle";
 import { buildReadPath } from "../lib/readerPaths";
 import {
   READER_MESSAGES,
@@ -41,7 +42,9 @@ export function ReaderPlayPage() {
     resumeFromProgress: true,
     accessTokenOnly: true,
   });
-  const { seriesId, seriesTitle, labelReady, source, initialPage, recordPage } = experience;
+  const { seriesId, seriesTitle, chapterLabel, labelReady, source, initialPage, recordPage } =
+    experience;
+  useDocumentTitle(formatReaderTitle(seriesTitle, chapterLabel));
 
   const [toast, setToast] = useState<string | null>(null);
   const toastTimer = useRef<number | null>(null);

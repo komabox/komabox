@@ -4,8 +4,10 @@
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { apiJSON } from "../lib/api";
+import { useDocumentTitle } from "../lib/documentTitle";
 
 export function MangaReleaseRedirectPage() {
+  useDocumentTitle("Manga");
   const { releaseToken = "" } = useParams();
   const decodedToken = decodeURIComponent(releaseToken);
   const navigate = useNavigate();

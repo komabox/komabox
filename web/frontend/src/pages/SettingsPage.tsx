@@ -7,6 +7,7 @@ import { Copy, ExternalLink, Save, Sparkles } from "lucide-react";
 import { IndexerUrlField } from "../components/IndexerUrlField";
 import { useApp } from "../context/AppContext";
 import { apiJSON } from "../lib/api";
+import { useDocumentTitle } from "../lib/documentTitle";
 import { copyToClipboard } from "../lib/clipboard";
 import { formatRepoLabel, getRepoDirectAdd } from "../lib/repos";
 import {
@@ -61,6 +62,7 @@ function buildFormState(s: AdminSettings): FormState {
 
 export function SettingsPage() {
   const { overview, refreshOverview, notify } = useApp();
+  useDocumentTitle("Settings & Extensions", "Komabox Admin");
   const [meta, setMeta] = useState<AdminSettings | null>(null);
   const [initialForm, setInitialForm] = useState<FormState | null>(null);
   const [form, setForm] = useState<FormState>({

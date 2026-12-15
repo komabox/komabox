@@ -23,6 +23,7 @@ import {
 import { groupReleasesByTorrent, type TorrentSortBy } from "../components/TorrentGroupsList";
 import { useApp } from "../context/AppContext";
 import { apiJSON, DEFAULT_PAGE_CACHE_TTL_MS, peekCachedJSON } from "../lib/api";
+import { useDocumentTitle } from "../lib/documentTitle";
 import { fmtReleaseChapterLabel } from "../lib/format";
 import { useWebReaderDownscale } from "../lib/useWebReaderPrefs";
 import type { ReleaseItem, ReleasesResponse, SeriesDetail } from "../types/api";
@@ -41,6 +42,7 @@ export function SeriesPage() {
   const category = searchParams.get("category") || "";
 
   const [detail, setDetail] = useState<SeriesDetail | null>(null);
+  useDocumentTitle(detail?.title || "Series", "Komabox Admin");
   const [releases, setReleases] = useState<ReleaseItem[]>([]);
   const [actionsOpen, setActionsOpen] = useState(false);
   const actionsRef = useRef<HTMLDivElement | null>(null);

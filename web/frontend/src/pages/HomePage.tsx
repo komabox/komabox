@@ -19,6 +19,7 @@ import {
 import { useApp } from "../context/AppContext";
 import { apiJSON, DEFAULT_PAGE_CACHE_TTL_MS, peekCachedJSON } from "../lib/api";
 import { copyToClipboard } from "../lib/clipboard";
+import { useDocumentTitle } from "../lib/documentTitle";
 import { fmtBytes, fmtDate, fmtProviderName, fmtRate, fmtTransferState } from "../lib/format";
 import { formatRepoLabel, getRepoDirectAdd } from "../lib/repos";
 import type { BrowseResult, DownloadsResponse, P2PDownload, SeriesSummary } from "../types/api";
@@ -34,6 +35,7 @@ function effectiveProgress(t: P2PDownload): number {
 export function HomePage() {
   const { overview, refreshOverview, notify } = useApp();
   const navigate = useNavigate();
+  useDocumentTitle("Home", "Komabox Admin");
 
   const [query, setQuery] = useState("");
   const [downloads, setDownloads] = useState<DownloadsResponse>({ p2p: [], debrid: [] });

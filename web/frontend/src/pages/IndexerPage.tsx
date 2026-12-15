@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import { useApp } from "../context/AppContext";
 import { apiJSON, DEFAULT_PAGE_CACHE_TTL_MS, fetchHealthz, peekCachedJSON } from "../lib/api";
+import { useDocumentTitle } from "../lib/documentTitle";
 import { ANILIST_LOGO_URL, fmtBytes, fmtCatalogSource, fmtCategory, fmtDate, fmtReleaseChapterLabel, isSafeHttpUrl } from "../lib/format";
 import type {
   HealthzResponse,
@@ -31,6 +32,7 @@ import type {
 
 export function IndexerPage() {
   const { notify } = useApp();
+  useDocumentTitle("Indexer Search", "Komabox Admin");
   const location = useLocation();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();

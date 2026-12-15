@@ -6,6 +6,7 @@ import { useSearchParams } from "react-router-dom";
 import { Copy, Play } from "lucide-react";
 import { useApp } from "../context/AppContext";
 import { apiRaw, type RawResponseResult } from "../lib/api";
+import { useDocumentTitle } from "../lib/documentTitle";
 import { copyToClipboard } from "../lib/clipboard";
 import { fmtBytes } from "../lib/format";
 
@@ -30,6 +31,7 @@ const ENDPOINT_PARAMS: Record<EndpointKey, string[]> = {
 
 export function ExplorerPage() {
   const { token, notify } = useApp();
+  useDocumentTitle("API Explorer", "Komabox Admin");
   const [searchParams, setSearchParams] = useSearchParams();
 
   const endpoint = (searchParams.get("endpoint") as EndpointKey) || "browse";

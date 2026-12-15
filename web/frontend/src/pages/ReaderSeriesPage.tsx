@@ -8,6 +8,7 @@ import { SeriesDetailCard } from "../components/SeriesDetailCard";
 import { ReleaseFilesList } from "../components/TorrentGroupsList";
 import { useReaderAuth } from "../context/ReaderAuthContext";
 import { apiJSON, DEFAULT_PAGE_CACHE_TTL_MS, fetchHealthz } from "../lib/api";
+import { useDocumentTitle } from "../lib/documentTitle";
 import { buildReadPath } from "../lib/readerPaths";
 import { getReadingProgress } from "../lib/readingProgress";
 import type { ReleaseItem, ReleasesResponse, SeriesDetail } from "../types/api";
@@ -26,6 +27,7 @@ export function ReaderSeriesPage() {
   const showAll = view === "all" || view === "web";
 
   const [detail, setDetail] = useState<SeriesDetail | null>(null);
+  useDocumentTitle(detail?.title || "");
   const [releases, setReleases] = useState<ReleaseItem[]>([]);
   const [loadingDetail, setLoadingDetail] = useState(true);
   const [loadingReleases, setLoadingReleases] = useState(true);
@@ -133,13 +135,6 @@ export function ReaderSeriesPage() {
     }, 3000);
     return () => window.clearInterval(id);
   }, [hasDownloading, fetchReleases]);
-
-  useEffect(() => {
-    document.title = detail?.title ? `${detail.title} · Komabox` : "Komabox";
-    return () => {
-      document.title = "Komabox";
-    };
-  }, [detail?.title]);
 
   const toggleShowAll = () => {
     const next = new URLSearchParams(searchParams);

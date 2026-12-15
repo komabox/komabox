@@ -7,11 +7,13 @@ import { ChevronLeft, ChevronRight, Search, Terminal } from "lucide-react";
 import { useApp } from "../context/AppContext";
 import { SeriesCard } from "../components/SeriesCard";
 import { apiJSON, DEFAULT_PAGE_CACHE_TTL_MS, fetchHealthz, peekCachedJSON } from "../lib/api";
+import { useDocumentTitle } from "../lib/documentTitle";
 import { ANILIST_LOGO_URL, fmtCatalogSource, fmtCategory, fmtDate } from "../lib/format";
 import type { BrowseResult, HealthzResponse } from "../types/api";
 
 export function BrowsePage() {
   const { notify } = useApp();
+  useDocumentTitle("Browse & Search", "Komabox Admin");
   const location = useLocation();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();

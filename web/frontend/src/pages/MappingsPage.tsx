@@ -7,12 +7,14 @@ import { ChevronLeft, ChevronRight, Search } from "lucide-react";
 import { useApp } from "../context/AppContext";
 import { fmtSeriesStatus } from "../lib/format";
 import { apiJSON } from "../lib/api";
+import { useDocumentTitle } from "../lib/documentTitle";
 import type { AniListResult, MappingItem, MappingsResponse } from "../types/api";
 
 const PAGE_SIZE = 50;
 
 export function MappingsPage() {
   const { notify, confirm } = useApp();
+  useDocumentTitle("Catalog & Mappings", "Komabox Admin");
   const [searchParams] = useSearchParams();
 
   const [normTitle, setNormTitle] = useState(searchParams.get("norm") || "");

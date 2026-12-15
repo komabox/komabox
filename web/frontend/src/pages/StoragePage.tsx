@@ -6,6 +6,7 @@ import { Link } from "react-router-dom";
 import { RefreshCw, Search, Settings, Trash2 } from "lucide-react";
 import { useApp } from "../context/AppContext";
 import { apiJSON } from "../lib/api";
+import { useDocumentTitle } from "../lib/documentTitle";
 import { fmtBytes } from "../lib/format";
 import type { StorageAnalysis, StorageCleanupResult, StorageIssue, StorageIssueKind } from "../types/api";
 
@@ -25,6 +26,7 @@ const issueKindClass: Record<StorageIssueKind, string> = {
 
 export function StoragePage() {
   const { overview, refreshOverview, notify, confirm } = useApp();
+  useDocumentTitle("Storage & Cache", "Komabox Admin");
   const [scanning, setScanning] = useState(false);
   const [purgingScope, setPurgingScope] = useState<string | null>(null);
   const [analyzing, setAnalyzing] = useState(false);

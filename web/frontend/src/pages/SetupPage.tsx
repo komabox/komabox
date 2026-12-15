@@ -30,6 +30,7 @@ import {
 } from "../components/UntestedProviderDialog";
 import { useApp } from "../context/AppContext";
 import { apiJSON } from "../lib/api";
+import { useDocumentTitle } from "../lib/documentTitle";
 import { copyToClipboard } from "../lib/clipboard";
 import { formatRepoLabel, getRepoDirectAdd } from "../lib/repos";
 import {
@@ -62,6 +63,7 @@ const STEPS = [
 export function SetupPage() {
   const { overview, authRequired, authRevision, openTokenModal, refreshOverview, notify } = useApp();
   const navigate = useNavigate();
+  useDocumentTitle("Setup", "Komabox Admin");
 
   const [step, setStep] = useState(0);
   const [loading, setLoading] = useState(true);

@@ -25,11 +25,13 @@ import {
 } from "../components/UntestedProviderDialog";
 import { useApp } from "../context/AppContext";
 import { apiJSON } from "../lib/api";
+import { useDocumentTitle } from "../lib/documentTitle";
 import { SETTINGS_COPY } from "../lib/settingsCopy";
 import type { AdminSettings, DebridServiceView, ServicesResponse, ServiceTestResult } from "../types/api";
 
 export function ServicesPage() {
   const { refreshOverview, notify, confirm } = useApp();
+  useDocumentTitle("Services", "Komabox Admin");
   const [services, setServices] = useState<DebridServiceView[]>([]);
   const [defaultUncachedPolicy, setDefaultUncachedPolicy] = useState<string>("p2p");
   const [deleteUncachedProbe, setDeleteUncachedProbe] = useState<boolean>(true);

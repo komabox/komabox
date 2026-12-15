@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { useApp } from "../context/AppContext";
 import { apiJSON } from "../lib/api";
+import { useDocumentTitle } from "../lib/documentTitle";
 import { fmtBytes, fmtDate, fmtProviderName, fmtRate, fmtTransferState } from "../lib/format";
 import type { DebridTorrent, DownloadsResponse, P2PDownload } from "../types/api";
 
@@ -43,6 +44,7 @@ function effectiveTransfer(t: P2PDownload) {
 
 export function DownloadsPage() {
   const { notify, confirm, refreshOverview } = useApp();
+  useDocumentTitle("Downloads & Queue", "Komabox Admin");
   const [data, setData] = useState<DownloadsResponse>({ p2p: [], debrid: [] });
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);

@@ -8,6 +8,7 @@ import { ReaderProgressCard } from "../components/ReaderProgressCard";
 import { ReaderSeriesCard } from "../components/ReaderSeriesCard";
 import { useReaderAuth } from "../context/ReaderAuthContext";
 import { apiJSON, DEFAULT_PAGE_CACHE_TTL_MS, fetchHealthz } from "../lib/api";
+import { useDocumentTitle } from "../lib/documentTitle";
 import { fmtCategory } from "../lib/format";
 import { listReadingProgress } from "../lib/readingProgress";
 import type { BrowseResult, HealthzResponse } from "../types/api";
@@ -18,6 +19,7 @@ export function ReaderBrowsePage() {
 
   const view = searchParams.get("view") || "";
   const isContinue = view === "continue";
+  useDocumentTitle(isContinue ? "Continue Reading" : "Browse & Search");
   const q = searchParams.get("q") || "";
   const category = searchParams.get("category") || "";
   const sort = searchParams.get("sort") || "";

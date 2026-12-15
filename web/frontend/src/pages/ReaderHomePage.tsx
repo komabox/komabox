@@ -8,6 +8,7 @@ import { ReaderProgressCard } from "../components/ReaderProgressCard";
 import { ReaderSeriesCard } from "../components/ReaderSeriesCard";
 import { useReaderAuth } from "../context/ReaderAuthContext";
 import { apiJSON, DEFAULT_PAGE_CACHE_TTL_MS } from "../lib/api";
+import { useDocumentTitle } from "../lib/documentTitle";
 import { listReadingProgress } from "../lib/readingProgress";
 import type { BrowseResult } from "../types/api";
 
@@ -115,6 +116,7 @@ function CatalogSection({
 export function ReaderHomePage() {
   const { accessToken } = useReaderAuth();
   const [continueEntries] = useState(() => listReadingProgress());
+  useDocumentTitle("Home");
 
   return (
     <div className="space-y-8">

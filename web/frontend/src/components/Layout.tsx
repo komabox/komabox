@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import { useApp } from "../context/AppContext";
 import { fetchHealthz } from "../lib/api";
+import { useDocumentTitle } from "../lib/documentTitle";
 import { fmtDuration, fmtProviderName } from "../lib/format";
 
 const navItems = [
@@ -42,6 +43,30 @@ const navLinkClass = ({ isActive }: { isActive: boolean }) =>
       ? "border-brand-500/40 bg-brand-500/15 font-semibold text-white"
       : "border-transparent text-neutral-400 hover:bg-neutral-800/70 hover:text-neutral-100"
   }`;
+
+function AdminDisabledScreen() {
+  useDocumentTitle("Disabled", "Komabox Admin");
+  return (
+    <div className="flex min-h-screen items-center justify-center bg-neutral-950 p-4 text-neutral-100">
+      <div className="w-full max-w-md space-y-3 rounded-xl border border-neutral-800 bg-neutral-900/90 p-6 shadow-2xl">
+        <div className="flex items-center gap-3">
+          <img src="/favicon.svg" alt="Komabox" className="h-8 w-8 shrink-0" />
+          <div>
+            <h1 className="text-base font-semibold text-neutral-100">Admin Dashboard Disabled</h1>
+            <p className="text-xs text-neutral-400">Running in headless .env mode</p>
+          </div>
+        </div>
+        <p className="text-xs leading-relaxed text-neutral-300">
+          The Web Admin Dashboard and <code className="text-brand-300">/admin/api/*</code> are
+          disabled because <code className="text-brand-300">KOMABOX_ADMIN_KEY</code> is blank.
+          You can configure all settings directly in <code className="text-brand-300">.env</code>,
+          or set <code className="text-brand-300">KOMABOX_ADMIN_KEY</code> and restart Komabox
+          to enable the dashboard.
+        </p>
+      </div>
+    </div>
+  );
+}
 
 export function Layout() {
   const { overview, overviewUpdatedAt, overviewError, authRequired, adminDisabled, authRevision, openTokenModal } = useApp();
@@ -203,26 +228,7 @@ export function Layout() {
   );
 
   if (adminDisabled) {
-    return (
-      <div className="flex min-h-screen items-center justify-center bg-neutral-950 p-4 text-neutral-100">
-        <div className="w-full max-w-md space-y-3 rounded-xl border border-neutral-800 bg-neutral-900/90 p-6 shadow-2xl">
-          <div className="flex items-center gap-3">
-            <img src="/favicon.svg" alt="Komabox" className="h-8 w-8 shrink-0" />
-            <div>
-              <h1 className="text-base font-semibold text-neutral-100">Admin Dashboard Disabled</h1>
-              <p className="text-xs text-neutral-400">Running in headless .env mode</p>
-            </div>
-          </div>
-          <p className="text-xs leading-relaxed text-neutral-300">
-            The Web Admin Dashboard and <code className="text-brand-300">/admin/api/*</code> are
-            disabled because <code className="text-brand-300">KOMABOX_ADMIN_KEY</code> is blank.
-            You can configure all settings directly in <code className="text-brand-300">.env</code>,
-            or set <code className="text-brand-300">KOMABOX_ADMIN_KEY</code> and restart Komabox
-            to enable the dashboard.
-          </p>
-        </div>
-      </div>
-    );
+    return <AdminDisabledScreen />;
   }
 
   if (overview && overview.setupCompleted === false && !isReaderRoute && !isSeriesRoute) {

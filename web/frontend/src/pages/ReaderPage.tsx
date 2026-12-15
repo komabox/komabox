@@ -7,6 +7,7 @@ import { ArrowLeft, Files, Terminal } from "lucide-react";
 import { Reader } from "komabox-reader";
 import type { ChapterRef, ReaderHostActionEvent } from "komabox-reader";
 import { useApp } from "../context/AppContext";
+import { formatReaderTitle, useDocumentTitle } from "../lib/documentTitle";
 import {
   READER_MESSAGES,
   useReaderExperience,
@@ -42,6 +43,7 @@ export function ReaderPage() {
   });
   const { seriesId, seriesTitle, chapterLabel, labelReady, source, initialPage, recordPage } =
     experience;
+  useDocumentTitle(formatReaderTitle(seriesTitle, chapterLabel), "Komabox Admin");
 
   const updatePageParam = useCallback(
     (page: number) => {

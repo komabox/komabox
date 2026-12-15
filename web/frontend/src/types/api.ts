@@ -294,6 +294,28 @@ export interface LibrarySeries {
   torrents: LibraryTorrent[];
 }
 
+export interface ReleaseUnit {
+  releaseKey: string;
+  path: string;
+  kind: "archive" | "folder" | string;
+  fileIndex: number;
+  pageCount?: number;
+  size: number;
+  volume: string;
+  chapter: string;
+  parsedVolume: string;
+  parsedChapter: string;
+  volumeOverride: string;
+  chapterOverride: string;
+  volumeOverrideSet: boolean;
+  chapterOverrideSet: boolean;
+}
+
+export interface ReleaseUnitsResponse {
+  infoHash: string;
+  units: ReleaseUnit[];
+}
+
 export interface LibraryResponse {
   items: LibrarySeries[];
   total: number;

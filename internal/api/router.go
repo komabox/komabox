@@ -135,6 +135,8 @@ func NewRouterWithDeps(deps Dependencies) http.Handler {
 	mux.HandleFunc("PUT /admin/api/library/series", s.withAdminAuth(s.handleAdminLibraryUpdateSeries))
 	mux.HandleFunc("DELETE /admin/api/library/series/mapping", s.withAdminAuth(s.handleAdminLibraryResetMapping))
 	mux.HandleFunc("PUT /admin/api/library/torrents/{infoHash}/category", s.withAdminAuth(s.handleAdminLibraryUpdateTorrentCategory))
+	mux.HandleFunc("GET /admin/api/library/torrents/{infoHash}/releases", s.withAdminAuth(s.handleAdminLibraryListReleases))
+	mux.HandleFunc("PUT /admin/api/library/torrents/{infoHash}/releases", s.withAdminAuth(s.handleAdminLibraryUpdateRelease))
 	mux.HandleFunc("GET /admin/api/anilist/search", s.withAdminAuth(s.handleAdminAniListSearch))
 	mux.HandleFunc("GET /admin/api/settings", s.withAdminAuth(s.handleAdminGetSettings))
 	mux.HandleFunc("PUT /admin/api/settings", s.withAdminAuth(s.handleAdminUpdateSettings))

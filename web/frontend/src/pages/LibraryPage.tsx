@@ -188,7 +188,7 @@ export function LibraryPage() {
         <div>
           <h2 className="text-xl font-bold text-neutral-100">Library</h2>
           <p className="text-xs text-neutral-400">
-            Organize local series, AniList matches, and torrent categories
+            Organize local series, AniList matches, torrent categories, and release numbering
           </p>
         </div>
         <button

@@ -5,6 +5,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 	"time"
@@ -210,6 +211,50 @@ func (s *Server) handleAdminLibraryResetMapping(w http.ResponseWriter, r *http.R
 	}
 	adminLogger.InfoContext(r.Context(), "admin reset library series mapping", "keys", len(keys))
 	writeJSON(w, http.StatusOK, map[string]string{"status": "reset"})
+}
+
+func (s *Server) handleAdminLibraryListReleases(w http.ResponseWriter, r *http.Request) {
+	if s.catalog == nil {
+		writeError(w, http.StatusServiceUnavailable, "catalog service unavailable")
+		return
+	}
+	hash := strings.ToLower(strings.TrimSpace(r.PathValue("infoHash")))
+	units, err := s.catalog.ListReleaseUnits(r.Context(), hash)
+	if err != nil {
+		if errors.Is(err, catalog.ErrTorrentNotFound) {
+			writeError(w, http.StatusNotFound, err.Error())
+			return
+		}
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, catalog.ReleaseUnitsResponse{InfoHash: hash, Units: units})
+}
+
+func (s *Server) handleAdminLibraryUpdateRelease(w http.ResponseWriter, r *http.Request) {
+	if s.catalog == nil {
+		writeError(w, http.StatusServiceUnavailable, "catalog service unavailable")
+		return
+	}
+	var body struct {
+		ReleaseKey string  `json:"releaseKey"`
+		Volume     *string `json:"volume"`
+		Chapter    *string `json:"chapter"`
+	}
+	if err := decodeJSONBody(w, r, &body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json body")
+		return
+	}
+	hash := strings.ToLower(strings.TrimSpace(r.PathValue("infoHash")))
+	if err := s.catalog.UpdateReleaseUnitOverride(r.Context(), hash, body.ReleaseKey, body.Volume, body.Chapter); err != nil {
+		if errors.Is(err, catalog.ErrTorrentNotFound) {
+			writeError(w, http.StatusNotFound, err.Error())
+			return
+		}
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "saved"})
 }
 
 func (s *Server) handleAdminLibraryUpdateTorrentCategory(w http.ResponseWriter, r *http.Request) {

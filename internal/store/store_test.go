@@ -838,6 +838,66 @@ func TestTitleMappingDisplayTitlePersistence(t *testing.T) {
 	}
 }
 
+func TestReleaseOverridesSurviveTorrentFileReplacement(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "release-overrides.db"))
+	if err != nil {
+		t.Fatalf("Open failed: %v", err)
+	}
+	defer s.Close()
+
+	ctx := context.Background()
+	hash := "3131313131313131313131313131313131313131"
+	if err := s.UpsertTorrents(ctx, []TorrentRecord{{
+		InfoHash: hash,
+		Title:    "[GroupA] Sample Series v01 (CBZ)",
+		Category: "3_1",
+	}}); err != nil {
+		t.Fatalf("UpsertTorrents failed: %v", err)
+	}
+	files := []TorrentFileRecord{{
+		InfoHash:     hash,
+		FileIndex:    0,
+		Path:         "Sample Series v01.cbz",
+		Size:         100,
+		ParsedVolume: "1",
+		IsArchive:    true,
+	}}
+	if err := s.ReplaceTorrentFiles(ctx, hash, files); err != nil {
+		t.Fatalf("ReplaceTorrentFiles failed: %v", err)
+	}
+	if err := s.UpsertReleaseOverride(ctx, ReleaseOverrideRecord{
+		InfoHash:        hash,
+		ReleaseKey:      "file:0",
+		VolumeOverride:  "2",
+		ChapterOverride: "5.5",
+		VolumeSet:       true,
+		ChapterSet:      true,
+		UpdatedAt:       123,
+	}); err != nil {
+		t.Fatalf("UpsertReleaseOverride failed: %v", err)
+	}
+
+	// Reinspection replaces parser-derived rows; explicit overrides must remain.
+	if err := s.ReplaceTorrentFiles(ctx, hash, files); err != nil {
+		t.Fatalf("ReplaceTorrentFiles second failed: %v", err)
+	}
+	overrides, err := s.ListReleaseOverrides(ctx, hash)
+	if err != nil {
+		t.Fatalf("ListReleaseOverrides failed: %v", err)
+	}
+	got, ok := overrides["file:0"]
+	if !ok || got.VolumeOverride != "2" || got.ChapterOverride != "5.5" || !got.VolumeSet || !got.ChapterSet || got.UpdatedAt != 123 {
+		t.Fatalf("unexpected release override: %+v", overrides)
+	}
+	if err := s.DeleteReleaseOverride(ctx, hash, "file:0"); err != nil {
+		t.Fatalf("DeleteReleaseOverride failed: %v", err)
+	}
+	overrides, err = s.ListReleaseOverrides(ctx, hash)
+	if err != nil || len(overrides) != 0 {
+		t.Fatalf("expected deleted override, got %+v err=%v", overrides, err)
+	}
+}
+
 func TestGetManualMappingForAniListAndCategoryUpdate(t *testing.T) {
 	s, err := Open(filepath.Join(t.TempDir(), "manual-mapping.db"))
 	if err != nil {

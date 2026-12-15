@@ -3,12 +3,13 @@
 
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { Pencil, Pin, PinOff, Trash2 } from "lucide-react";
+import { ChevronDown, Pencil, Pin, PinOff, Trash2 } from "lucide-react";
 import { useApp } from "../context/AppContext";
 import { apiJSON } from "../lib/api";
-import { fmtBytes, fmtTorrentTransferState, isPartialTransfer } from "../lib/format";
+import { ANILIST_LOGO_URL, fmtBytes, fmtTorrentTransferState, isPartialTransfer } from "../lib/format";
 import type { LibrarySeries, LibraryTorrent } from "../types/api";
 import { LibrarySeriesEditor } from "./LibrarySeriesEditor";
+import { LibraryTorrentReleases } from "./LibraryTorrentReleases";
 import { SeriesCover } from "./SeriesCover";
 
 export interface LibrarySeriesCardProps {
@@ -27,6 +28,7 @@ export function LibrarySeriesCard({ series, onChanged }: LibrarySeriesCardProps)
   const { notify, confirm, refreshOverview } = useApp();
   const [editing, setEditing] = useState(false);
   const [busyHash, setBusyHash] = useState<string | null>(null);
+  const [expandedHash, setExpandedHash] = useState<string | null>(null);
 
   const saveCategory = async (t: LibraryTorrent, category: string) => {
     setBusyHash(t.infoHash);
@@ -126,9 +128,10 @@ export function LibrarySeriesCard({ series, onChanged }: LibrarySeriesCardProps)
                   href={`https://anilist.co/manga/${series.anilistId}`}
                   target="_blank"
                   rel="noreferrer"
-                  className="rounded-full border border-[#02A9FF]/30 bg-[#152232] px-2.5 py-0.5 text-[11px] text-sky-300 hover:border-[#02A9FF]/60"
+                  className="inline-flex items-center gap-1 rounded-full border border-[#02A9FF]/30 bg-[#152232] px-2.5 py-0.5 text-[11px] text-sky-300 hover:border-[#02A9FF]/60"
                 >
-                  AniList #{series.anilistId}
+                  <img src={ANILIST_LOGO_URL} alt="AniList" className="h-3 w-3" />
+                  #{series.anilistId}
                 </a>
               ) : (
                 <span className="rounded-full bg-amber-500/20 px-2.5 py-0.5 text-[11px] text-amber-300">
@@ -143,7 +146,7 @@ export function LibrarySeriesCard({ series, onChanged }: LibrarySeriesCardProps)
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center justify-end gap-2 sm:justify-start">
             <button
               type="button"
               onClick={() => setEditing((v) => !v)}
@@ -187,81 +190,116 @@ export function LibrarySeriesCard({ series, onChanged }: LibrarySeriesCardProps)
                 return (
                   <div
                     key={t.infoHash}
-                    className="flex flex-col gap-2 px-3 py-2.5 sm:flex-row sm:items-center sm:justify-between"
+                    onClick={() =>
+                      setExpandedHash((prev) => (prev === t.infoHash ? null : t.infoHash))
+                    }
+                    className="cursor-pointer px-3 py-2.5"
                   >
-                    <div className="min-w-0 flex-1">
-                      <div className="break-words text-xs font-medium text-neutral-100">
-                        {t.title}
+                    <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                      <div className="min-w-0 flex-1">
+                        <div className="break-words text-xs font-medium text-neutral-100">
+                          {t.title}
+                        </div>
+                        <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-neutral-400">
+                          {t.external && (
+                            <span className="rounded-full bg-brand-500/20 px-1.5 py-0.5 text-brand-300">
+                              Adopted
+                            </span>
+                          )}
+                          {t.pinned && (
+                            <span className="rounded-full bg-emerald-500/20 px-1.5 py-0.5 text-emerald-300">
+                              Pinned
+                            </span>
+                          )}
+                          <span
+                            className={`rounded-full px-1.5 py-0.5 ${
+                              t.missing
+                                ? "bg-red-500/20 text-red-300"
+                                : partial
+                                  ? "bg-amber-500/20 text-amber-300"
+                                  : "bg-neutral-800 text-neutral-300"
+                            }`}
+                          >
+                            {fmtTorrentTransferState(t.state, t.missing, t.bytesDone, t.size)}
+                          </span>
+                          <span>
+                            {partial
+                              ? `${fmtBytes(t.bytesDone)} / ${fmtBytes(t.size)}`
+                              : fmtBytes(t.size)}
+                          </span>
+                        </div>
                       </div>
-                      <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-neutral-400">
-                        {t.external && (
-                          <span className="rounded-full bg-brand-500/20 px-1.5 py-0.5 text-brand-300">
-                            Adopted
-                          </span>
-                        )}
-                        {t.pinned && (
-                          <span className="rounded-full bg-emerald-500/20 px-1.5 py-0.5 text-emerald-300">
-                            Pinned
-                          </span>
-                        )}
-                        <span
-                          className={`rounded-full px-1.5 py-0.5 ${
-                            t.missing
-                              ? "bg-red-500/20 text-red-300"
-                              : partial
-                                ? "bg-amber-500/20 text-amber-300"
-                                : "bg-neutral-800 text-neutral-300"
-                          }`}
+
+                      <div
+                        onClick={(e) => e.stopPropagation()}
+                        className="flex flex-wrap items-center gap-1.5 sm:shrink-0 sm:justify-end"
+                      >
+                        <select
+                          value={t.category || ""}
+                          disabled={isBusy}
+                          onChange={(e) => void saveCategory(t, e.target.value)}
+                          aria-label={`Category for ${t.title}`}
+                          className="rounded-md border border-neutral-700 bg-neutral-900 px-2 py-1 text-xs text-neutral-200 outline-none focus:border-brand-500 disabled:opacity-50"
                         >
-                          {fmtTorrentTransferState(t.state, t.missing, t.bytesDone, t.size)}
-                        </span>
-                        <span>
-                          {partial
-                            ? `${fmtBytes(t.bytesDone)} / ${fmtBytes(t.size)}`
-                            : fmtBytes(t.size)}
-                        </span>
+                          {CATEGORY_OPTIONS.map((opt) => (
+                            <option key={opt.value} value={opt.value} className="bg-neutral-900">
+                              {opt.label}
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => void togglePin(t)}
+                          className="inline-flex items-center gap-1 rounded-md border border-neutral-700 bg-neutral-800 px-2 py-1 text-xs text-neutral-200 hover:border-neutral-500 disabled:opacity-50"
+                        >
+                          {t.pinned ? (
+                            <>
+                              <PinOff className="h-3 w-3" /> Unpin
+                            </>
+                          ) : (
+                            <>
+                              <Pin className="h-3 w-3" /> Pin
+                            </>
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => void removeTorrent(t)}
+                          className="inline-flex items-center gap-1 rounded-md border border-red-500/40 bg-red-500/15 px-2 py-1 text-xs text-red-300 hover:bg-red-500/25 disabled:opacity-50"
+                        >
+                          <Trash2 className="h-3 w-3" /> Delete
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedHash((prev) => (prev === t.infoHash ? null : t.infoHash))
+                          }
+                          aria-expanded={expandedHash === t.infoHash}
+                          aria-label={
+                            expandedHash === t.infoHash ? "Hide releases" : "Show releases"
+                          }
+                          title={expandedHash === t.infoHash ? "Hide releases" : "Show releases"}
+                          className="ml-auto inline-flex items-center justify-center rounded p-1 text-neutral-400 hover:text-neutral-100 sm:ml-0"
+                        >
+                          <ChevronDown
+                            className={`h-3.5 w-3.5 transition-transform duration-200 ${
+                              expandedHash === t.infoHash ? "rotate-180" : ""
+                            }`}
+                          />
+                        </button>
                       </div>
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-1.5 sm:shrink-0 sm:justify-end">
-                      <select
-                        value={t.category || ""}
-                        disabled={isBusy}
-                        onChange={(e) => void saveCategory(t, e.target.value)}
-                        aria-label={`Category for ${t.title}`}
-                        className="rounded-md border border-neutral-700 bg-neutral-900 px-2 py-1 text-xs text-neutral-200 outline-none focus:border-brand-500 disabled:opacity-50"
+                    {expandedHash === t.infoHash && (
+                      <div
+                        onClick={(e) => e.stopPropagation()}
+                        className="mt-2.5 border-t border-neutral-800/80 pt-2.5"
                       >
-                        {CATEGORY_OPTIONS.map((opt) => (
-                          <option key={opt.value} value={opt.value} className="bg-neutral-900">
-                            {opt.label}
-                          </option>
-                        ))}
-                      </select>
-                      <button
-                        type="button"
-                        disabled={isBusy}
-                        onClick={() => void togglePin(t)}
-                        className="inline-flex items-center gap-1 rounded-md border border-neutral-700 bg-neutral-800 px-2 py-1 text-xs text-neutral-200 hover:border-neutral-500 disabled:opacity-50"
-                      >
-                        {t.pinned ? (
-                          <>
-                            <PinOff className="h-3 w-3" /> Unpin
-                          </>
-                        ) : (
-                          <>
-                            <Pin className="h-3 w-3" /> Pin
-                          </>
-                        )}
-                      </button>
-                      <button
-                        type="button"
-                        disabled={isBusy}
-                        onClick={() => void removeTorrent(t)}
-                        className="inline-flex items-center gap-1 rounded-md border border-red-500/40 bg-red-500/15 px-2 py-1 text-xs text-red-300 hover:bg-red-500/25 disabled:opacity-50"
-                      >
-                        <Trash2 className="h-3 w-3" /> Delete
-                      </button>
-                    </div>
+                        <LibraryTorrentReleases infoHash={t.infoHash} />
+                      </div>
+                    )}
                   </div>
                 );
               })}

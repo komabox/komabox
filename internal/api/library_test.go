@@ -48,11 +48,11 @@ func TestAdminLibraryListEditAndReset(t *testing.T) {
 		t.Fatalf("UpsertTorrents failed: %v", err)
 	}
 	if err := st.UpsertP2PTorrent(ctx, store.P2PTorrentRecord{
-		InfoHash:    h1,
-		State:       "completed",
-		External:    true,
-		Pinned:      true,
-		BytesDone:   100,
+		InfoHash:     h1,
+		State:        "completed",
+		External:     true,
+		Pinned:       true,
+		BytesDone:    100,
 		LastAccessed: 100,
 	}); err != nil {
 		t.Fatalf("UpsertP2PTorrent failed: %v", err)
@@ -121,6 +121,82 @@ func TestAdminLibraryListEditAndReset(t *testing.T) {
 	}
 	if gone, err := st.GetTitleMapping(ctx, "unmatched indie story"); err != nil || gone != nil {
 		t.Fatalf("expected mapping deleted, got %+v err=%v", gone, err)
+	}
+}
+
+func TestAdminLibraryReleaseOverrides(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "library-api-releases.db"))
+	if err != nil {
+		t.Fatalf("Open store failed: %v", err)
+	}
+	defer st.Close()
+
+	ctx := context.Background()
+	h1 := "6161616161616161616161616161616161616161"
+	if err := st.UpsertTorrents(ctx, []store.TorrentRecord{{
+		InfoHash: h1,
+		Title:    "[GroupA] Sample Series v01 (CBZ)",
+		Category: "3_1",
+	}}); err != nil {
+		t.Fatalf("UpsertTorrents failed: %v", err)
+	}
+	if err := st.ReplaceTorrentFiles(ctx, h1, []store.TorrentFileRecord{{
+		InfoHash:     h1,
+		FileIndex:    0,
+		Path:         "Sample Series v01.cbz",
+		Size:         100,
+		ParsedVolume: "1",
+		IsArchive:    true,
+	}}); err != nil {
+		t.Fatalf("ReplaceTorrentFiles failed: %v", err)
+	}
+	router := newLibraryTestRouter(t, st)
+
+	getReq := httptest.NewRequest(http.MethodGet, "/admin/api/library/torrents/"+h1+"/releases", nil)
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, getReq)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 listing releases, got %d body=%s", rec.Code, rec.Body.String())
+	}
+	var list catalog.ReleaseUnitsResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil {
+		t.Fatalf("unmarshal release units: %v", err)
+	}
+	if len(list.Units) != 1 || list.Units[0].ReleaseKey != "file:0" || list.Units[0].Volume != "1" {
+		t.Fatalf("unexpected release units: %+v", list)
+	}
+
+	putReq := httptest.NewRequest(http.MethodPut, "/admin/api/library/torrents/"+h1+"/releases", bytes.NewBufferString(`{"releaseKey":"file:0","volume":"12","chapter":null}`))
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, putReq)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 updating release, got %d body=%s", rec.Code, rec.Body.String())
+	}
+
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, getReq)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 relisting releases, got %d body=%s", rec.Code, rec.Body.String())
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil {
+		t.Fatalf("unmarshal release units after update: %v", err)
+	}
+	if list.Units[0].VolumeOverride != "12" || !list.Units[0].VolumeOverrideSet || list.Units[0].Volume != "12" || list.Units[0].ChapterOverrideSet {
+		t.Fatalf("expected updated override, got %+v", list.Units[0])
+	}
+
+	badReq := httptest.NewRequest(http.MethodPut, "/admin/api/library/torrents/"+h1+"/releases", bytes.NewBufferString(`{"releaseKey":"file:0","volume":"bad","chapter":""}`))
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, badReq)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid volume, got %d body=%s", rec.Code, rec.Body.String())
+	}
+
+	missingReq := httptest.NewRequest(http.MethodGet, "/admin/api/library/torrents/ffffffffffffffffffffffffffffffffffffffff/releases", nil)
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, missingReq)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 for unknown torrent, got %d body=%s", rec.Code, rec.Body.String())
 	}
 }
 

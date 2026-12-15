@@ -48,6 +48,17 @@ type TorrentFileRecord struct {
 	IsArchive        bool   `json:"isArchive"`
 }
 
+// ReleaseOverrideRecord stores explicit volume/chapter overrides for one release unit.
+type ReleaseOverrideRecord struct {
+	InfoHash        string `json:"infoHash"`
+	ReleaseKey      string `json:"releaseKey"`
+	VolumeOverride  string `json:"volumeOverride"`
+	ChapterOverride string `json:"chapterOverride"`
+	VolumeSet       bool   `json:"volumeSet"`
+	ChapterSet      bool   `json:"chapterSet"`
+	UpdatedAt       int64  `json:"updatedAt"`
+}
+
 // NyaaQueryCache stores cached Nyaa search/browse page results.
 type NyaaQueryCache struct {
 	CacheKey  string  `json:"cacheKey"`
@@ -239,6 +250,18 @@ CREATE TABLE IF NOT EXISTS torrent_files (
 	FOREIGN KEY (info_hash) REFERENCES torrents(info_hash) ON DELETE CASCADE
 );
 
+CREATE TABLE IF NOT EXISTS release_overrides (
+	info_hash TEXT NOT NULL,
+	release_key TEXT NOT NULL,
+	volume_override TEXT NOT NULL DEFAULT '',
+	chapter_override TEXT NOT NULL DEFAULT '',
+	volume_set INTEGER NOT NULL DEFAULT 0,
+	chapter_set INTEGER NOT NULL DEFAULT 0,
+	updated_at INTEGER NOT NULL DEFAULT 0,
+	PRIMARY KEY (info_hash, release_key),
+	FOREIGN KEY (info_hash) REFERENCES torrents(info_hash) ON DELETE CASCADE
+);
+
 CREATE TABLE IF NOT EXISTS nyaa_query_cache (
 	cache_key TEXT PRIMARY KEY,
 	nyaa_ids_json TEXT NOT NULL DEFAULT '[]',
@@ -339,6 +362,18 @@ CREATE TABLE IF NOT EXISTS series_discovery (
 		{"display_title", `ALTER TABLE title_mappings ADD COLUMN display_title TEXT NOT NULL DEFAULT ''`},
 	}); err != nil {
 		return fmt.Errorf("migrate title_mappings columns: %w", err)
+	}
+	if err := s.ensureTableColumns("release_overrides", []columnMigration{
+		{"volume_set", `ALTER TABLE release_overrides ADD COLUMN volume_set INTEGER NOT NULL DEFAULT 0`},
+		{"chapter_set", `ALTER TABLE release_overrides ADD COLUMN chapter_set INTEGER NOT NULL DEFAULT 0`},
+	}); err != nil {
+		return fmt.Errorf("migrate release_overrides columns: %w", err)
+	}
+	if _, err := s.db.Exec(`UPDATE release_overrides SET volume_set = 1 WHERE volume_set = 0 AND volume_override != ''`); err != nil {
+		return fmt.Errorf("backfill release_overrides volume_set: %w", err)
+	}
+	if _, err := s.db.Exec(`UPDATE release_overrides SET chapter_set = 1 WHERE chapter_set = 0 AND chapter_override != ''`); err != nil {
+		return fmt.Errorf("backfill release_overrides chapter_set: %w", err)
 	}
 	if err := s.migrateDebridCacheTable(); err != nil {
 		return fmt.Errorf("migrate debrid_cache table: %w", err)
@@ -899,6 +934,79 @@ ORDER BY file_index ASC
 		out = append(out, rec)
 	}
 	return out, rows.Err()
+}
+
+// ListReleaseOverrides returns explicit volume/chapter overrides keyed by release unit for an infohash.
+func (s *Store) ListReleaseOverrides(ctx context.Context, infoHash string) (map[string]ReleaseOverrideRecord, error) {
+	hash := strings.ToLower(strings.TrimSpace(infoHash))
+	rows, err := s.db.QueryContext(ctx, `
+SELECT info_hash, release_key, volume_override, chapter_override, volume_set, chapter_set, updated_at
+FROM release_overrides
+WHERE info_hash = ?
+`, hash)
+	if err != nil {
+		return nil, fmt.Errorf("query release overrides: %w", err)
+	}
+	defer rows.Close()
+
+	out := make(map[string]ReleaseOverrideRecord)
+	for rows.Next() {
+		var rec ReleaseOverrideRecord
+		var volumeSet, chapterSet int
+		if err := rows.Scan(&rec.InfoHash, &rec.ReleaseKey, &rec.VolumeOverride, &rec.ChapterOverride, &volumeSet, &chapterSet, &rec.UpdatedAt); err != nil {
+			return nil, fmt.Errorf("scan release override: %w", err)
+		}
+		rec.VolumeSet = volumeSet != 0
+		rec.ChapterSet = chapterSet != 0
+		out[rec.ReleaseKey] = rec
+	}
+	return out, rows.Err()
+}
+
+// UpsertReleaseOverride stores an explicit volume/chapter override for one release unit.
+func (s *Store) UpsertReleaseOverride(ctx context.Context, rec ReleaseOverrideRecord) error {
+	hash := strings.ToLower(strings.TrimSpace(rec.InfoHash))
+	key := strings.TrimSpace(rec.ReleaseKey)
+	if hash == "" || key == "" {
+		return errors.New("infoHash and releaseKey are required")
+	}
+	if rec.UpdatedAt <= 0 {
+		rec.UpdatedAt = time.Now().UTC().Unix()
+	}
+	volumeSet, chapterSet := 0, 0
+	if rec.VolumeSet {
+		volumeSet = 1
+	}
+	if rec.ChapterSet {
+		chapterSet = 1
+	}
+	_, err := s.db.ExecContext(ctx, `
+INSERT INTO release_overrides (info_hash, release_key, volume_override, chapter_override, volume_set, chapter_set, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(info_hash, release_key) DO UPDATE SET
+	volume_override = excluded.volume_override,
+	chapter_override = excluded.chapter_override,
+	volume_set = excluded.volume_set,
+	chapter_set = excluded.chapter_set,
+	updated_at = excluded.updated_at
+`, hash, key, strings.TrimSpace(rec.VolumeOverride), strings.TrimSpace(rec.ChapterOverride), volumeSet, chapterSet, rec.UpdatedAt)
+	if err != nil {
+		return fmt.Errorf("upsert release override: %w", err)
+	}
+	return nil
+}
+
+// DeleteReleaseOverride clears an explicit override for one release unit.
+func (s *Store) DeleteReleaseOverride(ctx context.Context, infoHash, releaseKey string) error {
+	hash := strings.ToLower(strings.TrimSpace(infoHash))
+	key := strings.TrimSpace(releaseKey)
+	if hash == "" || key == "" {
+		return errors.New("infoHash and releaseKey are required")
+	}
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM release_overrides WHERE info_hash = ? AND release_key = ?`, hash, key); err != nil {
+		return fmt.Errorf("delete release override: %w", err)
+	}
+	return nil
 }
 
 // ListTorrentsByFileNormalizedSeries returns torrents that contain at least one file matching any normalized series key.

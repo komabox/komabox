@@ -16,7 +16,7 @@ Read manga directly from **[Nyaa](https://en.wikipedia.org/wiki/Nyaa_Torrents)**
 - Nyaa mirror indexing with series matching and grouping enriched with AniList metadata
 - Reads `.cbz`, `.zip`, `.cbr`, `.rar`, and loose image folders out of the box
 - Managed local storage with disk limits, automatic cleanup, pinning, and existing file adoption
-- Built-in web dashboard with a browser reader (built on the open-source [komabox-reader](https://github.com/komabox/reader) library) for downloads, storage, live logs, and runtime settings
+- Built-in web dashboard with a browser reader (built on the open-source [komabox-reader](https://github.com/komabox/reader) library) for downloads, library organization, storage, live logs, and runtime settings
 - Optional server-side page downscaling in web reader and client extension to save bandwidth
 
 ## Quick Start
@@ -117,8 +117,8 @@ Already have manga downloaded? Komabox can adopt it into its managed library so 
    - a `.torrent` file (Komabox reads its metainfo and verifies existing data), or
    - a folder (or single file) of `.cbz` / `.zip` / `.cbr` / `.rar` archives or loose images.
 2. Make sure the container user can read/write them (UID/GID `65532` by default; see the permissions note above).
-3. Open the Web Admin Dashboard → **Storage** and click **Rescan & Adopt**.
-4. The entries appear in the library as **pinned**, so they are never auto-evicted. Unpin one in **Storage** to make it an ordinary cache entry subject to the storage limit.
+3. Open the Web Admin Dashboard → **Library** and click **Rescan & Adopt**.
+4. The entries appear in the library as **pinned**, so they are never auto-evicted. Use **Library** to unpin, assign an AniList match, edit a fallback display title, or change the torrent category (adopted entries default to **Uncategorized**).
 
 Notes:
 - The `.torrent` file is optional. Place it next to its payload (same folder name as in the torrent) and Komabox will verify the data, seed it, and track the exact torrent. Without it, the files are adopted as a plain local entry that is only served, not verified or seeded.
@@ -173,7 +173,7 @@ Komabox creates `data/` and `torrents/` automatically. Then:
 
 1. If using the dashboard, open `http://localhost:4511` and enter your `KOMABOX_ADMIN_KEY`.
 2. Configure Debrid providers under **Services**, and the Nyaa mirror, storage limit, and seeding/P2P settings under **Settings & Extensions** (or define any of them directly in `.env`).
-3. Add existing files to `torrents/` and use **Storage → Rescan & Adopt** to register them, or start reading from Browse to download on demand.
+3. Add existing files to `torrents/` and use **Library → Rescan & Adopt** to register them, or start reading from Browse to download on demand.
 
 ### 4. Reset local state
 

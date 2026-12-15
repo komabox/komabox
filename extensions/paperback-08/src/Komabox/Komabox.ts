@@ -359,6 +359,7 @@ export class Komabox
     );
     const pageParams = [
       ...(policyParam ? [policyParam] : []),
+      ...(prefs.downscale ? ["downscale=1"] : []),
       ...(prefs.apiToken ? [`token=${encodeURIComponent(prefs.apiToken)}`] : []),
     ];
     const pageQS = pageParams.length > 0 ? `?${pageParams.join("&")}` : "";

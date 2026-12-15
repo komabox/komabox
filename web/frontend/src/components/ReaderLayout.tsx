@@ -3,8 +3,9 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, NavLink, Outlet, useNavigate } from "react-router-dom";
-import { KeyRound, MoreVertical, Search, Shield } from "lucide-react";
+import { Check, KeyRound, MoreVertical, Search, Shield } from "lucide-react";
 import { useReaderAuth } from "../context/ReaderAuthContext";
+import { useWebReaderDownscale } from "../lib/useWebReaderPrefs";
 
 const navLinkClass = ({ isActive }: { isActive: boolean }) =>
   `rounded-lg px-2 py-1.5 text-sm transition-colors sm:px-3 ${
@@ -15,6 +16,7 @@ const navLinkClass = ({ isActive }: { isActive: boolean }) =>
 
 export function ReaderLayout() {
   const { accessToken, openTokenGate, clearToken } = useReaderAuth();
+  const [downscale, setDownscale] = useWebReaderDownscale();
   const navigate = useNavigate();
   const [query, setQuery] = useState("");
   const [menuOpen, setMenuOpen] = useState(false);
@@ -88,6 +90,23 @@ export function ReaderLayout() {
             </button>
             {menuOpen && (
               <div className="absolute right-0 z-40 mt-2 w-48 rounded-lg border border-neutral-700 bg-neutral-900 p-1 shadow-xl">
+                <button
+                  type="button"
+                  onClick={() => setDownscale(!downscale)}
+                  aria-pressed={downscale}
+                  className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-xs text-neutral-200 hover:bg-neutral-800"
+                >
+                  <span
+                    className={`flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border ${
+                      downscale
+                        ? "border-brand-500 bg-brand-500/20 text-brand-200"
+                        : "border-neutral-600 bg-neutral-900 text-transparent"
+                    }`}
+                  >
+                    <Check className="h-3 w-3" />
+                  </span>
+                  Downscale images
+                </button>
                 <Link
                   to="/admin"
                   onClick={() => setMenuOpen(false)}

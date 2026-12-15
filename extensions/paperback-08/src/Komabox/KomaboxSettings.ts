@@ -15,6 +15,7 @@ export interface KomaboxPrefs {
   apiToken: string;
   category: string;
   uncachedPolicy: string;
+  downscale: boolean;
 }
 
 const CATEGORY_LABELS: Record<string, string> = {
@@ -40,7 +41,8 @@ export async function loadPrefs(
   const apiToken = (((await stateManager.retrieve("apiToken")) as string | undefined) ?? "").trim();
   const category = (((await stateManager.retrieve("category")) as string | undefined) ?? DEFAULT_CATEGORY).trim() || DEFAULT_CATEGORY;
   const uncachedPolicy = (((await stateManager.retrieve("uncachedPolicy")) as string | undefined) ?? DEFAULT_UNCACHED_POLICY).trim() || DEFAULT_UNCACHED_POLICY;
-  return { serverUrl, apiToken, category, uncachedPolicy };
+  const downscale = (await stateManager.retrieve("downscale")) === true;
+  return { serverUrl, apiToken, category, uncachedPolicy, downscale };
 }
 
 export function createSettingsSection(
@@ -101,6 +103,16 @@ export function createSettingsSection(
           },
         }),
         labelResolver: async (option: string) => UNCACHED_LABELS[option] ?? option,
+      }),
+      App.createDUISwitch({
+        id: "downscale",
+        label: "Downscale Images",
+        value: App.createDUIBinding({
+          get: async () => (await loadPrefs(stateManager)).downscale,
+          set: async (newValue: unknown) => {
+            await stateManager.store("downscale", newValue === true);
+          },
+        }),
       }),
     ],
   });

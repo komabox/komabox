@@ -6,6 +6,8 @@ import type { ChapterRef, ReaderChapter, ReaderSource } from "komabox-reader";
 import { createKomaboxSource } from "komabox-reader/komabox";
 import { apiJSON, DEFAULT_PAGE_CACHE_TTL_MS, notifyClientUnauthorized } from "./api";
 import { fmtReleaseChapterLabel } from "./format";
+import { useWebReaderDownscale } from "./useWebReaderPrefs";
+import { withDownscaleParam } from "./webReaderPrefs";
 import {
   findReadingProgressByRelease,
   saveReadingProgress,
@@ -112,6 +114,7 @@ export function useReaderExperience(opts: ReaderExperienceOptions): ReaderExperi
     accessTokenOnly = false,
   } = opts;
 
+  const [downscale] = useWebReaderDownscale();
   const [resolvedSeriesId, setResolvedSeriesId] = useState(seriesParam);
   const [chapterLabel, setChapterLabel] = useState(navState?.chapterLabel ?? "");
   const [labelReady, setLabelReady] = useState(Boolean(navState?.chapterLabel));
@@ -263,6 +266,8 @@ export function useReaderExperience(opts: ReaderExperienceOptions): ReaderExperi
     const refresh = baseSource.refreshChapter;
     return {
       ...baseSource,
+      resolvePageUrl: (page, chapter) =>
+        withDownscaleParam(baseSource.resolvePageUrl(page, chapter), downscale),
       loadChapter: async (request) => {
         const [chapter, releases] = await Promise.all([
           baseSource.loadChapter(request),
@@ -286,7 +291,7 @@ export function useReaderExperience(opts: ReaderExperienceOptions): ReaderExperi
         return releases.map(releaseToRef);
       },
     };
-  }, [baseSource, chapterLabel, loadReleases]);
+  }, [baseSource, chapterLabel, loadReleases, downscale]);
 
   const resolvedInitialPage = useMemo(() => {
     if (pageParam !== null) {

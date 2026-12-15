@@ -1,9 +1,19 @@
 // Copyright 2026 The Komabox Authors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { ArrowLeft, BookOpen, Download, Link2, Loader2, Search, Terminal } from "lucide-react";
+import {
+  ArrowLeft,
+  BookOpen,
+  Check,
+  Download,
+  Link2,
+  Loader2,
+  MoreVertical,
+  Search,
+  Terminal,
+} from "lucide-react";
 import { SeriesDetailCard } from "../components/SeriesDetailCard";
 import {
   SeriesTorrentsCard,
@@ -14,6 +24,7 @@ import { groupReleasesByTorrent, type TorrentSortBy } from "../components/Torren
 import { useApp } from "../context/AppContext";
 import { apiJSON, DEFAULT_PAGE_CACHE_TTL_MS, peekCachedJSON } from "../lib/api";
 import { fmtReleaseChapterLabel } from "../lib/format";
+import { useWebReaderDownscale } from "../lib/useWebReaderPrefs";
 import type { ReleaseItem, ReleasesResponse, SeriesDetail } from "../types/api";
 
 export function SeriesPage() {
@@ -22,6 +33,7 @@ export function SeriesPage() {
   const location = useLocation();
   const navigate = useNavigate();
   const { overview, notify } = useApp();
+  const [downscale, setDownscale] = useWebReaderDownscale();
   const [searchParams, setSearchParams] = useSearchParams();
   const backTo = (location.state as { from?: string } | null)?.from || "/admin/browse";
 
@@ -30,12 +42,32 @@ export function SeriesPage() {
 
   const [detail, setDetail] = useState<SeriesDetail | null>(null);
   const [releases, setReleases] = useState<ReleaseItem[]>([]);
+  const [actionsOpen, setActionsOpen] = useState(false);
+  const actionsRef = useRef<HTMLDivElement | null>(null);
   const [loadingDetail, setLoadingDetail] = useState(true);
   const [loadingReleases, setLoadingReleases] = useState(true);
   const [discovering, setDiscovering] = useState(false);
   const [downloadingKeys, setDownloadingKeys] = useState<Record<string, boolean>>({});
   const [sortBy, setSortBy] = useState<TorrentSortBy>("published");
   const { viewMode, setViewMode, showAllFiles, setShowAllFiles } = useSeriesViewMode();
+
+  useEffect(() => {
+    if (!actionsOpen) return;
+    const onMouseDown = (e: MouseEvent) => {
+      if (actionsRef.current && !actionsRef.current.contains(e.target as Node)) {
+        setActionsOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setActionsOpen(false);
+    };
+    document.addEventListener("mousedown", onMouseDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onMouseDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [actionsOpen]);
 
   const detailEndpoint = useMemo(
     () => `/api/v1/manga/${encodeURIComponent(decodedId)}`,
@@ -207,41 +239,76 @@ export function SeriesPage() {
         </button>
 
         {overview && (
-          <div className="flex flex-wrap gap-2">
-            {detail && (
-              <>
-                <Link
-                  to={`/admin/indexer?${new URLSearchParams({
-                    q: detail.title || detail.normalizedKey || "",
-                    ...(category ? { category } : {}),
-                    sort: "seeders",
-                    page: "1",
-                  }).toString()}`}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-700 bg-neutral-800 px-3 py-1.5 text-xs text-neutral-200 hover:border-neutral-500"
-                >
-                  <Search className="h-3.5 w-3.5" />
-                  Deep Search Indexer
-                </Link>
-                <Link
-                  to={`/admin/mappings?${new URLSearchParams({
-                    norm: detail.normalizedKey || "",
-                    anilistId: detail.anilistId ? String(detail.anilistId) : "",
-                    cover: detail.coverUrl || "",
-                  }).toString()}`}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-700 bg-neutral-800 px-3 py-1.5 text-xs text-neutral-200 hover:border-neutral-500"
-                >
-                  <Link2 className="h-3.5 w-3.5" />
-                  Override Mapping
-                </Link>
-              </>
-            )}
-            <Link
-              to={`/admin/explorer?${new URLSearchParams({ endpoint: "manga", seriesId: decodedId }).toString()}`}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-700 bg-neutral-800 px-3 py-1.5 text-xs text-neutral-200 hover:border-neutral-500"
+          <div className="relative" ref={actionsRef}>
+            <button
+              type="button"
+              onClick={() => setActionsOpen((open) => !open)}
+              aria-label="Series actions"
+              aria-expanded={actionsOpen}
+              title="Series actions"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-neutral-700 bg-neutral-800 p-0 text-neutral-200 hover:border-neutral-500"
             >
-              <Terminal className="h-3.5 w-3.5" />
-              Series JSON
-            </Link>
+              <MoreVertical className="h-3.5 w-3.5" />
+            </button>
+            {actionsOpen && (
+              <div className="absolute right-0 z-40 mt-2 w-56 rounded-lg border border-neutral-700 bg-neutral-900 p-1 shadow-xl">
+                <button
+                  type="button"
+                  onClick={() => setDownscale(!downscale)}
+                  aria-pressed={downscale}
+                  title="Request downscaled WebP pages (max 1080px wide) for web reading"
+                  className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-xs text-neutral-200 hover:bg-neutral-800"
+                >
+                  <span
+                    className={`flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border ${
+                      downscale
+                        ? "border-brand-500 bg-brand-500/20 text-brand-200"
+                        : "border-neutral-600 bg-neutral-900 text-transparent"
+                    }`}
+                  >
+                    <Check className="h-3 w-3" />
+                  </span>
+                  Downscale
+                </button>
+                {detail && (
+                  <>
+                    <Link
+                      to={`/admin/indexer?${new URLSearchParams({
+                        q: detail.title || detail.normalizedKey || "",
+                        ...(category ? { category } : {}),
+                        sort: "seeders",
+                        page: "1",
+                      }).toString()}`}
+                      onClick={() => setActionsOpen(false)}
+                      className="flex items-center gap-2 rounded-md px-3 py-2 text-xs text-neutral-200 hover:bg-neutral-800"
+                    >
+                      <Search className="h-3.5 w-3.5 shrink-0 text-neutral-400" />
+                      Deep Search Indexer
+                    </Link>
+                    <Link
+                      to={`/admin/mappings?${new URLSearchParams({
+                        norm: detail.normalizedKey || "",
+                        anilistId: detail.anilistId ? String(detail.anilistId) : "",
+                        cover: detail.coverUrl || "",
+                      }).toString()}`}
+                      onClick={() => setActionsOpen(false)}
+                      className="flex items-center gap-2 rounded-md px-3 py-2 text-xs text-neutral-200 hover:bg-neutral-800"
+                    >
+                      <Link2 className="h-3.5 w-3.5 shrink-0 text-neutral-400" />
+                      Override Mapping
+                    </Link>
+                  </>
+                )}
+                <Link
+                  to={`/admin/explorer?${new URLSearchParams({ endpoint: "manga", seriesId: decodedId }).toString()}`}
+                  onClick={() => setActionsOpen(false)}
+                  className="flex items-center gap-2 rounded-md px-3 py-2 text-xs text-neutral-200 hover:bg-neutral-800"
+                >
+                  <Terminal className="h-3.5 w-3.5 shrink-0 text-neutral-400" />
+                  Series JSON
+                </Link>
+              </div>
+            )}
           </div>
         )}
       </div>

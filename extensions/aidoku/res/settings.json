@@ -46,6 +46,13 @@
         ],
         "default": "default",
         "refreshes": ["content"]
+      },
+      {
+        "type": "switch",
+        "key": "downscale",
+        "title": "Downscale Images",
+        "default": false,
+        "refreshes": ["content"]
       }
     ]
   }

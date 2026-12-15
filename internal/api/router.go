@@ -19,6 +19,7 @@ import (
 	"github.com/komabox/komabox/internal/catalog"
 	"github.com/komabox/komabox/internal/config"
 	"github.com/komabox/komabox/internal/debrid"
+	"github.com/komabox/komabox/internal/imaging"
 	"github.com/komabox/komabox/internal/logging"
 	"github.com/komabox/komabox/internal/metadata"
 	"github.com/komabox/komabox/internal/nyaa"
@@ -363,19 +364,39 @@ func (s *Server) handleStreamPage(w http.ResponseWriter, r *http.Request) {
 	defer rc.Close()
 
 	cfg := s.getConfig()
-	w.Header().Set("Content-Type", contentType)
+	cacheControl := "public, max-age=3600"
 	if isPlaceholder {
-		w.Header().Set("Cache-Control", "no-store")
+		cacheControl = "no-store"
 	} else if cfg.APIToken != "" {
-		w.Header().Set("Cache-Control", "private, max-age=3600")
-	} else {
-		w.Header().Set("Cache-Control", "public, max-age=3600")
+		cacheControl = "private, max-age=3600"
 	}
+	if requestDownscale(r) && !isPlaceholder {
+		data, readErr := io.ReadAll(io.LimitReader(rc, maxStreamPageBytes))
+		if readErr != nil {
+			httpLogger.WarnContext(r.Context(), "stream read page failed", "pageIndex", idx, "err", readErr)
+			writeError(w, http.StatusInternalServerError, "page unavailable")
+			return
+		}
+		result := imaging.Downscale(r.Context(), data, contentType)
+		w.Header().Set("Content-Type", result.ContentType)
+		w.Header().Set("Cache-Control", cacheControl)
+		w.Header().Set("Content-Length", strconv.Itoa(len(result.Data)))
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(result.Data)
+		return
+	}
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Cache-Control", cacheControl)
 	if sized, ok := rc.(interface{ Size() int64 }); ok && sized.Size() > 0 && sized.Size() <= maxStreamPageBytes {
 		w.Header().Set("Content-Length", strconv.FormatInt(sized.Size(), 10))
 	}
 	w.WriteHeader(http.StatusOK)
 	_, _ = io.Copy(w, io.LimitReader(rc, maxStreamPageBytes))
+}
+
+func requestDownscale(r *http.Request) bool {
+	raw := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("downscale")))
+	return raw == "1" || raw == "true" || raw == "yes"
 }
 
 func (s *Server) withAPIAuth(next http.HandlerFunc) http.HandlerFunc {

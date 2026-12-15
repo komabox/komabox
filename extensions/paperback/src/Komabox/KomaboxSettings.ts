@@ -7,6 +7,7 @@ import {
   InputRow,
   Section,
   SelectRow,
+  ToggleRow,
 } from "@paperback/types";
 
 export const DEFAULT_SERVER_URL = "http://localhost:4511";
@@ -18,6 +19,7 @@ export interface KomaboxPrefs {
   apiToken: string;
   category: string;
   uncachedPolicy: string;
+  downscale: boolean;
 }
 
 export function loadPrefs(): KomaboxPrefs {
@@ -26,7 +28,8 @@ export function loadPrefs(): KomaboxPrefs {
   const apiToken = ((Application.getState("apiToken") as string | undefined) ?? "").trim();
   const category = ((Application.getState("category") as string | undefined) ?? DEFAULT_CATEGORY).trim() || DEFAULT_CATEGORY;
   const uncachedPolicy = ((Application.getState("uncachedPolicy") as string | undefined) ?? DEFAULT_UNCACHED_POLICY).trim() || DEFAULT_UNCACHED_POLICY;
-  return { serverUrl, apiToken, category, uncachedPolicy };
+  const downscale = (Application.getState("downscale") as boolean | undefined) === true;
+  return { serverUrl, apiToken, category, uncachedPolicy, downscale };
 }
 
 export class KomaboxSettingsForm extends Form {
@@ -72,6 +75,11 @@ export class KomaboxSettingsForm extends Form {
           ],
           onValueChange: Application.Selector(this as KomaboxSettingsForm, "onUncachedChange"),
         }),
+        ToggleRow("downscale", {
+          title: "Downscale Images",
+          value: prefs.downscale,
+          onValueChange: Application.Selector(this as KomaboxSettingsForm, "onDownscaleChange"),
+        }),
       ]),
     ];
   }
@@ -87,5 +95,8 @@ export class KomaboxSettingsForm extends Form {
   }
   async onUncachedChange(values: string[]): Promise<void> {
     Application.setState(values[0] ?? DEFAULT_UNCACHED_POLICY, "uncachedPolicy");
+  }
+  async onDownscaleChange(value: boolean): Promise<void> {
+    Application.setState(value, "downscale");
   }
 }

@@ -5,6 +5,7 @@ package eu.kanade.tachiyomi.extension.all.komabox
 
 import android.app.Application
 import android.content.SharedPreferences
+import androidx.preference.CheckBoxPreference
 import androidx.preference.EditTextPreference
 import androidx.preference.ListPreference
 import androidx.preference.PreferenceScreen
@@ -59,6 +60,9 @@ class Komabox : HttpSource(), ConfigurableSource {
             ?.trim()
             ?.ifEmpty { DEFAULT_UNCACHED }
             ?: DEFAULT_UNCACHED
+
+    private val downscaleEnabled: Boolean
+        get() = preferences.getBoolean(PREF_DOWNSCALE, false)
 
     override fun headersBuilder(): Headers.Builder {
         val builder = super.headersBuilder()
@@ -298,12 +302,15 @@ class Komabox : HttpSource(), ConfigurableSource {
         val tok = root.optString("releaseToken")
         val arr = root.optJSONArray("pages") ?: JSONArray()
         val policy = uncachedQueryValue()
-        val policySuffix = if (policy.isNotEmpty()) "?uncached=${encodeSegment(policy)}" else ""
+        val pageParams = ArrayList<String>(2)
+        if (policy.isNotEmpty()) pageParams.add("uncached=${encodeSegment(policy)}")
+        if (downscaleEnabled) pageParams.add("downscale=1")
+        val pageSuffix = if (pageParams.isNotEmpty()) "?${pageParams.joinToString("&")}" else ""
         val pages = ArrayList<Page>(arr.length())
         for (i in 0 until arr.length()) {
             val item = arr.getJSONObject(i)
             val idx = item.optInt("index", i)
-            pages.add(Page(idx, imageUrl = "$baseUrl/api/v1/stream/${encodeSegment(tok)}/pages/$idx$policySuffix"))
+            pages.add(Page(idx, imageUrl = "$baseUrl/api/v1/stream/${encodeSegment(tok)}/pages/$idx$pageSuffix"))
         }
         return pages
     }
@@ -347,6 +354,12 @@ class Komabox : HttpSource(), ConfigurableSource {
             setDefaultValue(DEFAULT_UNCACHED)
             summary = "%s"
         }.let(screen::addPreference)
+
+        CheckBoxPreference(screen.context).apply {
+            key = PREF_DOWNSCALE
+            title = "Downscale Images"
+            setDefaultValue(false)
+        }.let(screen::addPreference)
     }
 
     private class SortFilter : Filter.Select<String>(
@@ -373,6 +386,7 @@ class Komabox : HttpSource(), ConfigurableSource {
         private const val PREF_API_TOKEN = "komabox_api_token"
         private const val PREF_CATEGORY = "komabox_category"
         private const val PREF_UNCACHED = "komabox_uncached"
+        private const val PREF_DOWNSCALE = "komabox_downscale"
 
         private const val DEFAULT_BASE_URL = "http://10.0.2.2:4511"
         private const val DEFAULT_CATEGORY = "default"

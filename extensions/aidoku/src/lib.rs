@@ -142,6 +142,10 @@ fn uncached_policy() -> String {
 	pref_string("uncached_policy", "default")
 }
 
+fn downscale_enabled() -> bool {
+	defaults_get::<bool>("downscale").unwrap_or(false)
+}
+
 fn build_browse_url(base: &str, query: &str, cat: &str, sort: &str, page: i32) -> String {
 	let mut url = if query.is_empty() {
 		format!("{base}/api/v1/browse?page={page}")
@@ -415,17 +419,27 @@ impl Source for Komabox {
 		let resp: ApiPagesResponse = authorized_get(&url)?.json_owned()?;
 		let token = api_token();
 		let tok_enc = encode_uri_component(&resp.release_token);
+		let mut page_query_parts: Vec<String> = Vec::new();
+		if has_policy {
+			page_query_parts.push(format!("uncached={}", encode_uri_component(&policy)));
+		}
+		if downscale_enabled() {
+			page_query_parts.push(String::from("downscale=1"));
+		}
+		if !token.is_empty() {
+			page_query_parts.push(format!("token={}", encode_uri_component(&token)));
+		}
+		let page_query = if page_query_parts.is_empty() {
+			String::new()
+		} else {
+			format!("?{}", page_query_parts.join("&"))
+		};
 
 		let pages = resp
 			.pages
 			.into_iter()
 			.map(|p| {
-				let mut img_url = format!("{base}/api/v1/stream/{tok_enc}/pages/{}{policy_query}", p.index);
-				if !token.is_empty() {
-					img_url.push(if has_policy { '&' } else { '?' });
-					img_url.push_str("token=");
-					img_url.push_str(&encode_uri_component(&token));
-				}
+				let img_url = format!("{base}/api/v1/stream/{tok_enc}/pages/{}{page_query}", p.index);
 				Page {
 					content: PageContent::url(img_url),
 					..Default::default()

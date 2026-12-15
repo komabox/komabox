@@ -4,13 +4,13 @@ Komabox includes thin client extensions for **Mihon**, **Aidoku**, **Paperback**
 
 ## Optional: Pre-fill Default Server URL
 
-Before building, you can set `EXTENSION_DEFAULT_URL` in `.env` (for example, `http://192.168.1.10:4511` or `https://komabox.example.com`) so freshly installed extensions default to your Komabox server:
+By default, freshly built extensions leave the Server URL unset and show a clear message asking the user to open extension settings and enter their Komabox server URL. Before building, you can set `EXTENSION_DEFAULT_URL` in `.env` (for example, `http://192.168.1.10:4511` or `https://komabox.example.com`) so freshly installed extensions default to your Komabox server:
 
 ```dotenv
 EXTENSION_DEFAULT_URL=http://192.168.1.10:4511
 ```
 
-- If left blank, extensions default to `http://10.0.2.2:4511` (Mihon) and `http://localhost:4511` (Aidoku and Paperback).
+- If left blank, extensions have no configured server URL and fail fast with setup instructions instead of pointing at localhost.
 - All clients allow changing the Komabox Server URL and optional Access Token directly in extension settings after installation.
 - Komabox dynamically substitutes `__BASE_URL__` in served `.json` repo indexes from the incoming request (`Host` and `X-Forwarded-Proto`). For Mihon's binary `index.pb`, `EXTENSION_DEFAULT_URL` is baked in at build time.
 

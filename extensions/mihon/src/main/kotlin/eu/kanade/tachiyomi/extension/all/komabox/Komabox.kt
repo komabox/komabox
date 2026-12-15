@@ -28,6 +28,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.get
+import java.io.IOException
 import java.net.URLEncoder
 
 class Komabox : HttpSource(), ConfigurableSource {
@@ -40,11 +41,25 @@ class Komabox : HttpSource(), ConfigurableSource {
         Injekt.get<Application>().getSharedPreferences("source_$id", 0x0000)
     }
 
+    private val configuredBaseUrl: String?
+        get() = normalizeBaseUrl(preferences.getString(PREF_BASE_URL, null))
+            ?: normalizeBaseUrl(DEFAULT_BASE_URL)
+
     override val baseUrl: String
-        get() = preferences.getString(PREF_BASE_URL, DEFAULT_BASE_URL)!!
-            .trim()
-            .trimEnd('/')
-            .ifEmpty { DEFAULT_BASE_URL }
+        get() = configuredBaseUrl.orEmpty()
+
+    private fun requireBaseUrl(): String =
+        configuredBaseUrl ?: throw IllegalStateException(MISSING_SERVER_URL_MESSAGE)
+
+    private fun normalizeBaseUrl(raw: String?): String? =
+        raw?.trim()?.trimEnd('/')?.ifEmpty { null }
+
+    private suspend fun fetch(url: String, base: String): Response =
+        try {
+            client.newCall(GET(url, headers)).awaitSuccess()
+        } catch (e: IOException) {
+            throw IOException(unreachableServerMessage(base), e)
+        }
 
     private val apiToken: String
         get() = preferences.getString(PREF_API_TOKEN, "")?.trim().orEmpty()
@@ -116,6 +131,7 @@ class Komabox : HttpSource(), ConfigurableSource {
         if (uncachedPolicy.isEmpty() || uncachedPolicy == DEFAULT_UNCACHED) "" else uncachedPolicy
 
     private fun buildBrowseOrSearchUrl(
+        base: String,
         query: String,
         cat: String,
         sort: String,
@@ -134,18 +150,20 @@ class Komabox : HttpSource(), ConfigurableSource {
         }
         params.add("page=$page")
         val path = if (query.isNotEmpty()) "/api/v1/search" else "/api/v1/browse"
-        return "$baseUrl$path?${params.joinToString("&")}"
+        return "$base$path?${params.joinToString("&")}"
     }
 
-    override suspend fun getPopularManga(page: Int): MangasPage =
-        client.newCall(GET(buildBrowseOrSearchUrl("", nyaaCategory, "", page), headers))
-            .awaitSuccess()
+    override suspend fun getPopularManga(page: Int): MangasPage {
+        val base = requireBaseUrl()
+        return fetch(buildBrowseOrSearchUrl(base, "", nyaaCategory, "", page), base)
             .use(::parseBrowsePage)
+    }
 
-    override suspend fun getLatestUpdates(page: Int): MangasPage =
-        client.newCall(GET(buildBrowseOrSearchUrl("", nyaaCategory, "latest", page), headers))
-            .awaitSuccess()
+    override suspend fun getLatestUpdates(page: Int): MangasPage {
+        val base = requireBaseUrl()
+        return fetch(buildBrowseOrSearchUrl(base, "", nyaaCategory, "latest", page), base)
             .use(::parseBrowsePage)
+    }
 
     override suspend fun getSearchManga(page: Int, query: String, filters: FilterList): MangasPage {
         var sort = ""
@@ -162,9 +180,9 @@ class Komabox : HttpSource(), ConfigurableSource {
             }
         }
 
-        val url = buildBrowseOrSearchUrl(query.trim(), cat, sort, page)
-        return client.newCall(GET(url, headers))
-            .awaitSuccess()
+        val base = requireBaseUrl()
+        val url = buildBrowseOrSearchUrl(base, query.trim(), cat, sort, page)
+        return fetch(url, base)
             .use(::parseBrowsePage)
     }
 
@@ -174,11 +192,11 @@ class Komabox : HttpSource(), ConfigurableSource {
         fetchDetails: Boolean,
         fetchChapters: Boolean,
     ): SMangaUpdate = coroutineScope {
+        val base = requireBaseUrl()
         val idSeg = encodeSegment(manga.url)
         val detailsDeferred = if (fetchDetails) {
             async {
-                client.newCall(GET("$baseUrl/api/v1/manga/$idSeg", headers))
-                    .awaitSuccess()
+                fetch("$base/api/v1/manga/$idSeg", base)
                     .use { resp -> toSManga(JSONObject(resp.body.string())) }
             }
         } else {
@@ -192,8 +210,7 @@ class Komabox : HttpSource(), ConfigurableSource {
                 val cat = categoryQueryValue(nyaaCategory)
                 if (cat.isNotEmpty()) params.add("category=${encodeSegment(cat)}")
                 val qs = if (params.isNotEmpty()) "?${params.joinToString("&")}" else ""
-                client.newCall(GET("$baseUrl/api/v1/manga/$idSeg/releases$qs", headers))
-                    .awaitSuccess()
+                fetch("$base/api/v1/manga/$idSeg/releases$qs", base)
                     .use { resp -> parseReleaseList(resp, idSeg) }
             }
         } else {
@@ -205,10 +222,11 @@ class Komabox : HttpSource(), ConfigurableSource {
         )
     }
 
-    override suspend fun getPageList(chapter: SChapter): List<Page> =
-        client.newCall(GET("$baseUrl${chapter.url}", headers))
-            .awaitSuccess()
-            .use { resp -> parsePageList(resp) }
+    override suspend fun getPageList(chapter: SChapter): List<Page> {
+        val base = requireBaseUrl()
+        return fetch("$base${chapter.url}", base)
+            .use { resp -> parsePageList(resp, base) }
+    }
 
     override fun getFilterList(): FilterList = FilterList(
         SortFilter(),
@@ -297,7 +315,7 @@ class Komabox : HttpSource(), ConfigurableSource {
         return chapters
     }
 
-    private fun parsePageList(response: Response): List<Page> {
+    private fun parsePageList(response: Response, base: String): List<Page> {
         val root = JSONObject(response.body.string())
         val tok = root.optString("releaseToken")
         val arr = root.optJSONArray("pages") ?: JSONArray()
@@ -310,7 +328,7 @@ class Komabox : HttpSource(), ConfigurableSource {
         for (i in 0 until arr.length()) {
             val item = arr.getJSONObject(i)
             val idx = item.optInt("index", i)
-            pages.add(Page(idx, imageUrl = "$baseUrl/api/v1/stream/${encodeSegment(tok)}/pages/$idx$pageSuffix"))
+            pages.add(Page(idx, imageUrl = "$base/api/v1/stream/${encodeSegment(tok)}/pages/$idx$pageSuffix"))
         }
         return pages
     }
@@ -318,7 +336,7 @@ class Komabox : HttpSource(), ConfigurableSource {
     override fun setupPreferenceScreen(screen: PreferenceScreen) {
         EditTextPreference(screen.context).apply {
             key = PREF_BASE_URL
-            title = "Server URL"
+            title = "Server URL (Required)"
             summary = "Base URL of your Komabox instance (e.g. http://192.168.1.10:4511)"
             setDefaultValue(DEFAULT_BASE_URL)
             dialogTitle = "Server URL"
@@ -388,8 +406,13 @@ class Komabox : HttpSource(), ConfigurableSource {
         private const val PREF_UNCACHED = "komabox_uncached"
         private const val PREF_DOWNSCALE = "komabox_downscale"
 
-        private const val DEFAULT_BASE_URL = "http://10.0.2.2:4511"
+        private const val DEFAULT_BASE_URL = ""
         private const val DEFAULT_CATEGORY = "default"
         private const val DEFAULT_UNCACHED = "default"
+        private const val MISSING_SERVER_URL_MESSAGE =
+            "Komabox server URL is not set. Please configure in the extension settings."
+
+        private fun unreachableServerMessage(base: String): String =
+            "Couldn't reach Komabox at $base. Check that the server is running and that the Server URL in the extension settings is correct."
     }
 }

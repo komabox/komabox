@@ -12,8 +12,9 @@ cd /tmp/aidoku-build
 DEFAULT_URL="${EXTENSION_DEFAULT_URL:-}"
 DEFAULT_URL="${DEFAULT_URL%/}"
 if [ -n "$DEFAULT_URL" ]; then
-  sed -i "s|http://localhost:4511|${DEFAULT_URL}|g" \
-    src/lib.rs res/source.json res/settings.json
+  sed -i "s|const DEFAULT_BASE_URL: &str = \"\";|const DEFAULT_BASE_URL: \&str = \"${DEFAULT_URL}\";|" src/lib.rs
+  sed -i "/\"key\": \"server_url\"/,/}/ s|\"default\": \"\"|\"default\": \"${DEFAULT_URL}\"|" res/settings.json
+  sed -i "s|http://localhost:4511|${DEFAULT_URL}|g" res/source.json
 fi
 
 cargo build --release --target wasm32-unknown-unknown

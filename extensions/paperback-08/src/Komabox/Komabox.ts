@@ -26,7 +26,10 @@ import {
 import {
   createSettingsSection,
   DEFAULT_SERVER_URL,
+  EXAMPLE_SERVER_URL,
   loadPrefs,
+  requireServerUrl,
+  unreachableServerMessage,
 } from "./KomaboxSettings";
 
 interface ApiSeriesSummary {
@@ -85,7 +88,7 @@ export const KomaboxInfo: SourceInfo = {
   authorWebsite: "https://github.com/komabox/komabox",
   description: "Self-hosted P2P and Debrid manga streaming server",
   contentRating: ContentRating.EVERYONE,
-  websiteBaseURL: DEFAULT_SERVER_URL,
+  websiteBaseURL: DEFAULT_SERVER_URL || EXAMPLE_SERVER_URL,
   language: "multi",
   sourceTags: [
     {
@@ -134,16 +137,22 @@ export class Komabox
 
   private async fetchJSON<T>(path: string): Promise<T> {
     const prefs = await loadPrefs(this.stateManager);
+    const baseUrl = requireServerUrl(prefs);
     const headers: Record<string, string> = { Accept: "application/json" };
     if (prefs.apiToken) {
       headers["Authorization"] = `Bearer ${prefs.apiToken}`;
     }
     const request = App.createRequest({
-      url: `${prefs.serverUrl}${path}`,
+      url: `${baseUrl}${path}`,
       method: "GET",
       headers,
     });
-    const response = await this.requestManager.schedule(request, 1);
+    let response: Response;
+    try {
+      response = await this.requestManager.schedule(request, 1);
+    } catch {
+      throw new Error(unreachableServerMessage(baseUrl));
+    }
     return JSON.parse(response.data ?? "{}") as T;
   }
 
@@ -347,6 +356,7 @@ export class Komabox
     chapterId: string,
   ): Promise<ChapterDetails> {
     const prefs = await loadPrefs(this.stateManager);
+    const baseUrl = requireServerUrl(prefs);
     const hasPolicy = Boolean(
       prefs.uncachedPolicy && prefs.uncachedPolicy !== "default",
     );
@@ -365,7 +375,7 @@ export class Komabox
     const pageQS = pageParams.length > 0 ? `?${pageParams.join("&")}` : "";
     const pages = (data.pages ?? []).map(
       (p) =>
-        `${prefs.serverUrl}/api/v1/stream/${encodeURIComponent(data.releaseToken)}/pages/${p.index}${pageQS}`,
+        `${baseUrl}/api/v1/stream/${encodeURIComponent(data.releaseToken)}/pages/${p.index}${pageQS}`,
     );
     return App.createChapterDetails({
       id: chapterId,

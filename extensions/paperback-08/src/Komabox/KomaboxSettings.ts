@@ -6,9 +6,23 @@ import {
   SourceStateManager,
 } from "@paperback/types";
 
-export const DEFAULT_SERVER_URL = "http://localhost:4511";
+export const DEFAULT_SERVER_URL = "";
+export const EXAMPLE_SERVER_URL = "http://192.168.1.10:4511";
 export const DEFAULT_CATEGORY = "default";
 export const DEFAULT_UNCACHED_POLICY = "default";
+export const MISSING_SERVER_URL_MESSAGE =
+  "Komabox server URL is not set. Please configure in the extension settings.";
+
+export function unreachableServerMessage(url: string): string {
+  return `Couldn't reach Komabox at ${url}. Check that the server is running and that the Server URL in the extension settings is correct.`;
+}
+
+export function requireServerUrl(prefs: KomaboxPrefs): string {
+  if (!prefs.serverUrl) {
+    throw new Error(MISSING_SERVER_URL_MESSAGE);
+  }
+  return prefs.serverUrl;
+}
 
 export interface KomaboxPrefs {
   serverUrl: string;
@@ -36,8 +50,9 @@ const UNCACHED_LABELS: Record<string, string> = {
 export async function loadPrefs(
   stateManager: SourceStateManager,
 ): Promise<KomaboxPrefs> {
-  const rawUrl = ((await stateManager.retrieve("serverUrl")) as string | undefined) ?? DEFAULT_SERVER_URL;
-  const serverUrl = rawUrl.trim().replace(/\/+$/, "") || DEFAULT_SERVER_URL;
+  const rawUrl = ((await stateManager.retrieve("serverUrl")) as string | undefined) ?? "";
+  const serverUrl =
+    rawUrl.trim().replace(/\/+$/, "") || DEFAULT_SERVER_URL.trim().replace(/\/+$/, "");
   const apiToken = (((await stateManager.retrieve("apiToken")) as string | undefined) ?? "").trim();
   const category = (((await stateManager.retrieve("category")) as string | undefined) ?? DEFAULT_CATEGORY).trim() || DEFAULT_CATEGORY;
   const uncachedPolicy = (((await stateManager.retrieve("uncachedPolicy")) as string | undefined) ?? DEFAULT_UNCACHED_POLICY).trim() || DEFAULT_UNCACHED_POLICY;
@@ -51,12 +66,13 @@ export function createSettingsSection(
   return App.createDUISection({
     id: "server",
     header: "Server Configuration",
-    footer: "Default uses Admin Settings; P2P fallback streams locally; Debrid-only queues on Debrid; Hide shows cached/local only.",
+    footer:
+      "Set your Server URL (for example http://192.168.1.10:4511). Default uses Admin Settings; P2P fallback streams locally; Debrid-only queues on Debrid; Hide shows cached/local only.",
     isHidden: false,
     rows: async () => [
       App.createDUIInputField({
         id: "serverUrl",
-        label: "Server URL",
+        label: "Server URL (Required)",
         value: App.createDUIBinding({
           get: async () =>
             ((await stateManager.retrieve("serverUrl")) as string | undefined) ??

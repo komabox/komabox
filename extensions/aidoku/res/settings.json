@@ -6,9 +6,9 @@
       {
         "type": "text",
         "key": "server_url",
-        "title": "Server URL",
-        "placeholder": "http://localhost:4511",
-        "default": "http://localhost:4511"
+        "title": "Server URL (Required)",
+        "placeholder": "http://192.168.1.10:4511",
+        "default": ""
       },
       {
         "type": "text",

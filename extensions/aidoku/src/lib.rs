@@ -8,13 +8,14 @@ use aidoku::{
 	helpers::uri::encode_uri_component,
 	imports::{defaults::defaults_get, net::Request, std::send_partial_result},
 	prelude::*,
-	Chapter, ContentRating, FilterValue, Home, HomeComponent, HomeComponentValue, HomeLayout,
-	HomePartialResult, Link, Listing, ListingProvider, Manga, MangaPageResult, MangaStatus,
-	MangaWithChapter, Page, PageContent, Result, Source, Viewer,
+	AidokuError, Chapter, ContentRating, FilterValue, Home, HomeComponent, HomeComponentValue,
+	HomeLayout, HomePartialResult, Link, Listing, ListingProvider, Manga, MangaPageResult,
+	MangaStatus, MangaWithChapter, Page, PageContent, Result, Source, Viewer,
 };
-use serde::Deserialize;
+use serde::{de::DeserializeOwned, Deserialize};
 
-const DEFAULT_BASE_URL: &str = "http://localhost:4511";
+const DEFAULT_BASE_URL: &str = "";
+const MISSING_SERVER_URL_MESSAGE: &str = "Komabox server URL is not set. Please configure in the extension settings.";
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -123,9 +124,40 @@ fn pref_string(key: &str, fallback: &str) -> String {
 	}
 }
 
-fn base_url() -> String {
-	let raw = pref_string("server_url", DEFAULT_BASE_URL);
-	String::from(raw.trim_end_matches('/'))
+fn normalize_base_url(raw: &str) -> Option<String> {
+	let trimmed = raw.trim().trim_end_matches('/');
+	if trimmed.is_empty() {
+		None
+	} else {
+		Some(String::from(trimmed))
+	}
+}
+
+fn configured_base_url() -> Option<String> {
+	let stored = defaults_get::<String>("server_url").unwrap_or_default();
+	normalize_base_url(&stored).or_else(|| normalize_base_url(DEFAULT_BASE_URL))
+}
+
+fn require_base_url() -> Result<String> {
+	configured_base_url().ok_or_else(|| AidokuError::message(MISSING_SERVER_URL_MESSAGE))
+}
+
+fn network_error(base: &str) -> AidokuError {
+	AidokuError::message(format!(
+		"Couldn't reach Komabox at {base}. Check that the server is running and that the Server URL in the extension settings is correct."
+	))
+}
+
+fn map_request_error<T>(base: &str, result: Result<T>) -> Result<T> {
+	result.map_err(|err| match err {
+		AidokuError::RequestError(_) => network_error(base),
+		other => other,
+	})
+}
+
+fn fetch_json<T: DeserializeOwned>(url: &str, base: &str) -> Result<T> {
+	let request = map_request_error(base, authorized_get(url))?;
+	map_request_error(base, request.json_owned())
 }
 
 fn api_token() -> String {
@@ -266,7 +298,7 @@ impl Source for Komabox {
 		page: i32,
 		filters: Vec<FilterValue>,
 	) -> Result<MangaPageResult> {
-		let base = base_url();
+		let base = require_base_url()?;
 		let mut sort = String::new();
 		let mut cat = nyaa_category();
 
@@ -283,7 +315,7 @@ impl Source for Komabox {
 		let trimmed = query.as_deref().unwrap_or("").trim();
 		let url = build_browse_url(&base, trimmed, &cat, &sort, page);
 
-		let resp: ApiBrowseResponse = authorized_get(&url)?.json_owned()?;
+		let resp: ApiBrowseResponse = fetch_json(&url, &base)?;
 		let entries = resp
 			.items
 			.into_iter()
@@ -301,11 +333,11 @@ impl Source for Komabox {
 		needs_details: bool,
 		needs_chapters: bool,
 	) -> Result<Manga> {
-		let base = base_url();
+		let base = require_base_url()?;
 		let key_enc = encode_uri_component(&manga.key);
 		if needs_details {
 			let url = format!("{base}/api/v1/manga/{key_enc}");
-			let detail: ApiSeriesDetail = authorized_get(&url)?.json_owned()?;
+			let detail: ApiSeriesDetail = fetch_json(&url, &base)?;
 			let detail_manga = detail_to_manga(detail, &base);
 			let title = detail_manga.title.clone();
 			manga.copy_from(detail_manga);
@@ -329,7 +361,7 @@ impl Source for Komabox {
 				format!("?{}", params.join("&"))
 			};
 			let url = format!("{base}/api/v1/manga/{key_enc}/releases{qs}");
-			let resp: ApiReleasesResponse = authorized_get(&url)?.json_owned()?;
+			let resp: ApiReleasesResponse = fetch_json(&url, &base)?;
 			let chapters = resp
 				.releases
 				.into_iter()
@@ -404,7 +436,7 @@ impl Source for Komabox {
 	}
 
 	fn get_page_list(&self, _manga: Manga, chapter: Chapter) -> Result<Vec<Page>> {
-		let base = base_url();
+		let base = require_base_url()?;
 		let policy = uncached_policy();
 		let has_policy = !policy.is_empty() && policy != "default";
 		let policy_query = if has_policy {
@@ -416,7 +448,7 @@ impl Source for Komabox {
 			"{base}/api/v1/stream/{}/pages{policy_query}",
 			encode_uri_component(&chapter.key),
 		);
-		let resp: ApiPagesResponse = authorized_get(&url)?.json_owned()?;
+		let resp: ApiPagesResponse = fetch_json(&url, &base)?;
 		let token = api_token();
 		let tok_enc = encode_uri_component(&resp.release_token);
 		let mut page_query_parts: Vec<String> = Vec::new();
@@ -472,16 +504,16 @@ impl Home for Komabox {
 			],
 		}));
 
-		let base = base_url();
+		let base = require_base_url()?;
 		let cat = nyaa_category();
 		let popular_url = build_browse_url(&base, "", &cat, "seeders", 1);
 		let latest_url = build_browse_url(&base, "", &cat, "latest", 1);
 		let recent_url = build_browse_url(&base, "", &cat, "recent", 1);
 
 		let mut responses = Request::send_all([
-			authorized_get(&popular_url)?,
-			authorized_get(&latest_url)?,
-			authorized_get(&recent_url)?,
+			map_request_error(&base, authorized_get(&popular_url))?,
+			map_request_error(&base, authorized_get(&latest_url))?,
+			map_request_error(&base, authorized_get(&recent_url))?,
 		])
 		.into_iter();
 
@@ -497,14 +529,17 @@ impl Home for Komabox {
 						Ok(body) => body.items,
 						Err(err) => {
 							if first_err.is_none() {
-								first_err = Some(err);
+								first_err = Some(match err {
+									AidokuError::RequestError(_) => network_error(&base),
+									other => other,
+								});
 							}
 							Vec::new()
 						}
 					},
-					Some(Err(err)) => {
+					Some(Err(_)) => {
 						if first_err.is_none() {
-							first_err = Some(err.into());
+							first_err = Some(network_error(&base));
 						}
 						Vec::new()
 					}
@@ -582,14 +617,14 @@ impl Home for Komabox {
 
 impl ListingProvider for Komabox {
 	fn get_manga_list(&self, listing: Listing, page: i32) -> Result<MangaPageResult> {
-		let base = base_url();
+		let base = require_base_url()?;
 		let cat = nyaa_category();
 		let sort = match listing.id.as_str() {
 			"recent" | "latest" | "seeders" | "leechers" | "downloads" => listing.id.as_str(),
 			_ => "",
 		};
 		let url = build_browse_url(&base, "", &cat, sort, page);
-		let resp: ApiBrowseResponse = authorized_get(&url)?.json_owned()?;
+		let resp: ApiBrowseResponse = fetch_json(&url, &base)?;
 		let entries = resp
 			.items
 			.into_iter()

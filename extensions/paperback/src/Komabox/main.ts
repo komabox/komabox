@@ -21,7 +21,12 @@ import {
   SettingsFormProviding,
   SourceManga,
 } from "@paperback/types";
-import { KomaboxSettingsForm, loadPrefs } from "./KomaboxSettings";
+import {
+  KomaboxSettingsForm,
+  loadPrefs,
+  requireServerUrl,
+  unreachableServerMessage,
+} from "./KomaboxSettings";
 
 interface ApiSeriesSummary {
   id: string;
@@ -80,15 +85,22 @@ export class KomaboxExtension
 
   private async fetchJSON<T>(path: string): Promise<T> {
     const prefs = loadPrefs();
+    const baseUrl = requireServerUrl(prefs);
     const headers: Record<string, string> = { Accept: "application/json" };
     if (prefs.apiToken) {
       headers["Authorization"] = `Bearer ${prefs.apiToken}`;
     }
-    const [, buffer] = await Application.scheduleRequest({
-      url: `${prefs.serverUrl}${path}`,
-      method: "GET",
-      headers,
-    });
+    let buffer: ArrayBuffer;
+    try {
+      const [, responseBuffer] = await Application.scheduleRequest({
+        url: `${baseUrl}${path}`,
+        method: "GET",
+        headers,
+      });
+      buffer = responseBuffer;
+    } catch {
+      throw new Error(unreachableServerMessage(baseUrl));
+    }
     return JSON.parse(Application.arrayBufferToUTF8String(buffer)) as T;
   }
 
@@ -259,6 +271,7 @@ export class KomaboxExtension
 
   async getChapterDetails(chapter: Chapter): Promise<ChapterDetails> {
     const prefs = loadPrefs();
+    const baseUrl = requireServerUrl(prefs);
     const hasPolicy = Boolean(prefs.uncachedPolicy && prefs.uncachedPolicy !== "default");
     const policyParam = hasPolicy ? `uncached=${encodeURIComponent(prefs.uncachedPolicy)}` : "";
     const pagesQS = policyParam ? `?${policyParam}` : "";
@@ -272,7 +285,7 @@ export class KomaboxExtension
     ];
     const pageQS = pageParams.length > 0 ? `?${pageParams.join("&")}` : "";
     const pages = (data.pages ?? []).map(
-      (p) => `${prefs.serverUrl}/api/v1/stream/${encodeURIComponent(data.releaseToken)}/pages/${p.index}${pageQS}`,
+      (p) => `${baseUrl}/api/v1/stream/${encodeURIComponent(data.releaseToken)}/pages/${p.index}${pageQS}`,
     );
     return {
       id: chapter.chapterId,

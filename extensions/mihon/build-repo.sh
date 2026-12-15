@@ -20,7 +20,7 @@ cd /tmp/mihon-build
 DEFAULT_URL="${EXTENSION_DEFAULT_URL:-}"
 DEFAULT_URL="${DEFAULT_URL%/}"
 if [ -n "$DEFAULT_URL" ]; then
-  sed -i "s|http://10.0.2.2:4511|${DEFAULT_URL}|g" \
+  sed -i "s|private const val DEFAULT_BASE_URL = \"\"|private const val DEFAULT_BASE_URL = \"${DEFAULT_URL}\"|" \
     src/main/kotlin/eu/kanade/tachiyomi/extension/all/komabox/Komabox.kt
 fi
 

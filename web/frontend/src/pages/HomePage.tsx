@@ -16,10 +16,12 @@ import {
   Search,
   Settings,
 } from "lucide-react";
+import { CarouselScrollButtons } from "../components/CarouselScrollButtons";
 import { useApp } from "../context/AppContext";
 import { apiJSON, DEFAULT_PAGE_CACHE_TTL_MS, peekCachedJSON } from "../lib/api";
 import { copyToClipboard } from "../lib/clipboard";
 import { useDocumentTitle } from "../lib/documentTitle";
+import { useScrollRow } from "../lib/useScrollRow";
 import {
   fmtBytes,
   fmtDate,
@@ -52,6 +54,12 @@ export function HomePage() {
   const [loadingRecent, setLoadingRecent] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [scanning, setScanning] = useState(false);
+  const {
+    rowRef: recentRowRef,
+    canScrollLeft: canScrollRecentLeft,
+    canScrollRight: canScrollRecentRight,
+    scrollByItems: scrollRecent,
+  } = useScrollRow(recentSeries.length);
 
   const fetchDownloads = useCallback(async (silent: boolean) => {
     if (!silent) setRefreshing(true);
@@ -553,28 +561,33 @@ export function HomePage() {
       {/* Recently Added */}
       <section className="rounded-xl border border-neutral-800 bg-neutral-900/80 p-4">
         <div className="mb-3 flex items-center justify-between gap-2">
-          <div>
+          <div className="min-w-0">
             <h3 className="text-sm font-semibold text-neutral-100">Recently Added</h3>
             <p className="text-[11px] text-neutral-400">
               Latest series added or updated in your catalog
             </p>
           </div>
-          <Link
-            to="/admin/browse?sort=recent"
-            className="inline-flex items-center gap-1 text-xs font-medium text-brand-400 hover:text-brand-300"
-          >
-            View all
-            <ArrowRight className="h-3.5 w-3.5" />
-          </Link>
+          <div className="flex shrink-0 items-center gap-2">
+            <CarouselScrollButtons
+              label="Recently Added"
+              canScrollLeft={canScrollRecentLeft}
+              canScrollRight={canScrollRecentRight}
+              onScroll={scrollRecent}
+            />
+            <Link
+              to="/admin/browse?sort=recent"
+              className="inline-flex items-center gap-1 text-xs font-medium text-brand-400 hover:text-brand-300"
+            >
+              View all
+              <ArrowRight className="h-3.5 w-3.5" />
+            </Link>
+          </div>
         </div>
 
         {loadingRecent ? (
-          <div className="flex gap-3 overflow-x-auto pb-2">
+          <div className="flex gap-3 overflow-hidden pb-2">
             {Array.from({ length: 7 }).map((_, i) => (
-              <div
-                key={i}
-                className="w-32 shrink-0 sm:w-36"
-              >
+              <div key={i} className="carousel-card shrink-0">
                 <div className="aspect-[2/3] w-full animate-pulse rounded-lg border border-neutral-800 bg-neutral-950/70" />
                 <div className="mt-2 h-3 w-4/5 animate-pulse rounded bg-neutral-800" />
               </div>
@@ -585,13 +598,16 @@ export function HomePage() {
             No recently added series yet. Browse or import from the indexer to populate your catalog.
           </div>
         ) : (
-          <div className="flex gap-3 overflow-x-auto pb-2">
+          <div
+            ref={recentRowRef}
+            className="no-scrollbar flex snap-x snap-mandatory gap-3 overflow-x-auto overscroll-x-contain pb-2"
+          >
             {recentSeries.map((item) => (
               <Link
                 key={item.id}
                 to={`/admin/series/${encodeURIComponent(item.id)}`}
                 state={{ from: "/admin" }}
-                className="group flex w-32 shrink-0 flex-col overflow-hidden rounded-lg border border-neutral-800 bg-neutral-950/70 transition hover:border-brand-500/60 sm:w-36"
+                className="carousel-card group flex shrink-0 snap-start flex-col overflow-hidden rounded-lg border border-neutral-800 bg-neutral-950/70 transition hover:border-brand-500/60"
               >
                 <div className="relative aspect-[2/3] w-full overflow-hidden bg-neutral-950">
                   {item.coverUrl ? (

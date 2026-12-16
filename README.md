@@ -6,18 +6,18 @@
 # Komabox
 **Self-hosted manga streaming & aggregator**
 
-Read manga directly from **[Nyaa](https://en.wikipedia.org/wiki/Nyaa_Torrents)** on [Mihon](https://mihon.app/), [Aidoku](https://aidoku.app/), and [Paperback](https://paperback.moe/) <br/>with a self-hosted indexer, debrid services, and BitTorrent.
+Read manga directly from **[Nyaa](https://en.wikipedia.org/wiki/Nyaa_Torrents)** on the browser, [Mihon](https://mihon.app/), [Aidoku](https://aidoku.app/), and [Paperback](https://paperback.moe/) <br/>with a self-hosted indexer, debrid services, and BitTorrent.
 </div>
 
 ## Features
 
 - Stream directly from Debrid providers or embedded BitTorrent without waiting for full downloads
 - Official extensions for Mihon, Aidoku, and Paperback (pre-built or self-hosted)
+- Built-in web dashboard with a browser reader (built on the open-source [komabox-reader](https://github.com/komabox/reader) library) for downloads, library organization, storage, live logs, and runtime settings
 - Nyaa mirror indexing with series matching and grouping enriched with AniList metadata
 - Reads `.cbz`, `.zip`, `.cbr`, `.rar`, and loose image folders out of the box
 - Managed local storage with disk limits, automatic cleanup, pinning, and existing file adoption
-- Built-in web dashboard with a browser reader (built on the open-source [komabox-reader](https://github.com/komabox/reader) library) for downloads, library organization, storage, live logs, and runtime settings
-- Optional server-side page downscaling in web reader and client extension to save bandwidth
+- Optional server-side page downscaling in the browser and client extensions to save bandwidth
 
 ## Quick Start
 
@@ -35,8 +35,8 @@ services:
       - path: .env
         required: false
     volumes:
-      - ./data:/data
-      - ./torrents:/torrents
+      - ./data:/data           # Database, caches, and logs
+      - ./torrents:/torrents   # P2P downloads and adopted files
 ```
 
 Copy [.env.example](.env.example) to `.env`. Then:
@@ -53,7 +53,7 @@ Then run:
 docker compose up -d
 ```
 
-If `KOMABOX_ADMIN_KEY` is set, open `http://localhost:4511` in your browser and enter your admin key. A first-time setup wizard will guide you through configuring the indexer, preferences, and debrid providers.
+If `KOMABOX_ADMIN_KEY` is set, open `http://localhost:4511` in your browser and enter your admin key. A first-time setup wizard will guide you through configuring the indexer, preferences, and debrid providers. From there you can read directly in the browser — no client app or extension is required — or install an extension below to read in Mihon, Aidoku, or Paperback.
 
 > [!NOTE]
 > The container runs as UID/GID `65532` by default. If you hit permission errors on `./data` or `./torrents`, either `chown` them to `65532:65532` or add `user: "<uid>:<gid>"` matching your host `id -u` / `id -g`.
@@ -80,6 +80,8 @@ KOMABOX_ADMIN_KEY="$(openssl rand -hex 16)" ./komabox-<os>-<arch>
 Binaries read configuration from `KOMABOX_*` environment variables (See [.env.example](.env.example)). By default it listens on port `4511` and uses `./data`, `./torrents`, and `./repo` in the current working directory. Open `http://localhost:4511` to access the dashboard.
 
 ## Web Reader
+
+From `http://localhost:4511`, you can read streamed releases directly in the browser after signing in to the web dashboard — no Mihon, Aidoku, Paperback, or extra install needed.
 
 The dashboard's **Reader** page is powered by [komabox-reader](https://github.com/komabox/reader), a standalone React manga reader library (MIT-licensed) that Komabox also maintains. It provides paged and long-strip layouts, RTL progression, gestures, keyboard shortcuts, and settings/progress persistence, and talks to this server through its Komabox adapter (`komabox-reader/komabox`) plus the streaming `/api/v1` endpoints.
 

@@ -4,7 +4,15 @@
 </a>
 
 # Komabox
+
 **Self-hosted manga streaming & aggregator**
+
+<a href="https://github.com/komabox/komabox/actions/workflows/ci.yml"><img src="https://github.com/komabox/komabox/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+<a href="https://github.com/komabox/komabox/releases"><img src="https://img.shields.io/github/v/release/komabox/komabox" alt="Latest release"></a>
+<a href="https://github.com/komabox/komabox/pkgs/container/komabox"><img src="https://img.shields.io/badge/ghcr.io-komabox%2Fkomabox-2496ED?logo=docker&amp;logoColor=white" alt="Docker image"></a>
+<br/>
+<a href="https://go.dev/"><img src="https://img.shields.io/github/go-mod/go-version/komabox/komabox?logo=go&amp;logoColor=white" alt="Go 1.27+"></a>
+<a href="LICENSE"><img src="https://img.shields.io/github/license/komabox/komabox" alt="License"></a>
 
 Read manga directly from **[Nyaa](https://en.wikipedia.org/wiki/Nyaa_Torrents)** on the browser, [Mihon](https://mihon.app/), [Aidoku](https://aidoku.app/), and [Paperback](https://paperback.moe/) <br/>with a self-hosted indexer, debrid services, and BitTorrent.
 </div>
@@ -20,6 +28,9 @@ Read manga directly from **[Nyaa](https://en.wikipedia.org/wiki/Nyaa_Torrents)**
 - Optional server-side page downscaling in the browser and client extensions to save bandwidth
 
 ## Quick Start
+
+> [!WARNING]
+> Komabox is currently in pre-release. There may be breaking changes and bugs between updates. Please report any issues on [GitHub Issues](https://github.com/komabox/komabox/issues), thank you!
 
 ### Launch Server with Docker Compose
 

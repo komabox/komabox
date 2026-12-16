@@ -162,7 +162,7 @@ export function ReaderLayout() {
                     className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-xs text-neutral-200 hover:bg-neutral-800"
                   >
                     <LogOut className="h-3.5 w-3.5 shrink-0 text-neutral-400" />
-                    Clear token
+                    Clear Token
                   </button>
                 )}
               </div>

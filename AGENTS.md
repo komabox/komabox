@@ -80,17 +80,17 @@ Komabox is a self-hosted **manga torrent aggregation and streaming server** writ
 - **Mihon (`extensions/mihon`)**:
   - Keep `kotlin.stdlib.default.dependency=false` in `gradle.properties` and keep `kotlin-stdlib-jdk8`, `extensions-lib`, `injekt`, `okhttp`, `kotlinx-coroutines-core`, and `preference-ktx` as `compileOnly` in `build.gradle.kts` to prevent `LinkageError` in Mihon's classloader.
   - Keep `android:usesCleartextTraffic="true"` and `extensions-lib` `1.6` metadata in `AndroidManifest.xml`, and `platform: linux/amd64` in `deploy/compose.mihon.yml` for Android SDK `x86_64` binaries.
-  - Keep `DEFAULT_BASE_URL = ""` in `Komabox.kt`; `build-repo.sh` injects optional `EXTENSION_DEFAULT_URL` into it. The UI hint example is `http://192.168.1.10:4511`, and missing/unreachable URL messages are shared copy across all four extensions.
-  - `internal/api/repo.go` replaces `__BASE_URL__` dynamically in `.json` files, while `index.pb` bakes optional `EXTENSION_DEFAULT_URL` at build time.
+  - Keep `DEFAULT_BASE_URL = ""` in `Komabox.kt`; `build-repo.sh` injects optional `KOMABOX_PUBLIC_URL` into it. The UI hint example is `http://192.168.1.10:4511`, and missing/unreachable URL messages are shared copy across all four extensions.
+  - `internal/api/repo.go` replaces `__BASE_URL__` dynamically in `.json` files, while `index.pb` bakes optional `KOMABOX_PUBLIC_URL` at build time.
   - Keep Java/Kotlin target on **Java 11** (`JavaVersion.VERSION_11` / `JvmTarget.JVM_11`) and keep `build-repo.sh` publishing the V1-signed JVM `.jar` alongside the `.apk` (`jarUrl` in `index.json` and field `501` in `index.pb`) so JVM-based clients (Tachimanga / Suwayomi) load bytecode directly without `dex2jar`.
   - `build-repo.sh` auto-generates `secrets/mihon.jks` with default `komabox` / `komabox-dev-pass` when missing (no keystore env vars needed in `.env.example`).
 - **Aidoku (`extensions/aidoku`)**:
-  - Must remain `#![no_std]` for `wasm32-unknown-unknown`. Keep `DEFAULT_BASE_URL = ""` in `src/lib.rs` and a blank `server_url` default in `res/settings.json`; `build-repo.sh` injects `EXTENSION_DEFAULT_URL` into them when set. Keep `http://localhost:4511` in `res/source.json` for `build-repo.sh` `sed` substitution.
+  - Must remain `#![no_std]` for `wasm32-unknown-unknown`. Keep `DEFAULT_BASE_URL = ""` in `src/lib.rs` and a blank `server_url` default in `res/settings.json`; `build-repo.sh` injects `KOMABOX_PUBLIC_URL` into them when set. Keep `http://localhost:4511` in `res/source.json` for `build-repo.sh` `sed` substitution.
 - **Paperback 0.9 (`extensions/paperback`)**:
   - Uses `node:26-bookworm-slim` and `@paperback/types` / `@paperback/toolchain` `1.0.0-alpha.64`. Keep `typescript` on `^5.7.0` (do **not** bump to TypeScript `7.0.x`, which removed the programmatic Node.js compiler API used by JS/TS bundler toolchains).
-  - Keep `DEFAULT_SERVER_URL = ""` in `src/Komabox/KomaboxSettings.ts`; `build-repo.sh` injects `EXTENSION_DEFAULT_URL` into it when set.
+  - Keep `DEFAULT_SERVER_URL = ""` in `src/Komabox/KomaboxSettings.ts`; `build-repo.sh` injects `KOMABOX_PUBLIC_URL` into it when set.
 - **Paperback 0.8 (`extensions/paperback-08`)**:
-  - Uses `node:22-bookworm-slim` and `@paperback/types` / `@paperback/toolchain` `0.8.7` with `typescript` `^5.7.0`. Keep `DEFAULT_SERVER_URL = ""` in `src/Komabox/KomaboxSettings.ts`; `build-repo.sh` injects `EXTENSION_DEFAULT_URL` into it when set.
+  - Uses `node:22-bookworm-slim` and `@paperback/types` / `@paperback/toolchain` `0.8.7` with `typescript` `^5.7.0`. Keep `DEFAULT_SERVER_URL = ""` in `src/Komabox/KomaboxSettings.ts`; `build-repo.sh` injects `KOMABOX_PUBLIC_URL` into it when set.
 
 ### Web Frontend & Reader
 - **The browser reader is the external [`komabox-reader`](https://github.com/komabox/reader) package (MIT, same org), not in-repo code.** `web/frontend/src/pages/ReaderPage.tsx` is only a host: it maps `/api/v1` releases to `ChapterRef`s and delegates rendering to `<Reader>` with `createKomaboxSource`. Fix reader UI/behavior upstream and bump the dependency; do not fork reader internals into this repo.

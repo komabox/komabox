@@ -7,7 +7,7 @@ rm -rf /tmp/paperback-build
 cp -r /workspace /tmp/paperback-build
 cd /tmp/paperback-build
 
-DEFAULT_URL="${EXTENSION_DEFAULT_URL:-}"
+DEFAULT_URL="${KOMABOX_PUBLIC_URL:-}"
 DEFAULT_URL="${DEFAULT_URL%/}"
 if [ -n "$DEFAULT_URL" ]; then
   sed -i "s|export const DEFAULT_SERVER_URL = \"\";|export const DEFAULT_SERVER_URL = \"${DEFAULT_URL}\";|" src/Komabox/KomaboxSettings.ts

@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { Copy, ExternalLink, Save, Sparkles } from "lucide-react";
 import { IndexerUrlField } from "../components/IndexerUrlField";
+import { ServerUrlRow } from "../components/ServerUrlRow";
 import { useApp } from "../context/AppContext";
 import { apiJSON } from "../lib/api";
 import { useDocumentTitle } from "../lib/documentTitle";
@@ -176,6 +177,9 @@ export function SettingsPage() {
       {/* Extension Repositories */}
       <div className="rounded-xl border border-neutral-800 bg-neutral-900/80 p-4 space-y-3">
         <h3 className="text-sm font-semibold text-neutral-100">Extension Repositories</h3>
+        {overview?.serverUrl && (
+          <ServerUrlRow url={overview.serverUrl} notify={notify} />
+        )}
         <div className="space-y-2">
           {Object.entries(repos).map(([name, url]) => {
             const label = formatRepoLabel(name);

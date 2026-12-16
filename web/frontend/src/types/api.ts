@@ -91,6 +91,7 @@ export interface AdminOverview {
   p2pDisabled?: boolean;
   setupCompleted?: boolean;
   stats: CacheStats;
+  serverUrl?: string;
   repos: Record<string, string>;
 }
 

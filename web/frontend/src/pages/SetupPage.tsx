@@ -21,6 +21,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import { IndexerUrlField } from "../components/IndexerUrlField";
+import { ServerUrlRow } from "../components/ServerUrlRow";
 import { DeleteUncachedProbeToggle } from "../components/DeleteUncachedProbeToggle";
 import { OnDemandHideWarning } from "../components/OnDemandHideWarning";
 import {
@@ -877,7 +878,7 @@ export function SetupPage() {
                   </div>
 
                   {/* Client Extension Repos */}
-                  {Object.keys(repos).length > 0 && (
+                  {(Object.keys(repos).length > 0 || overview?.serverUrl) && (
                     <div className="space-y-2.5">
                       <div>
                         <h3 className="text-xs font-semibold uppercase tracking-wider text-neutral-300">
@@ -888,6 +889,9 @@ export function SetupPage() {
                           Komabox server URL in extension settings.
                         </p>
                       </div>
+                      {overview?.serverUrl && (
+                        <ServerUrlRow url={overview.serverUrl} notify={notify} />
+                      )}
                       <div className="space-y-2">
                         {Object.entries(repos).map(([name, url]) => {
                           const label = formatRepoLabel(name);

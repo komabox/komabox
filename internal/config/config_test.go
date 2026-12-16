@@ -191,10 +191,17 @@ func TestLoadPort(t *testing.T) {
 		}
 	})
 
-	t.Run("extension default url trimmed", func(t *testing.T) {
-		t.Setenv("EXTENSION_DEFAULT_URL", "https://komabox.example.test/")
-		if got := Load().ExtensionDefaultURL; got != "https://komabox.example.test" {
+	t.Run("public url trimmed", func(t *testing.T) {
+		t.Setenv("KOMABOX_PUBLIC_URL", "https://komabox.example.test/")
+		if got := Load().PublicURL; got != "https://komabox.example.test" {
 			t.Fatalf("expected https://komabox.example.test, got %q", got)
+		}
+	})
+
+	t.Run("legacy extension default url ignored", func(t *testing.T) {
+		t.Setenv("EXTENSION_DEFAULT_URL", "https://legacy.example.test")
+		if got := Load().PublicURL; got != "" {
+			t.Fatalf("expected legacy EXTENSION_DEFAULT_URL to be ignored, got %q", got)
 		}
 	})
 }

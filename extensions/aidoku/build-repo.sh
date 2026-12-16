@@ -9,7 +9,7 @@ rm -rf /tmp/aidoku-build /tmp/aidoku-pkg
 cp -r /workspace /tmp/aidoku-build
 cd /tmp/aidoku-build
 
-DEFAULT_URL="${EXTENSION_DEFAULT_URL:-}"
+DEFAULT_URL="${KOMABOX_PUBLIC_URL:-}"
 DEFAULT_URL="${DEFAULT_URL%/}"
 if [ -n "$DEFAULT_URL" ]; then
   sed -i "s|const DEFAULT_BASE_URL: &str = \"\";|const DEFAULT_BASE_URL: \&str = \"${DEFAULT_URL}\";|" src/lib.rs

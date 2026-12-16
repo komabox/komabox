@@ -75,7 +75,7 @@ You may add the pre-built repository by visiting https://komabox.github.io/komab
 
 Prefer to build and self-host the extensions yourself via Docker Compose? Run `docker compose --profile all up --build -d`.
 
-See [EXTENSION.md](EXTENSION.md) for individual builder commands, pre-filling `EXTENSION_DEFAULT_URL`, signing keystores, and self-hosted `/repo/{client}` URLs.
+See [EXTENSION.md](EXTENSION.md) for individual builder commands, pre-filling `KOMABOX_PUBLIC_URL`, signing keystores, and self-hosted `/repo/{client}` URLs.
 
 ### Alternative: Standalone Binary
 

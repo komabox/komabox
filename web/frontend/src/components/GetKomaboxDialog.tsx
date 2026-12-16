@@ -8,6 +8,7 @@ import { copyToClipboard } from "../lib/clipboard";
 import { isIosDevice } from "../lib/pwa";
 import { formatRepoLabel, getRepoDirectAdd } from "../lib/repos";
 import type { PwaInstallState } from "../lib/usePwaInstall";
+import { ServerUrlRow } from "./ServerUrlRow";
 
 interface GetKomaboxDialogProps {
   open: boolean;
@@ -23,6 +24,7 @@ export function GetKomaboxDialog({
   install,
 }: GetKomaboxDialogProps) {
   const [repos, setRepos] = useState<Record<string, string>>({});
+  const [serverUrl, setServerUrl] = useState("");
   const [loadingRepos, setLoadingRepos] = useState(false);
   const [reposError, setReposError] = useState<string | null>(null);
   const [copiedClient, setCopiedClient] = useState<string | null>(null);
@@ -49,13 +51,16 @@ export function GetKomaboxDialog({
     let cancelled = false;
     setLoadingRepos(true);
     setReposError(null);
-    apiJSON<{ repos: Record<string, string> }>("/api/v1/repos", {
+    apiJSON<{ repos: Record<string, string>; serverUrl?: string }>("/api/v1/repos", {
       accessTokenOnly: true,
       cacheTtlMs: DEFAULT_PAGE_CACHE_TTL_MS,
       bypassCache: retryNonce > 0,
     })
       .then((res) => {
-        if (!cancelled) setRepos(res.repos || {});
+        if (!cancelled) {
+          setRepos(res.repos || {});
+          setServerUrl(res.serverUrl || "");
+        }
       })
       .catch((err) => {
         if (!cancelled) {
@@ -160,6 +165,8 @@ export function GetKomaboxDialog({
             Add the repository URL in Mihon, Aidoku, or Paperback, then set your server URL in the
             extension settings.
           </p>
+
+          {serverUrl && <ServerUrlRow url={serverUrl} className="mt-3" />}
 
           {loadingRepos ? (
             <p className="mt-3 text-xs text-neutral-500">Loading repositories...</p>

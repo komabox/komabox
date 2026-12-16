@@ -17,7 +17,7 @@ rm -rf /tmp/mihon-build
 cp -r /workspace /tmp/mihon-build
 cd /tmp/mihon-build
 
-DEFAULT_URL="${EXTENSION_DEFAULT_URL:-}"
+DEFAULT_URL="${KOMABOX_PUBLIC_URL:-}"
 DEFAULT_URL="${DEFAULT_URL%/}"
 if [ -n "$DEFAULT_URL" ]; then
   sed -i "s|private const val DEFAULT_BASE_URL = \"\"|private const val DEFAULT_BASE_URL = \"${DEFAULT_URL}\"|" \

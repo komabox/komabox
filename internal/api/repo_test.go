@@ -50,8 +50,8 @@ func TestHandleReposEndpoint(t *testing.T) {
 
 	srv := &Server{
 		cfg: config.Config{
-			RepoDir:             dir,
-			ExtensionDefaultURL: "https://komabox.example.test",
+			RepoDir:   dir,
+			PublicURL: "https://komabox.example.test",
 		},
 	}
 	handler := srv.withAPIAuth(srv.handleRepos)
@@ -63,7 +63,8 @@ func TestHandleReposEndpoint(t *testing.T) {
 		t.Fatalf("status = %d, want 200 body=%s", rec.Code, rec.Body.String())
 	}
 	var payload struct {
-		Repos map[string]string `json:"repos"`
+		Repos     map[string]string `json:"repos"`
+		ServerURL string            `json:"serverUrl"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
 		t.Fatalf("unmarshal repos: %v", err)
@@ -73,6 +74,9 @@ func TestHandleReposEndpoint(t *testing.T) {
 	}
 	if got := payload.Repos["aidoku"]; got != publicRepoBaseURL+"/aidoku/index.json" {
 		t.Fatalf("aidoku url = %q", got)
+	}
+	if got := payload.ServerURL; got != "https://komabox.example.test" {
+		t.Fatalf("serverUrl = %q, want https://komabox.example.test", got)
 	}
 }
 
@@ -89,13 +93,14 @@ func TestHandleReposEndpointRequestHost(t *testing.T) {
 	handler := srv.withAPIAuth(srv.handleRepos)
 
 	for _, tc := range []struct {
-		name   string
-		host   string
-		proto  string
-		expect string
+		name         string
+		host         string
+		proto        string
+		expect       string
+		expectServer string
 	}{
-		{name: "http", host: "lan.example.test:4511", expect: "http://lan.example.test:4511/repo/mihon/index.min.json"},
-		{name: "forwarded https", host: "lan.example.test:4511", proto: "https", expect: "https://lan.example.test:4511/repo/mihon/index.min.json"},
+		{name: "http", host: "lan.example.test:4511", expect: "http://lan.example.test:4511/repo/mihon/index.min.json", expectServer: "http://lan.example.test:4511"},
+		{name: "forwarded https", host: "lan.example.test:4511", proto: "https", expect: "https://lan.example.test:4511/repo/mihon/index.min.json", expectServer: "https://lan.example.test:4511"},
 	} {
 		req := httptest.NewRequest(http.MethodGet, "http://"+tc.host+"/api/v1/repos", nil)
 		req.Host = tc.host
@@ -108,13 +113,17 @@ func TestHandleReposEndpointRequestHost(t *testing.T) {
 			t.Fatalf("%s: status = %d", tc.name, rec.Code)
 		}
 		var payload struct {
-			Repos map[string]string `json:"repos"`
+			Repos     map[string]string `json:"repos"`
+			ServerURL string            `json:"serverUrl"`
 		}
 		if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
 			t.Fatalf("%s: unmarshal: %v", tc.name, err)
 		}
 		if got := payload.Repos["mihon"]; got != tc.expect {
 			t.Fatalf("%s: mihon url = %q, want %q", tc.name, got, tc.expect)
+		}
+		if got := payload.ServerURL; got != tc.expectServer {
+			t.Fatalf("%s: serverUrl = %q, want %q", tc.name, got, tc.expectServer)
 		}
 	}
 }

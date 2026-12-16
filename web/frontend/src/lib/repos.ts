@@ -7,6 +7,15 @@ export interface DirectAddConfig {
   className: string;
 }
 
+export function isLoopbackUrl(rawUrl: string): boolean {
+  try {
+    const host = new URL(rawUrl).hostname.toLowerCase();
+    return host === "localhost" || host === "127.0.0.1" || host === "[::1]" || host === "::1";
+  } catch {
+    return false;
+  }
+}
+
 export function formatRepoLabel(name: string): string {
   switch (name.toLowerCase()) {
     case "aidoku":

@@ -14,8 +14,10 @@ import (
 
 func (s *Server) handleRepos(w http.ResponseWriter, r *http.Request) {
 	cfg := s.getConfig()
+	baseURL := s.resolveBaseURL(r)
 	writeJSON(w, http.StatusOK, map[string]any{
-		"repos": repoURLs(cfg.RepoDir, s.resolveBaseURL(r)),
+		"serverUrl": baseURL,
+		"repos":     repoURLs(cfg.RepoDir, baseURL),
 	})
 }
 
@@ -76,8 +78,8 @@ func (s *Server) handleRepoFile(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) resolveBaseURL(r *http.Request) string {
-	if extURL := strings.TrimRight(strings.TrimSpace(s.getConfig().ExtensionDefaultURL), "/"); extURL != "" {
-		return extURL
+	if publicURL := strings.TrimRight(strings.TrimSpace(s.getConfig().PublicURL), "/"); publicURL != "" {
+		return publicURL
 	}
 	scheme := "http"
 	if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {

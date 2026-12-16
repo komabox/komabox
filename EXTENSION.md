@@ -4,15 +4,15 @@ Komabox includes thin client extensions for **Mihon**, **Aidoku**, **Paperback**
 
 ## Optional: Pre-fill Default Server URL
 
-By default, freshly built extensions leave the Server URL unset and show a clear message asking the user to open extension settings and enter their Komabox server URL. Before building, you can set `EXTENSION_DEFAULT_URL` in `.env` (for example, `http://192.168.1.10:4511` or `https://komabox.example.com`) so freshly installed extensions default to your Komabox server:
+By default, freshly built extensions leave the Server URL unset and show a clear message asking the user to open extension settings and enter their Komabox server URL. Before building, you can set `KOMABOX_PUBLIC_URL` in `.env` (for example, `http://192.168.1.10:4511` or `https://komabox.example.com`) so freshly installed extensions default to your Komabox server:
 
 ```dotenv
-EXTENSION_DEFAULT_URL=http://192.168.1.10:4511
+KOMABOX_PUBLIC_URL=http://192.168.1.10:4511
 ```
 
 - If left blank, extensions have no configured server URL and fail fast with setup instructions instead of pointing at localhost.
 - All clients allow changing the Komabox Server URL and optional Access Token directly in extension settings after installation.
-- Komabox dynamically substitutes `__BASE_URL__` in served `.json` repo indexes from the incoming request (`Host` and `X-Forwarded-Proto`). For Mihon's binary `index.pb`, `EXTENSION_DEFAULT_URL` is baked in at build time.
+- Komabox dynamically substitutes `__BASE_URL__` in served `.json` repo indexes from the incoming request (`Host` and `X-Forwarded-Proto`). For Mihon's binary `index.pb`, `KOMABOX_PUBLIC_URL` is baked in at build time.
 
 ## Build with Docker Compose
 
@@ -102,7 +102,7 @@ FINGERPRINT=$(keytool -list -v -keystore secrets/mihon.jks -storepass komabox-de
   | awk -F'SHA256: ' '/SHA256:/{print $2; exit}' | tr -d ':' | tr '[:upper:]' '[:lower:]')
 python3 extensions/mihon/generate-store.py \
   eu.kanade.tachiyomi.extension.all.komabox "$APK_NAME" 106001 1.6.1 1.6 \
-  "$FINGERPRINT" "${EXTENSION_DEFAULT_URL:-http://10.0.2.2:4511}" \
+  "$FINGERPRINT" "${KOMABOX_PUBLIC_URL:-http://10.0.2.2:4511}" \
   --out-dir repo/mihon
 ```
 
@@ -176,6 +176,6 @@ Once built, add the corresponding repository URL in your reader app (also shown 
 
 ## Rebuilding
 
-Re-run the relevant `docker compose --profile <client> run --rm --build <client>-builder` command after editing extension source code or changing `EXTENSION_DEFAULT_URL`. Docker volumes cache Gradle, Cargo, and npm dependencies between runs.
+Re-run the relevant `docker compose --profile <client> run --rm --build <client>-builder` command after editing extension source code or changing `KOMABOX_PUBLIC_URL`. Docker volumes cache Gradle, Cargo, and npm dependencies between runs.
 
 Both `repo/` and `secrets/` are ignored by `.gitignore` and should never be committed.

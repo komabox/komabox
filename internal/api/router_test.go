@@ -1326,57 +1326,61 @@ func TestRepoURLPriority(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	makeRouter := func(extDefaultURL string) http.Handler {
+	makeRouter := func(publicURL string) http.Handler {
 		cfg := config.Load()
 		cfg.AdminKey = testAdminKey
 		cfg.DataDir = filepath.Join(tmp, "data")
 		cfg.TorrentDir = filepath.Join(tmp, "torrents")
 		cfg.RepoDir = filepath.Join(tmp, "repo")
-		cfg.ExtensionDefaultURL = extDefaultURL
+		cfg.PublicURL = publicURL
 		return withTestAdmin(NewRouterWithDeps(Dependencies{
 			Config: cfg,
 			Store:  st,
 		}))
 	}
 
-	// 1. EXTENSION_DEFAULT_URL takes precedence over incoming request host for local repos,
+	// 1. KOMABOX_PUBLIC_URL takes precedence over incoming request host for local repos,
 	//    while missing local repos fall back to GitHub Pages.
-	rWithExt := makeRouter("https://komabox.example.test/")
+	rWithPublicURL := makeRouter("https://komabox.example.test/")
 	req := httptest.NewRequest(http.MethodGet, "/admin/api/overview", nil)
 	req.Host = "internal.local:4511"
 	rec := httptest.NewRecorder()
-	rWithExt.ServeHTTP(rec, req)
+	rWithPublicURL.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d body=%s", rec.Code, rec.Body.String())
 	}
 	var ov struct {
-		Repos map[string]string `json:"repos"`
+		Repos     map[string]string `json:"repos"`
+		ServerURL string            `json:"serverUrl"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &ov); err != nil {
 		t.Fatalf("unmarshal overview: %v", err)
 	}
 	if got := ov.Repos["mihon"]; got != "https://komabox.example.test/repo/mihon/index.min.json" {
-		t.Fatalf("expected EXTENSION_DEFAULT_URL for mihon, got %q", got)
+		t.Fatalf("expected public URL for mihon, got %q", got)
 	}
 	if got := ov.Repos["aidoku"]; got != publicRepoBaseURL+"/aidoku/index.json" {
 		t.Fatalf("expected GitHub Pages fallback for aidoku, got %q", got)
 	}
+	if got := ov.ServerURL; got != "https://komabox.example.test" {
+		t.Fatalf("expected public URL serverUrl, got %q", got)
+	}
 
-	// Also verifies /repo/mihon/index.min.json substitutes EXTENSION_DEFAULT_URL.
+	// Also verifies /repo/mihon/index.min.json substitutes KOMABOX_PUBLIC_URL.
 	reqRepo := httptest.NewRequest(http.MethodGet, "/repo/mihon/index.min.json", nil)
 	reqRepo.Host = "internal.local:4511"
 	recRepo := httptest.NewRecorder()
-	rWithExt.ServeHTTP(recRepo, reqRepo)
+	rWithPublicURL.ServeHTTP(recRepo, reqRepo)
 	if recRepo.Code != http.StatusOK || !bytes.Contains(recRepo.Body.Bytes(), []byte(`"https://komabox.example.test"`)) {
-		t.Fatalf("expected EXTENSION_DEFAULT_URL in repo json, got code=%d body=%s", recRepo.Code, recRepo.Body.String())
+		t.Fatalf("expected public URL in repo json, got code=%d body=%s", recRepo.Code, recRepo.Body.String())
 	}
 
-	// 2. When EXTENSION_DEFAULT_URL is unset, local repos use incoming HTTP request.
-	rNoExt := makeRouter("")
+	// 2. When KOMABOX_PUBLIC_URL is unset, local repos use incoming HTTP request.
+	rNoPublicURL := makeRouter("")
 	req2 := httptest.NewRequest(http.MethodGet, "/admin/api/overview", nil)
 	req2.Host = "lan.example.test:4511"
 	rec2 := httptest.NewRecorder()
-	rNoExt.ServeHTTP(rec2, req2)
+	rNoPublicURL.ServeHTTP(rec2, req2)
 	if rec2.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d", rec2.Code)
 	}
@@ -1389,6 +1393,9 @@ func TestRepoURLPriority(t *testing.T) {
 	}
 	if got := ov.Repos["aidoku"]; got != publicRepoBaseURL+"/aidoku/index.json" {
 		t.Fatalf("expected GitHub Pages fallback for aidoku, got %q", got)
+	}
+	if got := ov.ServerURL; got != "http://lan.example.test:4511" {
+		t.Fatalf("expected request host serverUrl, got %q", got)
 	}
 }
 

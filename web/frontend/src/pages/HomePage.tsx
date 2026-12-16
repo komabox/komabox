@@ -17,6 +17,7 @@ import {
   Settings,
 } from "lucide-react";
 import { CarouselScrollButtons } from "../components/CarouselScrollButtons";
+import { ServerUrlRow } from "../components/ServerUrlRow";
 import { useApp } from "../context/AppContext";
 import { apiJSON, DEFAULT_PAGE_CACHE_TTL_MS, peekCachedJSON } from "../lib/api";
 import { copyToClipboard } from "../lib/clipboard";
@@ -644,7 +645,7 @@ export function HomePage() {
       </section>
 
       {/* Client Extension Repositories */}
-      {repoEntries.length > 0 && (
+      {(repoEntries.length > 0 || overview?.serverUrl) && (
         <section className="rounded-xl border border-neutral-800 bg-neutral-900/80 p-4">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <div>
@@ -661,44 +662,49 @@ export function HomePage() {
               <ArrowRight className="h-3.5 w-3.5" />
             </Link>
           </div>
-          <div className="grid grid-cols-1 gap-2.5 md:grid-cols-3">
-            {repoEntries.map(([client, url]) => {
-              const label = formatRepoLabel(client);
-              const directAdd = getRepoDirectAdd(client, url);
-              return (
-                <div
-                  key={client}
-                  className="flex items-center justify-between gap-2 rounded-lg border border-neutral-800 bg-neutral-950/70 px-3 py-2"
-                >
-                  <div className="min-w-0">
-                    <div className="text-xs font-semibold text-neutral-200">{label}</div>
-                    <div className="truncate font-mono text-[11px] text-neutral-500">{url}</div>
-                  </div>
-                  <div className="flex shrink-0 items-center gap-1.5">
-                    {directAdd && (
-                      <a
-                        href={directAdd.href}
+          {overview?.serverUrl && (
+            <ServerUrlRow url={overview.serverUrl} notify={notify} className="mb-2.5" />
+          )}
+          {repoEntries.length > 0 && (
+            <div className="grid grid-cols-1 gap-2.5 md:grid-cols-3">
+              {repoEntries.map(([client, url]) => {
+                const label = formatRepoLabel(client);
+                const directAdd = getRepoDirectAdd(client, url);
+                return (
+                  <div
+                    key={client}
+                    className="flex items-center justify-between gap-2 rounded-lg border border-neutral-800 bg-neutral-950/70 px-3 py-2"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold text-neutral-200">{label}</div>
+                      <div className="truncate font-mono text-[11px] text-neutral-500">{url}</div>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      {directAdd && (
+                        <a
+                          href={directAdd.href}
+                          className="inline-flex items-center justify-center rounded-md border border-neutral-700 bg-neutral-800 p-1.5 text-neutral-200 hover:border-neutral-500"
+                          title={directAdd.label}
+                          aria-label={directAdd.label}
+                        >
+                          <ExternalLink className="h-3.5 w-3.5" />
+                        </a>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => void copyText(url, label)}
                         className="inline-flex items-center justify-center rounded-md border border-neutral-700 bg-neutral-800 p-1.5 text-neutral-200 hover:border-neutral-500"
-                        title={directAdd.label}
-                        aria-label={directAdd.label}
+                        title={`Copy ${label} repo URL`}
+                        aria-label={`Copy ${label} repo URL`}
                       >
-                        <ExternalLink className="h-3.5 w-3.5" />
-                      </a>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => void copyText(url, label)}
-                      className="inline-flex items-center justify-center rounded-md border border-neutral-700 bg-neutral-800 p-1.5 text-neutral-200 hover:border-neutral-500"
-                      title={`Copy ${label} repo URL`}
-                      aria-label={`Copy ${label} repo URL`}
-                    >
-                      <Copy className="h-3.5 w-3.5" />
-                    </button>
+                        <Copy className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
                   </div>
-                </div>
-              );
-            })}
-          </div>
+                );
+              })}
+            </div>
+          )}
         </section>
       )}
     </div>

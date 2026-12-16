@@ -561,6 +561,10 @@ func (s *Server) handleAdminListMappings(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *Server) handleAdminUpsertMapping(w http.ResponseWriter, r *http.Request) {
+	if s.catalog == nil {
+		writeError(w, http.StatusServiceUnavailable, "catalog service unavailable")
+		return
+	}
 	var body struct {
 		NormalizedTitle string `json:"normalizedTitle"`
 		AniListID       int    `json:"anilistId"`
@@ -571,7 +575,8 @@ func (s *Server) handleAdminUpsertMapping(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusBadRequest, "invalid json body")
 		return
 	}
-	if strings.TrimSpace(body.NormalizedTitle) == "" {
+	normalizedTitle := strings.TrimSpace(body.NormalizedTitle)
+	if normalizedTitle == "" {
 		writeError(w, http.StatusBadRequest, "normalizedTitle is required")
 		return
 	}
@@ -582,33 +587,13 @@ func (s *Server) handleAdminUpsertMapping(w http.ResponseWriter, r *http.Request
 			return
 		}
 	}
-	if body.AniListID > 0 && s.metadata != nil {
-		if meta, err := s.metadata.GetMangaByID(r.Context(), body.AniListID); err == nil {
-			_ = s.store.UpsertMetadata(r.Context(), store.MetadataRecord{
-				AniListID:   meta.AniListID,
-				Title:       meta.Title,
-				AltTitles:   meta.AltTitles,
-				CoverURL:    meta.CoverURL,
-				Description: meta.Description,
-				Genres:      meta.Genres,
-				Status:      meta.Status,
-				ExpiresAt:   time.Now().UTC().Add(24 * time.Hour).Unix(),
-			})
-		}
-	}
-	err := s.store.UpsertTitleMapping(r.Context(), store.TitleMappingRecord{
-		NormalizedTitle: body.NormalizedTitle,
-		AniListID:       body.AniListID,
-		ManualOverride:  true,
-		CustomCoverURL:  customCover,
-		DisplayTitle:    strings.TrimSpace(body.DisplayTitle),
-		UpdatedAt:       time.Now().UTC().Unix(),
-	})
+	displayTitle := strings.TrimSpace(body.DisplayTitle)
+	err := s.catalog.SaveManualTitleMappings(r.Context(), []string{normalizedTitle}, body.AniListID, displayTitle, customCover)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	adminLogger.InfoContext(r.Context(), "admin saved title mapping override", "normalizedTitle", body.NormalizedTitle, "anilistId", body.AniListID)
+	adminLogger.InfoContext(r.Context(), "admin saved title mapping override", "normalizedTitle", normalizedTitle, "anilistId", body.AniListID)
 	writeJSON(w, http.StatusOK, map[string]string{"status": "saved"})
 }
 

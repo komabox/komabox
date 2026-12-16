@@ -8,10 +8,8 @@ import (
 	"errors"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/komabox/komabox/internal/catalog"
-	"github.com/komabox/komabox/internal/store"
 	"github.com/komabox/komabox/internal/transfer"
 )
 
@@ -123,6 +121,10 @@ func (s *Server) handleAdminLibraryList(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *Server) handleAdminLibraryUpdateSeries(w http.ResponseWriter, r *http.Request) {
+	if s.catalog == nil {
+		writeError(w, http.StatusServiceUnavailable, "catalog service unavailable")
+		return
+	}
 	var body struct {
 		NormalizedTitles []string `json:"normalizedTitles"`
 		AniListID        int      `json:"anilistId"`
@@ -150,33 +152,9 @@ func (s *Server) handleAdminLibraryUpdateSeries(w http.ResponseWriter, r *http.R
 			return
 		}
 	}
-	if body.AniListID > 0 && s.metadata != nil {
-		if meta, err := s.metadata.GetMangaByID(r.Context(), body.AniListID); err == nil {
-			_ = s.store.UpsertMetadata(r.Context(), store.MetadataRecord{
-				AniListID:   meta.AniListID,
-				Title:       meta.Title,
-				AltTitles:   meta.AltTitles,
-				CoverURL:    meta.CoverURL,
-				Description: meta.Description,
-				Genres:      meta.Genres,
-				Status:      meta.Status,
-				ExpiresAt:   time.Now().UTC().Add(24 * time.Hour).Unix(),
-			})
-		}
-	}
-	now := time.Now().UTC().Unix()
-	for _, key := range keys {
-		if err := s.store.UpsertTitleMapping(r.Context(), store.TitleMappingRecord{
-			NormalizedTitle: key,
-			AniListID:       body.AniListID,
-			ManualOverride:  true,
-			CustomCoverURL:  customCover,
-			DisplayTitle:    displayTitle,
-			UpdatedAt:       now,
-		}); err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
-			return
-		}
+	if err := s.catalog.SaveManualTitleMappings(r.Context(), keys, body.AniListID, displayTitle, customCover); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
 	}
 	adminLogger.InfoContext(r.Context(), "admin saved library series mapping", "keys", len(keys), "anilistId", body.AniListID)
 	writeJSON(w, http.StatusOK, map[string]string{"status": "saved"})
@@ -220,20 +198,6 @@ func (s *Server) handleAdminLibraryUpdateTorrentMatch(w http.ResponseWriter, r *
 	if body.AniListID < 0 {
 		writeError(w, http.StatusBadRequest, "anilistId must be non-negative")
 		return
-	}
-	if body.AniListID > 0 && s.metadata != nil {
-		if meta, err := s.metadata.GetMangaByID(r.Context(), body.AniListID); err == nil {
-			_ = s.store.UpsertMetadata(r.Context(), store.MetadataRecord{
-				AniListID:   meta.AniListID,
-				Title:       meta.Title,
-				AltTitles:   meta.AltTitles,
-				CoverURL:    meta.CoverURL,
-				Description: meta.Description,
-				Genres:      meta.Genres,
-				Status:      meta.Status,
-				ExpiresAt:   time.Now().UTC().Add(24 * time.Hour).Unix(),
-			})
-		}
 	}
 	hash := strings.ToLower(strings.TrimSpace(r.PathValue("infoHash")))
 	if err := s.catalog.UpdateTorrentMatch(r.Context(), hash, body.AniListID); err != nil {

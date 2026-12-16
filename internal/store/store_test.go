@@ -1018,6 +1018,41 @@ func TestGetManualMappingForAniListAndCategoryUpdate(t *testing.T) {
 	}
 }
 
+func TestListMetadataByIDsReturnsBatchResults(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatalf("Open failed: %v", err)
+	}
+	defer s.Close()
+	ctx := context.Background()
+	now := time.Unix(1700000000, 0).UTC()
+	for _, rec := range []MetadataRecord{
+		{AniListID: 11, Title: "Sample Eleven", AltTitles: []string{"Alt Eleven"}, CoverURL: "https://img.example.test/11.jpg", Genres: []string{"Action"}, Status: "RELEASING", ExpiresAt: now.Add(7 * 24 * time.Hour).Unix()},
+		{AniListID: 22, Title: "Sample Twenty-Two", CoverURL: "https://img.example.test/22.jpg", Status: "FINISHED", ExpiresAt: now.Add(30 * 24 * time.Hour).Unix()},
+	} {
+		if err := s.UpsertMetadata(ctx, rec); err != nil {
+			t.Fatalf("UpsertMetadata(%d) failed: %v", rec.AniListID, err)
+		}
+	}
+	got, err := s.ListMetadataByIDs(ctx, []int{11, 22, 999, 11, -1})
+	if err != nil {
+		t.Fatalf("ListMetadataByIDs failed: %v", err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("expected 2 records, got %+v", got)
+	}
+	if rec, ok := got[11]; !ok || rec.Title != "Sample Eleven" || len(rec.AltTitles) != 1 || rec.AltTitles[0] != "Alt Eleven" || rec.Status != "RELEASING" {
+		t.Fatalf("unexpected record 11: %+v ok=%v", rec, ok)
+	}
+	if rec, ok := got[22]; !ok || rec.Title != "Sample Twenty-Two" || len(rec.Genres) != 0 {
+		t.Fatalf("unexpected record 22: %+v ok=%v", rec, ok)
+	}
+	empty, err := s.ListMetadataByIDs(ctx, nil)
+	if err != nil || len(empty) != 0 {
+		t.Fatalf("expected empty result for no IDs, got %+v err=%v", empty, err)
+	}
+}
+
 func TestSetSettingsAppliesSetAndDeleteAtomically(t *testing.T) {
 	s, err := Open(filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {

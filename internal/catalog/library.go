@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"sort"
 	"strconv"
 	"strings"
 
@@ -196,23 +195,7 @@ func librarySeriesIDForMapping(m store.TitleMappingRecord) (string, int) {
 // ListLibrary builds series-grouped organizer rows from local entries and, when
 // scope=all, mapping-only rows from title_mappings.
 func (s *Service) ListLibrary(ctx context.Context, entries []LibraryEntry, q LibraryQuery) (LibraryPage, error) {
-	torrentMappings, err := s.store.ListTorrentMappings(ctx)
-	if err != nil {
-		return LibraryPage{}, err
-	}
-	mappingCache := make(map[string]*store.TitleMappingRecord)
-	getMapping := func(norm string) *store.TitleMappingRecord {
-		norm = strings.TrimSpace(strings.ToLower(norm))
-		if norm == "" {
-			return nil
-		}
-		if m, ok := mappingCache[norm]; ok {
-			return m
-		}
-		m, _ := s.store.GetTitleMapping(ctx, norm)
-		mappingCache[norm] = m
-		return m
-	}
+	resolver := s.newResolver(ctx, resolverOptions{prefetchMappings: true})
 
 	groups := make(map[string]*libraryGroup)
 	var order []string
@@ -249,28 +232,18 @@ func (s *Service) ListLibrary(ctx context.Context, entries []LibraryEntry, q Lib
 			continue
 		}
 		hash := strings.ToLower(strings.TrimSpace(e.InfoHash))
-		mapping := getMapping(norm)
-		torrentOverride, hasOverride := torrentMappings[hash]
-		anilistID := 0
-		if hasOverride {
-			anilistID = torrentOverride.AniListID
-		} else if mapping != nil && mapping.AniListID > 0 {
-			anilistID = mapping.AniListID
-		}
-		id := FormatNyaaSeriesID(norm)
-		if anilistID > 0 {
-			id = fmt.Sprintf("al:%d", anilistID)
-		}
-		g := ensureGroup(id, anilistID)
+		mapping := resolver.mappingForNorm(norm)
+		ref := resolver.localSeriesRef(hash, norm)
+		g := ensureGroup(ref.ID, ref.AniListID)
 		addKey(g, norm)
 		title := strings.TrimSpace(meta.SeriesTitle)
 		if title == "" {
 			title = strings.TrimSpace(e.Title)
 		}
-		if mapping != nil {
-			if dt := strings.TrimSpace(mapping.DisplayTitle); dt != "" {
-				title = dt
-			}
+		if !ref.Matched {
+			title = resolver.unmatchedSeries(norm, meta.SeriesTitle, e.Title, mapping).Summary.Title
+		} else if mapping != nil && strings.TrimSpace(mapping.DisplayTitle) != "" {
+			title = strings.TrimSpace(mapping.DisplayTitle)
 		}
 		if g.fallbackTitle == "" {
 			g.fallbackTitle = title
@@ -285,24 +258,20 @@ func (s *Service) ListLibrary(ctx context.Context, entries []LibraryEntry, q Lib
 			Missing:            e.Missing,
 			Size:               e.Size,
 			BytesDone:          e.BytesDone,
-			AniListID:          anilistID,
-			HasTorrentOverride: hasOverride,
+			AniListID:          ref.AniListID,
+			HasTorrentOverride: ref.HasTorrentOverride,
 		})
 		g.totalBytes += e.Size
 	}
 
 	if strings.EqualFold(strings.TrimSpace(q.Scope), "all") {
-		mappings, err := s.store.ListTitleMappings(ctx)
-		if err != nil {
-			return LibraryPage{}, err
-		}
+		mappings := resolver.allTitleMappings()
 		for i := range mappings {
 			m := mappings[i]
 			key := strings.TrimSpace(strings.ToLower(m.NormalizedTitle))
 			if key == "" {
 				continue
 			}
-			mappingCache[key] = &m
 			id, anilistID := librarySeriesIDForMapping(m)
 			g := ensureGroup(id, anilistID)
 			addKey(g, key)
@@ -316,6 +285,14 @@ func (s *Service) ListLibrary(ctx context.Context, entries []LibraryEntry, q Lib
 		}
 	}
 
+	metaIDs := make([]int, 0, len(groups))
+	for _, id := range order {
+		if g := groups[id]; g.anilistID > 0 {
+			metaIDs = append(metaIDs, g.anilistID)
+		}
+	}
+	resolver.prefetchCachedMetadata(metaIDs)
+
 	filtered := make([]LibrarySeries, 0, len(order))
 	queryLower := strings.ToLower(strings.TrimSpace(q.Query))
 	filter := strings.ToLower(strings.TrimSpace(q.Filter))
@@ -324,7 +301,7 @@ func (s *Service) ListLibrary(ctx context.Context, entries []LibraryEntry, q Lib
 		if len(g.keys) == 0 {
 			continue
 		}
-		series := s.finalizeLibraryGroup(ctx, g, getMapping)
+		series := s.finalizeLibraryGroup(g, resolver)
 		if !librarySeriesMatches(series, queryLower, filter) {
 			continue
 		}
@@ -366,64 +343,46 @@ func (s *Service) ListLibrary(ctx context.Context, entries []LibraryEntry, q Lib
 	}, nil
 }
 
-func (s *Service) finalizeLibraryGroup(
-	ctx context.Context,
-	g *libraryGroup,
-	getMapping func(string) *store.TitleMappingRecord,
-) LibrarySeries {
-	keys := append([]string(nil), g.keys...)
-	sort.Strings(keys)
-
-	var preferredCover string
-	var preferredCoverManual bool
-	var preferredCoverUpdated int64
-	var preferredDisplay string
-	var preferredDisplayManual bool
-	var preferredDisplayUpdated int64
-	manual := false
-	hasMapping := false
-	for _, key := range keys {
-		m := getMapping(key)
-		if m == nil {
-			continue
-		}
-		if g.anilistID > 0 && m.AniListID != g.anilistID {
-			continue
-		}
-		if g.anilistID == 0 && m.AniListID > 0 {
-			continue
-		}
-		hasMapping = true
-		if m.ManualOverride {
-			manual = true
-		}
-		if cover := strings.TrimSpace(m.CustomCoverURL); cover != "" &&
-			(preferredCover == "" || (m.ManualOverride && !preferredCoverManual) ||
-				(m.ManualOverride == preferredCoverManual && m.UpdatedAt > preferredCoverUpdated)) {
-			preferredCover = cover
-			preferredCoverManual = m.ManualOverride
-			preferredCoverUpdated = m.UpdatedAt
-		}
-		if display := strings.TrimSpace(m.DisplayTitle); display != "" &&
-			(preferredDisplay == "" || (m.ManualOverride && !preferredDisplayManual) ||
-				(m.ManualOverride == preferredDisplayManual && m.UpdatedAt > preferredDisplayUpdated)) {
-			preferredDisplay = display
-			preferredDisplayManual = m.ManualOverride
-			preferredDisplayUpdated = m.UpdatedAt
-		}
-	}
-
+func (s *Service) finalizeLibraryGroup(g *libraryGroup, resolver *seriesResolver) LibrarySeries {
 	normalizedKeys := append([]string(nil), g.keys...)
 	torrents := g.torrents
 	if torrents == nil {
 		torrents = make([]LibraryTorrent, 0)
 	}
 
-	if g.anilistID > 0 {
-		var cached *store.MetadataRecord
-		if meta, _, err := s.store.GetMetadata(ctx, g.anilistID, s.nowFn()); err == nil {
-			cached = meta
+	keyMappings := make([]store.TitleMappingRecord, 0, len(g.keys))
+	manual := false
+	hasMapping := false
+	for _, key := range g.keys {
+		m := resolver.mappingForNorm(key)
+		if m == nil {
+			continue
 		}
+		if g.anilistID > 0 && m.AniListID != g.anilistID {
+			continue
+		}
+		keyMappings = append(keyMappings, *m)
+		hasMapping = true
+		if m.ManualOverride {
+			manual = true
+		}
+	}
+
+	var preferred *store.TitleMappingRecord
+	if g.anilistID > 0 {
+		preferred = resolver.preferredMappingForAniList(g.anilistID)
+	} else {
+		preferred = selectPreferredMapping(keyMappings, false)
+	}
+	preferredCover := ""
+	preferredDisplay := ""
+	if preferred != nil {
+		preferredCover = strings.TrimSpace(preferred.CustomCoverURL)
+		preferredDisplay = strings.TrimSpace(preferred.DisplayTitle)
+	}
+
+	if g.anilistID > 0 {
+		cached := resolver.cachedMetadata(g.anilistID)
 		anilistTitle := ""
 		canonicalTitle := ""
 		metaCover := ""

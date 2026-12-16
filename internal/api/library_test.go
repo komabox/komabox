@@ -7,15 +7,39 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/komabox/komabox/internal/catalog"
 	"github.com/komabox/komabox/internal/config"
+	"github.com/komabox/komabox/internal/metadata"
 	"github.com/komabox/komabox/internal/store"
 )
+
+type statusStubEnricher struct {
+	statusByID map[int]string
+}
+
+func (e statusStubEnricher) SearchManga(_ context.Context, _ string, _ int) ([]metadata.SeriesMetadata, error) {
+	return nil, nil
+}
+
+func (e statusStubEnricher) GetMangaByID(_ context.Context, id int) (metadata.SeriesMetadata, error) {
+	return metadata.SeriesMetadata{
+		AniListID: id,
+		Title:     fmt.Sprintf("Sample Series %d", id),
+		CoverURL:  fmt.Sprintf("https://img.example.test/%d.jpg", id),
+		Status:    e.statusByID[id],
+	}, nil
+}
+
+func (e statusStubEnricher) MatchTitle(_ context.Context, _ string) (metadata.SeriesMetadata, float64, error) {
+	return metadata.SeriesMetadata{}, 0, nil
+}
 
 func newLibraryTestRouter(t *testing.T, st *store.Store) http.Handler {
 	t.Helper()
@@ -28,6 +52,75 @@ func newLibraryTestRouter(t *testing.T, st *store.Store) http.Handler {
 		Catalog:  cat,
 		Metadata: stubEnricher{},
 	}))
+}
+
+func TestAdminMappingWritesUseStandardMetadataTTL(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "library-api-ttl.db"))
+	if err != nil {
+		t.Fatalf("Open store failed: %v", err)
+	}
+	defer st.Close()
+
+	ctx := context.Background()
+	hash := "9191919191919191919191919191919191919191"
+	if err := st.UpsertTorrents(ctx, []store.TorrentRecord{{
+		InfoHash: hash,
+		Title:    "[GroupA] Sample Series Vol. 01 (CBZ)",
+		Category: "3_1",
+	}}); err != nil {
+		t.Fatalf("UpsertTorrents failed: %v", err)
+	}
+
+	cfg := config.Load()
+	cfg.AdminKey = testAdminKey
+	enricher := statusStubEnricher{statusByID: map[int]string{
+		101: "RELEASING",
+		102: "FINISHED",
+		103: "CANCELLED",
+	}}
+	cat := catalog.NewService(st, nil, enricher)
+	router := withTestAdmin(NewRouterWithDeps(Dependencies{
+		Runtime:  testRuntime(t, cfg),
+		Store:    st,
+		Catalog:  cat,
+		Metadata: enricher,
+	}))
+
+	put := func(path, body string) {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPut, path, bytes.NewBufferString(body))
+		router.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("PUT %s failed: %d %s", path, rec.Code, rec.Body.String())
+		}
+	}
+	put("/admin/api/mappings", `{"normalizedTitle":"ongoing key","anilistId":101}`)
+	put("/admin/api/library/series", `{"normalizedTitles":["finished key"],"anilistId":102}`)
+	put("/admin/api/library/torrents/"+hash+"/match", `{"anilistId":103}`)
+
+	now := time.Now().UTC()
+	for _, tc := range []struct {
+		name       string
+		id         int
+		stillFresh time.Duration
+		expires    time.Duration
+	}{
+		{name: "ongoing", id: 101, stillFresh: 6 * 24 * time.Hour, expires: 8 * 24 * time.Hour},
+		{name: "finished", id: 102, stillFresh: 29 * 24 * time.Hour, expires: 31 * 24 * time.Hour},
+		{name: "cancelled", id: 103, stillFresh: 29 * 24 * time.Hour, expires: 31 * 24 * time.Hour},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			meta, expired, err := st.GetMetadata(ctx, tc.id, now.Add(tc.stillFresh))
+			if err != nil || meta == nil || expired {
+				t.Fatalf("expected fresh metadata for id %d at %v: meta=%v expired=%v err=%v", tc.id, tc.stillFresh, meta, expired, err)
+			}
+			_, expired, err = st.GetMetadata(ctx, tc.id, now.Add(tc.expires))
+			if err != nil || !expired {
+				t.Fatalf("expected expired metadata for id %d at %v: expired=%v err=%v", tc.id, tc.expires, expired, err)
+			}
+		})
+	}
 }
 
 func TestAdminLibraryListEditAndReset(t *testing.T) {

@@ -30,10 +30,11 @@ func TestDisplayTitleOverrideForFallbackSummaryAndDetail(t *testing.T) {
 	}
 
 	svc := NewService(st, nil, nil)
-	res, _, done := svc.resolveSeriesFromCache(ctx, "Unmatched Indie Story", "Unmatched Indie Story Vol. 01", "unmatched indie story")
-	if !done {
-		t.Fatalf("expected cached resolution")
-	}
+	res := svc.newResolver(ctx, resolverOptions{}).resolveTitle(titleSample{
+		norm:            "unmatched indie story",
+		rawSeriesTitle:  "Unmatched Indie Story",
+		rawTorrentTitle: "Unmatched Indie Story Vol. 01",
+	})
 	if res.Summary.Title != "Custom Indie Title" {
 		t.Fatalf("expected display title override in summary, got %q", res.Summary.Title)
 	}

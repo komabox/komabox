@@ -6,7 +6,6 @@ package catalog
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 	"time"
 
@@ -14,6 +13,7 @@ import (
 )
 
 // UpdateTorrentMatch stores a per-torrent AniList override (0 = explicitly unmatched).
+// When assigning an AniList ID, cached series metadata is primed with the standard status TTL.
 func (s *Service) UpdateTorrentMatch(ctx context.Context, infoHash string, anilistID int) error {
 	hash := strings.ToLower(strings.TrimSpace(infoHash))
 	if hash == "" {
@@ -28,6 +28,9 @@ func (s *Service) UpdateTorrentMatch(ctx context.Context, infoHash string, anili
 	}
 	if rec == nil {
 		return ErrTorrentNotFound
+	}
+	if anilistID > 0 {
+		s.primeAniListMetadata(ctx, anilistID)
 	}
 	return s.store.UpsertTorrentMapping(ctx, store.TorrentMappingRecord{
 		InfoHash:  hash,
@@ -52,60 +55,54 @@ func (s *Service) ResetTorrentMatch(ctx context.Context, infoHash string) error 
 	return s.store.DeleteTorrentMapping(ctx, hash)
 }
 
-func (s *Service) lookupTorrentOverride(ctx context.Context, infoHash string) (int, bool) {
-	hash := strings.ToLower(strings.TrimSpace(infoHash))
-	if hash == "" {
-		return 0, false
+// SaveManualTitleMappings persists manual title mappings for one or more normalized keys,
+// priming AniList metadata for the target ID with the standard status TTL.
+func (s *Service) SaveManualTitleMappings(ctx context.Context, normalizedTitles []string, anilistID int, displayTitle, customCoverURL string) error {
+	if anilistID < 0 {
+		return errors.New("anilistId must be non-negative")
 	}
-	mapping, err := s.store.GetTorrentMapping(ctx, hash)
-	if err != nil || mapping == nil {
-		return 0, false
-	}
-	return mapping.AniListID, true
-}
-
-func (s *Service) resolveOverrideSeriesByAniListID(ctx context.Context, anilistID int, fallbackTitle string) resolvedSeries {
-	id := fmt.Sprintf("al:%d", anilistID)
-	if meta, err := s.loadOrFetchAniList(ctx, anilistID); err == nil {
-		return resolvedSeries{
-			ID: id,
-			Summary: SeriesSummary{
-				ID:        id,
-				AniListID: meta.AniListID,
-				Title:     meta.Title,
-				CoverURL:  meta.CoverURL,
-				Status:    meta.Status,
-				Genres:    meta.Genres,
-				Matched:   true,
-			},
+	keys := make([]string, 0, len(normalizedTitles))
+	seen := make(map[string]struct{}, len(normalizedTitles))
+	for _, raw := range normalizedTitles {
+		key := normalizeMappingKey(raw)
+		if key == "" {
+			continue
 		}
+		if _, dup := seen[key]; dup {
+			continue
+		}
+		seen[key] = struct{}{}
+		keys = append(keys, key)
 	}
-	return resolvedSeries{
-		ID: id,
-		Summary: SeriesSummary{
-			ID:        id,
-			AniListID: anilistID,
-			Title:     fallbackTitle,
-			Matched:   true,
-		},
-	}
-}
-
-func (s *Service) resolveTorrentOverrideSeries(ctx context.Context, infoHash, norm, fallbackTitle string) (resolvedSeries, bool) {
-	anilistID, ok := s.lookupTorrentOverride(ctx, infoHash)
-	if !ok {
-		return resolvedSeries{}, false
+	if len(keys) == 0 {
+		return errors.New("normalizedTitle is required")
 	}
 	if anilistID > 0 {
-		return s.resolveOverrideSeriesByAniListID(ctx, anilistID, fallbackTitle), true
+		s.primeAniListMetadata(ctx, anilistID)
 	}
-	id := FormatNyaaSeriesID(norm)
-	return resolvedSeries{
-		ID: id,
-		Summary: SeriesSummary{
-			ID:      id,
-			Title:   fallbackTitle,
-			Matched: false,
-		},
-	}, true
+	now := s.nowFn().Unix()
+	display := strings.TrimSpace(displayTitle)
+	cover := strings.TrimSpace(customCoverURL)
+	for _, key := range keys {
+		if err := s.store.UpsertTitleMapping(ctx, store.TitleMappingRecord{
+			NormalizedTitle: key,
+			AniListID:       anilistID,
+			ManualOverride:  true,
+			CustomCoverURL:  cover,
+			DisplayTitle:    display,
+			UpdatedAt:       now,
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Service) primeAniListMetadata(ctx context.Context, anilistID int) {
+	if anilistID <= 0 || s.enricher == nil {
+		return
+	}
+	if _, err := s.loadOrFetchAniList(ctx, anilistID); err != nil {
+		logger.WarnContext(ctx, "anilist metadata write-through failed", "anilistId", anilistID, "err", err)
+	}
 }

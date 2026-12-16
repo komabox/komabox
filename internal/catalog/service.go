@@ -61,13 +61,12 @@ func IsRecentSort(raw string) bool {
 
 // Service coordinates Nyaa discovery, series grouping, AniList enrichment, and release expansion.
 type Service struct {
-	store         *store.Store
-	nyaa          *nyaa.Client
-	enricher      metadata.MetadataEnricher
-	debrid        DebridChecker
-	local         LocalAvailabilityChecker
-	cloudSearcher CloudSearcher
-	nowFn         func() time.Time
+	store    *store.Store
+	nyaa     *nyaa.Client
+	enricher metadata.MetadataEnricher
+	debrid   DebridChecker
+	local    LocalAvailabilityChecker
+	nowFn    func() time.Time
 }
 
 // NewService constructs a catalog Service backed by SQLite store, Nyaa client, and optional enricher/hooks.
@@ -88,11 +87,6 @@ func (s *Service) SetDebridChecker(d DebridChecker) {
 // SetLocalChecker attaches an optional per-release local/P2P availability checker.
 func (s *Service) SetLocalChecker(l LocalAvailabilityChecker) {
 	s.local = l
-}
-
-// SetCloudSearcher attaches an optional future Debrid library searcher hook.
-func (s *Service) SetCloudSearcher(cs CloudSearcher) {
-	s.cloudSearcher = cs
 }
 
 // Browse fetches a Nyaa browse/search page (cached in SQLite) and groups torrents into series summaries,
@@ -138,84 +132,30 @@ func (s *Service) Browse(ctx context.Context, req BrowseRequest) (BrowseResult, 
 }
 
 func (s *Service) groupParsedTorrents(ctx context.Context, window []parsedTorrent) ([]SeriesSummary, []string) {
-	type normSample struct {
-		norm           string
-		rawSeriesTitle string
-		torrentTitle   string
-		fallback       resolvedSeries
-	}
 	seenNorm := make(map[string]struct{}, len(window))
-	unique := make([]normSample, 0, browsePageSize)
+	unique := make([]titleSample, 0, browsePageSize)
 	for _, pt := range window {
 		if _, ok := seenNorm[pt.norm]; ok {
 			continue
 		}
 		seenNorm[pt.norm] = struct{}{}
-		unique = append(unique, normSample{
-			norm:           pt.norm,
-			rawSeriesTitle: pt.rawSeriesTitle,
-			torrentTitle:   pt.rec.Title,
+		unique = append(unique, titleSample{
+			norm:            pt.norm,
+			rawSeriesTitle:  pt.rawSeriesTitle,
+			rawTorrentTitle: pt.rec.Title,
 		})
 	}
 
-	resolvedByNorm := make(map[string]resolvedSeries, len(unique))
-	var pending []normSample
-	for _, u := range unique {
-		if res, fallback, done := s.resolveSeriesFromCache(ctx, u.rawSeriesTitle, u.torrentTitle, u.norm); done {
-			resolvedByNorm[u.norm] = res
-		} else {
-			u.fallback = fallback
-			pending = append(pending, u)
-		}
-	}
-
-	if len(pending) > 0 {
-		if batchMatcher, ok := s.enricher.(metadata.BatchTitleMatcher); ok && len(pending) > 1 {
-			titles := make([]string, 0, len(pending))
-			for _, u := range pending {
-				titles = append(titles, strings.TrimSpace(u.rawSeriesTitle))
-			}
-			batchRes := batchMatcher.MatchTitlesBatch(ctx, titles)
-			for _, u := range pending {
-				r := batchRes[strings.TrimSpace(u.rawSeriesTitle)]
-				resolvedByNorm[u.norm] = s.applyTitleMatchResult(ctx, u.norm, u.rawSeriesTitle, u.fallback, r.Metadata, r.Score, r.Err)
-			}
-		} else {
-			for _, u := range pending {
-				matched, score, err := s.enricher.MatchTitle(ctx, u.rawSeriesTitle)
-				resolvedByNorm[u.norm] = s.applyTitleMatchResult(ctx, u.norm, u.rawSeriesTitle, u.fallback, matched, score, err)
-			}
-		}
-	}
+	resolver := s.newResolver(ctx, resolverOptions{enrich: true, prefetchMappings: true})
+	resolvedByNorm := resolver.resolveTitles(unique)
 
 	var orderedKeys []string
 	grouped := make(map[string]*SeriesSummary)
-	torrentMappings, _ := s.store.ListTorrentMappings(ctx)
-	overrideResolved := make(map[int]resolvedSeries)
 
 	for _, pt := range window {
 		rec := pt.rec
-		res := resolvedByNorm[pt.norm]
-		if mapping, ok := torrentMappings[strings.ToLower(strings.TrimSpace(rec.InfoHash))]; ok {
-			if mapping.AniListID > 0 {
-				if cached, ok := overrideResolved[mapping.AniListID]; ok {
-					res = cached
-				} else {
-					res = s.resolveOverrideSeriesByAniListID(ctx, mapping.AniListID, firstNonEmpty(pt.rawSeriesTitle, rec.Title, pt.norm))
-					overrideResolved[mapping.AniListID] = res
-				}
-			} else {
-				id := FormatNyaaSeriesID(pt.norm)
-				res = resolvedSeries{
-					ID: id,
-					Summary: SeriesSummary{
-						ID:      id,
-						Title:   firstNonEmpty(pt.rawSeriesTitle, rec.Title, pt.norm),
-						Matched: false,
-					},
-				}
-			}
-		}
+		base := resolvedByNorm[pt.norm]
+		res := resolver.applyTorrentOverride(base, rec.InfoHash, pt.norm, pt.rawSeriesTitle, rec.Title)
 
 		summary, exists := grouped[res.ID]
 		if !exists {
@@ -307,34 +247,29 @@ func (s *Service) GetSeries(ctx context.Context, seriesID string) (SeriesDetail,
 
 	canonicalID := canonicalSeriesID(anilistID, nyaaKey)
 	if anilistID > 0 {
-		meta, err := s.loadOrFetchAniList(ctx, anilistID)
+		resolver := s.newResolver(ctx, resolverOptions{enrich: true})
+		meta, err := resolver.loadMetadata(anilistID)
 		if err != nil {
 			return SeriesDetail{}, err
 		}
-		detail := SeriesDetail{
+		resolved := resolver.matchedSeries(anilistID, meta.Title, &meta)
+		return SeriesDetail{
 			ID:             canonicalID,
 			AniListID:      anilistID,
-			Title:          meta.Title,
+			Title:          resolved.Summary.Title,
 			AltTitles:      meta.AltTitles,
-			CoverURL:       meta.CoverURL,
+			CoverURL:       resolved.Summary.CoverURL,
 			Description:    meta.Description,
 			Genres:         meta.Genres,
 			Status:         meta.Status,
 			Matched:        true,
 			NormalizedKey:  nyaa.NormalizeTitle(meta.Title),
+			ManualOverride: resolved.ManualOverride,
 			NeedsDiscovery: s.seriesNeedsDiscovery(ctx, canonicalID, s.nowFn()),
-		}
-		if mapping, err := s.store.GetManualMappingForAniList(ctx, anilistID); err == nil && mapping != nil {
-			detail.ManualOverride = mapping.ManualOverride
-			if mapping.CustomCoverURL != "" {
-				detail.CoverURL = mapping.CustomCoverURL
-			}
-		}
-		return detail, nil
+		}, nil
 	}
 
 	// Fallback Nyaa-only series metadata.
-	mapping, _ := s.store.GetTitleMapping(ctx, nyaaKey)
 	torrents, err := s.findTorrentsForSeries(ctx, 0, nyaaKey, nil, "", "", false)
 	if err != nil {
 		return SeriesDetail{}, err
@@ -370,25 +305,17 @@ func (s *Service) GetSeries(ctx context.Context, seriesID string) (SeriesDetail,
 	if !foundSeriesTitle && fallbackTorrentTitle != "" {
 		displayTitle = fallbackTorrentTitle
 	}
-	if mapping != nil && strings.TrimSpace(mapping.DisplayTitle) != "" {
-		displayTitle = mapping.DisplayTitle
-	}
 
-	cover := ""
-	manual := false
-	if mapping != nil {
-		cover = mapping.CustomCoverURL
-		manual = mapping.ManualOverride
-	}
-
+	resolver := s.newResolver(ctx, resolverOptions{})
+	resolved := resolver.unmatchedSeries(nyaaKey, displayTitle, "", resolver.mappingForNorm(nyaaKey))
 	return SeriesDetail{
 		ID:             canonicalID,
-		Title:          displayTitle,
-		CoverURL:       cover,
+		Title:          resolved.Summary.Title,
+		CoverURL:       resolved.Summary.CoverURL,
 		Genres:         genres,
 		Matched:        false,
 		NormalizedKey:  nyaaKey,
-		ManualOverride: manual,
+		ManualOverride: resolved.ManualOverride,
 		NeedsDiscovery: s.seriesNeedsDiscovery(ctx, canonicalID, s.nowFn()),
 	}, nil
 }
@@ -649,30 +576,8 @@ func (s *Service) ResolveSeriesForTorrent(ctx context.Context, infoHash, fallbac
 			category = t.Category
 		}
 	}
-	overrideID, hasOverride := s.lookupTorrentOverride(ctx, infoHash)
-	if hasOverride && overrideID > 0 {
-		return fmt.Sprintf("al:%d", overrideID)
-	}
-	if title == "" {
-		return ""
-	}
-	parsed := parseNormalizedTorrent(store.TorrentRecord{
-		InfoHash: infoHash,
-		Title:    title,
-		Category: category,
-	})
-	if parsed.norm == "" {
-		return ""
-	}
-	if hasOverride {
-		return FormatNyaaSeriesID(parsed.norm)
-	}
-	if s.store != nil {
-		if mapping, err := s.store.GetTitleMapping(ctx, parsed.norm); err == nil && mapping != nil && mapping.AniListID > 0 {
-			return fmt.Sprintf("al:%d", mapping.AniListID)
-		}
-	}
-	return FormatNyaaSeriesID(parsed.norm)
+	resolver := s.newResolver(ctx, resolverOptions{})
+	return resolver.seriesIDForTorrent(infoHash, title, category)
 }
 
 // SearchIndexer fetches a single raw page directly from the indexer without series grouping,
@@ -721,33 +626,16 @@ func (s *Service) SearchIndexer(ctx context.Context, req IndexerSearchRequest) (
 		}
 	}
 
-	mappingCache := make(map[string]*store.TitleMappingRecord)
-	torrentMappings, _ := s.store.ListTorrentMappings(ctx)
+	resolver := s.newResolver(ctx, resolverOptions{prefetchMappings: true})
 	items := make([]IndexerTorrentItem, 0, len(res.Torrents))
 	for _, t := range res.Torrents {
 		rec := toTorrentRecord(t)
 		rec.InfoHash = strings.ToLower(strings.TrimSpace(rec.InfoHash))
 		pt := parseNormalizedTorrent(rec)
 
-		mapping, seen := mappingCache[pt.norm]
-		if !seen {
-			if m, err := s.store.GetTitleMapping(ctx, pt.norm); err == nil {
-				mapping = m
-			}
-			mappingCache[pt.norm] = mapping
-		}
-
-		seriesID := FormatNyaaSeriesID(pt.norm)
-		matched := false
-		if override, ok := torrentMappings[rec.InfoHash]; ok {
-			if override.AniListID > 0 {
-				seriesID = fmt.Sprintf("al:%d", override.AniListID)
-				matched = true
-			}
-		} else if mapping != nil && mapping.AniListID > 0 {
-			seriesID = fmt.Sprintf("al:%d", mapping.AniListID)
-			matched = true
-		}
+		ref := resolver.localSeriesRef(rec.InfoHash, pt.norm)
+		seriesID := ref.ID
+		matched := ref.Matched
 
 		var debridPtr *bool
 		if debridCached != nil {
@@ -822,10 +710,8 @@ func (s *Service) ImportIndexerTorrent(ctx context.Context, rec store.TorrentRec
 	}
 
 	pt := parseNormalizedTorrent(stored)
-	resolved, overridden := s.resolveTorrentOverrideSeries(ctx, hash, pt.norm, firstNonEmpty(pt.rawSeriesTitle, stored.Title, pt.norm))
-	if !overridden {
-		resolved = s.resolveSeriesForTitle(ctx, pt.rawSeriesTitle, stored.Title, pt.norm)
-	}
+	resolver := s.newResolver(ctx, resolverOptions{enrich: true})
+	resolved := resolver.resolveTorrent(hash, pt.norm, pt.rawSeriesTitle, stored.Title)
 
 	var files []store.TorrentFileRecord
 	if inspect {
@@ -1000,135 +886,6 @@ func (s *Service) fetchOrLoadQuery(ctx context.Context, q, cat, sortKey string, 
 		_ = s.store.SetNyaaQueryCache(ctx, cacheKey, nyaaIDs, res.HasNextPage, now.Add(nyaaQueryCacheTTL))
 	}
 	return recs, res.HasNextPage, res.Source, nil
-}
-
-type resolvedSeries struct {
-	ID      string
-	Summary SeriesSummary
-}
-
-func (s *Service) resolveSeriesFromCache(ctx context.Context, rawSeriesTitle, rawTorrentTitle, norm string) (resolvedSeries, resolvedSeries, bool) {
-	fallbackTitle := strings.TrimSpace(rawSeriesTitle)
-	if fallbackTitle == "" {
-		fallbackTitle = strings.TrimSpace(rawTorrentTitle)
-	}
-	if fallbackTitle == "" {
-		fallbackTitle = norm
-	}
-	fallback := resolvedSeries{
-		ID: FormatNyaaSeriesID(norm),
-		Summary: SeriesSummary{
-			ID:      FormatNyaaSeriesID(norm),
-			Title:   fallbackTitle,
-			Matched: false,
-		},
-	}
-
-	now := s.nowFn()
-	bypass := config.CacheBypassFromContext(ctx)
-	mapping, _ := s.store.GetTitleMapping(ctx, norm)
-	if mapping != nil {
-		if mapping.AniListID > 0 && (!bypass || mapping.ManualOverride) {
-			if meta, err := s.loadOrFetchAniList(ctx, mapping.AniListID); err == nil {
-				cover := meta.CoverURL
-				if mapping.CustomCoverURL != "" {
-					cover = mapping.CustomCoverURL
-				}
-				id := fmt.Sprintf("al:%d", meta.AniListID)
-				return resolvedSeries{
-					ID: id,
-					Summary: SeriesSummary{
-						ID:        id,
-						AniListID: meta.AniListID,
-						Title:     meta.Title,
-						CoverURL:  cover,
-						Status:    meta.Status,
-						Genres:    meta.Genres,
-						Matched:   true,
-					},
-				}, fallback, true
-			}
-		}
-		if strings.TrimSpace(mapping.DisplayTitle) != "" {
-			fallback.Summary.Title = mapping.DisplayTitle
-		}
-		if mapping.ManualOverride || (!bypass && mapping.AniListID == 0 && now.Unix()-mapping.UpdatedAt < int64(negativeMatchTTL.Seconds())) {
-			if mapping.CustomCoverURL != "" {
-				fallback.Summary.CoverURL = mapping.CustomCoverURL
-			}
-			return fallback, fallback, true
-		}
-	}
-
-	if s.enricher == nil || strings.TrimSpace(rawSeriesTitle) == "" {
-		return fallback, fallback, true
-	}
-	return resolvedSeries{}, fallback, false
-}
-
-func (s *Service) applyTitleMatchResult(
-	ctx context.Context,
-	norm, rawSeriesTitle string,
-	fallback resolvedSeries,
-	matched metadata.SeriesMetadata,
-	score float64,
-	err error,
-) resolvedSeries {
-	now := s.nowFn()
-	if err != nil {
-		logger.WarnContext(ctx, "anilist title match failed, using nyaa fallback", "title", rawSeriesTitle, "norm", norm, "err", err)
-		return fallback
-	}
-	if matched.AniListID <= 0 || score < metadata.DefaultMatchThreshold {
-		logger.DebugContext(ctx, "anilist title match missed threshold, caching negative mapping", "title", rawSeriesTitle, "norm", norm, "score", score)
-		_ = s.store.UpsertTitleMapping(ctx, store.TitleMappingRecord{
-			NormalizedTitle: norm,
-			AniListID:       0,
-			ManualOverride:  false,
-			UpdatedAt:       now.Unix(),
-		})
-		return fallback
-	}
-
-	_ = s.store.UpsertMetadata(ctx, store.MetadataRecord{
-		AniListID:   matched.AniListID,
-		Title:       matched.Title,
-		AltTitles:   matched.AltTitles,
-		CoverURL:    matched.CoverURL,
-		Description: matched.Description,
-		Genres:      matched.Genres,
-		Status:      matched.Status,
-		ExpiresAt:   now.Add(metadataCacheTTLForStatus(matched.Status)).Unix(),
-	})
-	_ = s.store.UpsertTitleMapping(ctx, store.TitleMappingRecord{
-		NormalizedTitle: norm,
-		AniListID:       matched.AniListID,
-		ManualOverride:  false,
-		UpdatedAt:       now.Unix(),
-	})
-
-	id := fmt.Sprintf("al:%d", matched.AniListID)
-	return resolvedSeries{
-		ID: id,
-		Summary: SeriesSummary{
-			ID:        id,
-			AniListID: matched.AniListID,
-			Title:     matched.Title,
-			CoverURL:  matched.CoverURL,
-			Status:    matched.Status,
-			Genres:    matched.Genres,
-			Matched:   true,
-		},
-	}
-}
-
-func (s *Service) resolveSeriesForTitle(ctx context.Context, rawSeriesTitle, rawTorrentTitle, norm string) resolvedSeries {
-	if res, fallback, done := s.resolveSeriesFromCache(ctx, rawSeriesTitle, rawTorrentTitle, norm); done {
-		return res
-	} else {
-		matched, score, err := s.enricher.MatchTitle(ctx, rawSeriesTitle)
-		return s.applyTitleMatchResult(ctx, norm, rawSeriesTitle, fallback, matched, score, err)
-	}
 }
 
 func metadataFromCache(cached *store.MetadataRecord) metadata.SeriesMetadata {

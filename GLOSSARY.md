@@ -10,6 +10,7 @@ Shared domain terms used across Komabox's backend modules, web admin/reader UI, 
 - **Library**: The set of local (completed or adopted) Torrents managed in `TorrentDir`, organized by Series with optional category, display-title, cover, per-torrent match, and release-number overrides.
 - **Title Mapping**: A series-level mapping (`title_mappings`) linking a normalized series title key to an AniList ID, optional fallback display title (for unmatched series), custom cover URL, and `manual_override` lock.
 - **Torrent Match**: A per-torrent override (`torrent_mappings`) binding a single `infoHash` to a specific AniList ID (or `0` for explicitly unmatched), taking precedence over Title Mapping and automatic matching.
+- **Series Resolver**: The single internal `internal/catalog` resolution path (with local-only and AniList-enriching modes and batch mapping prefetch) applying Torrent Match → Title Mapping → automatic AniList match → `nyaa:<slug>` precedence, canonical matched titles, custom covers, and unmatched fallback presentation across Browse, Search, Import, GetSeries, Library, and torrent resolution.
 
 ## Transfers, Streaming & Storage
 

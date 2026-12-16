@@ -1532,6 +1532,65 @@ WHERE anilist_id = ?
 	return &rec, expired, nil
 }
 
+// ListMetadataByIDs retrieves cached AniList metadata for the given IDs in batched queries.
+func (s *Store) ListMetadataByIDs(ctx context.Context, ids []int) (map[int]MetadataRecord, error) {
+	out := make(map[int]MetadataRecord)
+	unique := make([]int, 0, len(ids))
+	seen := make(map[int]struct{}, len(ids))
+	for _, id := range ids {
+		if id <= 0 {
+			continue
+		}
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		unique = append(unique, id)
+	}
+	const chunkSize = 500
+	for start := 0; start < len(unique); start += chunkSize {
+		end := start + chunkSize
+		if end > len(unique) {
+			end = len(unique)
+		}
+		chunk := unique[start:end]
+		placeholders := make([]string, len(chunk))
+		args := make([]any, len(chunk))
+		for i, id := range chunk {
+			placeholders[i] = "?"
+			args[i] = id
+		}
+		rows, err := s.db.QueryContext(ctx, `
+SELECT anilist_id, title, alt_titles_json, cover_url, description, genres_json, status, expires_at
+FROM metadata_cache
+WHERE anilist_id IN (`+strings.Join(placeholders, ",")+`)
+`, args...)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var rec MetadataRecord
+			var altJSON, genresJSON string
+			if err := rows.Scan(
+				&rec.AniListID, &rec.Title, &altJSON, &rec.CoverURL,
+				&rec.Description, &genresJSON, &rec.Status, &rec.ExpiresAt,
+			); err != nil {
+				_ = rows.Close()
+				return nil, err
+			}
+			_ = json.Unmarshal([]byte(altJSON), &rec.AltTitles)
+			_ = json.Unmarshal([]byte(genresJSON), &rec.Genres)
+			out[rec.AniListID] = rec
+		}
+		if err := rows.Err(); err != nil {
+			_ = rows.Close()
+			return nil, err
+		}
+		_ = rows.Close()
+	}
+	return out, nil
+}
+
 // GetTitleMapping retrieves a normalized-title -> AniList mapping if present.
 func (s *Store) GetTitleMapping(ctx context.Context, normalizedTitle string) (*TitleMappingRecord, error) {
 	key := strings.TrimSpace(strings.ToLower(normalizedTitle))

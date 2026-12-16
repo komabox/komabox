@@ -25,19 +25,6 @@ const (
 	AvailUncached     = "uncached"
 )
 
-// CloudRelease represents a release discovered in a user's remote Debrid/cloud library (future extension hook).
-type CloudRelease struct {
-	InfoHash string
-	Title    string
-	FilePath string
-	Size     int64
-}
-
-// CloudSearcher is an optional extension hook for searching directly inside a user's Debrid cloud library.
-type CloudSearcher interface {
-	SearchCloud(ctx context.Context, query string) ([]CloudRelease, error)
-}
-
 // DebridChecker checks whether torrent infohashes are instantly cached on a configured Debrid provider.
 type DebridChecker interface {
 	CheckCached(ctx context.Context, hashes []string) (map[string]bool, error)

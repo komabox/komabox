@@ -3,7 +3,8 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { Download, RefreshCw, X } from "lucide-react";
-import { apiJSON, DEFAULT_PAGE_CACHE_TTL_MS } from "../lib/api";
+import { DEFAULT_PAGE_CACHE_TTL_MS } from "../lib/api";
+import { clientApi } from "../lib/transport";
 import { isIosDevice, type PwaInstallState } from "../lib/usePwaInstall";
 import { ClientRepoCard } from "./ClientRepoCard";
 import { ServerUrlRow } from "./ServerUrlRow";
@@ -45,7 +46,7 @@ export function GetKomaboxDialog({
     let cancelled = false;
     setLoadingRepos(true);
     setReposError(null);
-    apiJSON<{ repos: Record<string, string>; serverUrl?: string }>("/api/v1/repos", {
+    clientApi.repos({
       accessTokenOnly: true,
       cacheTtlMs: DEFAULT_PAGE_CACHE_TTL_MS,
       bypassCache: retryNonce > 0,

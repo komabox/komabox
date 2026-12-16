@@ -6,7 +6,8 @@ import { useLocation, useNavigate, useParams, useSearchParams } from "react-rout
 import { Reader } from "komabox-reader";
 import type { ChapterRef, ReaderChapter, ReaderHostActionEvent, ReaderSource } from "komabox-reader";
 import { createKomaboxSource } from "komabox-reader/komabox";
-import { apiJSON, DEFAULT_PAGE_CACHE_TTL_MS } from "./api";
+import { DEFAULT_PAGE_CACHE_TTL_MS } from "./api";
+import { clientApi } from "./transport";
 import { reportUnauthorizedResponse } from "./session";
 import { formatReaderTitle, useDocumentTitle } from "./documentTitle";
 import { fmtReleaseChapterLabel } from "./format";
@@ -23,7 +24,7 @@ import {
 } from "./readingProgress";
 import { canGoBackInApp } from "./useBackNavigation";
 import { useWebReaderDownscale, withDownscaleParam } from "./useWebReaderPrefs";
-import type { ReleaseItem, ReleasesResponse, SeriesDetail } from "../types/api";
+import type { ReleaseItem } from "../types/api";
 
 export interface ReaderNavState {
   backTo?: string;
@@ -136,10 +137,10 @@ export function useReaderExperience(opts: ReaderExperienceOptions): ReaderExperi
 
   const ensureSeriesId = useCallback(async (): Promise<string> => {
     if (seriesIdRef.current) return seriesIdRef.current;
-    const res = await apiJSON<{ seriesId?: string }>(
-      `/api/v1/release/${encodeURIComponent(decodedToken)}/series`,
-      { cacheTtlMs: DEFAULT_PAGE_CACHE_TTL_MS, accessTokenOnly },
-    );
+    const res = await clientApi.resolveReleaseSeries(decodedToken, {
+      cacheTtlMs: DEFAULT_PAGE_CACHE_TTL_MS,
+      accessTokenOnly,
+    });
     const seriesId = res.seriesId || "";
     if (seriesId) {
       seriesIdRef.current = seriesId;
@@ -156,13 +157,13 @@ export function useReaderExperience(opts: ReaderExperienceOptions): ReaderExperi
     async (all = viewAll): Promise<ReleaseItem[]> => {
       const seriesId = await ensureSeriesId();
       if (!seriesId) return [];
-      const qs = new URLSearchParams();
-      if (all) qs.set("view", "all");
-      if (uncached) qs.set("uncached", uncached);
-      if (category) qs.set("category", category);
-      const query = qs.toString();
-      const res = await apiJSON<ReleasesResponse>(
-        `/api/v1/manga/${encodeURIComponent(seriesId)}/releases${query ? `?${query}` : ""}`,
+      const res = await clientApi.getReleases(
+        seriesId,
+        {
+          view: all ? "all" : "",
+          uncached,
+          category,
+        },
         { cacheTtlMs: DEFAULT_PAGE_CACHE_TTL_MS, accessTokenOnly },
       );
       return res.releases ?? [];
@@ -211,7 +212,7 @@ export function useReaderExperience(opts: ReaderExperienceOptions): ReaderExperi
     const seriesId = seriesParam || resolvedSeriesId;
     if (!seriesId) return;
     let cancelled = false;
-    apiJSON<SeriesDetail>(`/api/v1/manga/${encodeURIComponent(seriesId)}`, {
+    clientApi.getSeries(seriesId, {
       cacheTtlMs: DEFAULT_PAGE_CACHE_TTL_MS,
       accessTokenOnly,
     })

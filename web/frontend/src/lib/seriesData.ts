@@ -2,7 +2,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { apiJSON, DEFAULT_PAGE_CACHE_TTL_MS, peekCachedJSON } from "./api.ts";
+import { DEFAULT_PAGE_CACHE_TTL_MS, peekCachedJSON } from "./api.ts";
+import {
+  buildSeriesDetailEndpoint,
+  buildSeriesReleasesEndpoint,
+  clientApi,
+} from "./transport.ts";
+export { buildSeriesDetailEndpoint, buildSeriesReleasesEndpoint } from "./transport.ts";
 import type {
   DiscoverSort,
   ReleaseItem,
@@ -10,27 +16,6 @@ import type {
   SeriesDetail,
 } from "../types/api";
 
-export function buildSeriesDetailEndpoint(seriesId: string): string {
-  return `/api/v1/manga/${encodeURIComponent(seriesId)}`;
-}
-
-export function buildSeriesReleasesEndpoint(
-  seriesId: string,
-  options: {
-    view?: "" | "all" | "web";
-    uncached?: string;
-    category?: string;
-    discover?: DiscoverSort;
-  } = {},
-): string {
-  const qs = new URLSearchParams();
-  if (options.view) qs.set("view", options.view);
-  if (options.uncached) qs.set("uncached", options.uncached);
-  if (options.category) qs.set("category", options.category);
-  if (options.discover) qs.set("discover", options.discover);
-  const query = qs.toString();
-  return `/api/v1/manga/${encodeURIComponent(seriesId)}/releases${query ? `?${query}` : ""}`;
-}
 
 export interface UseSeriesDataOptions {
   seriesId: string;
@@ -114,7 +99,7 @@ export function useSeriesData(options: UseSeriesDataOptions): SeriesDataState {
       setLoadingDetail(true);
     }
     setDetailError(null);
-    apiJSON<SeriesDetail>(detailEndpoint, {
+    clientApi.getSeries(seriesId, {
       accessTokenOnly,
       cacheTtlMs: bypass ? 0 : DEFAULT_PAGE_CACHE_TTL_MS,
       bypassCache: bypass,
@@ -158,19 +143,20 @@ export function useSeriesData(options: UseSeriesDataOptions): SeriesDataState {
       }
       if (discoverSort) setDiscovering(true);
       try {
-        const url = discoverSort
-          ? buildSeriesReleasesEndpoint(seriesId, {
-              view,
-              uncached,
-              category,
-              discover: discoverSort,
-            })
-          : releasesEndpoint;
-        const res = await apiJSON<ReleasesResponse>(url, {
-          accessTokenOnly,
-          cacheTtlMs: bypass ? 0 : DEFAULT_PAGE_CACHE_TTL_MS,
-          bypassCache: bypass,
-        });
+        const res = await clientApi.getReleases(
+          seriesId,
+          {
+            view,
+            uncached,
+            category,
+            discover: discoverSort,
+          },
+          {
+            accessTokenOnly,
+            cacheTtlMs: bypass ? 0 : DEFAULT_PAGE_CACHE_TTL_MS,
+            bypassCache: bypass,
+          },
+        );
         const nextReleases = res.releases || [];
         setReleases(nextReleases);
         setReleasesError(null);

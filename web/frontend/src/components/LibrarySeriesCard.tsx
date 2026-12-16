@@ -5,7 +5,8 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { Download, Minus, Pencil, Pin, PinOff, Plus, Search, Trash2 } from "lucide-react";
 import { useApp } from "../context/AppContext";
-import { apiJSON } from "../lib/api";
+import { CATEGORY_OPTIONS as SHARED_CATEGORY_OPTIONS } from "../lib/catalogLabels";
+import { adminApi } from "../lib/transport";
 import {
   ANILIST_LOGO_URL,
   fmtBytes,
@@ -26,9 +27,7 @@ export interface LibrarySeriesCardProps {
 
 const CATEGORY_OPTIONS = [
   { value: "", label: "Uncategorized" },
-  { value: "3_1", label: "English" },
-  { value: "3_2", label: "Non-English" },
-  { value: "3_3", label: "Raw" },
+  ...SHARED_CATEGORY_OPTIONS.filter((option) => option.value !== "3_0"),
 ];
 
 export function LibrarySeriesCard({ series, onChanged }: LibrarySeriesCardProps) {
@@ -41,10 +40,7 @@ export function LibrarySeriesCard({ series, onChanged }: LibrarySeriesCardProps)
   const saveCategory = async (t: LibraryTorrent, category: string) => {
     setBusyHash(t.infoHash);
     try {
-      await apiJSON(`/admin/api/library/torrents/${encodeURIComponent(t.infoHash)}/category`, {
-        method: "PUT",
-        body: JSON.stringify({ category }),
-      });
+      await adminApi.updateTorrentCategory(t.infoHash, category);
       notify("Category updated", "success");
       onChanged();
     } catch (err) {
@@ -57,10 +53,7 @@ export function LibrarySeriesCard({ series, onChanged }: LibrarySeriesCardProps)
   const togglePin = async (t: LibraryTorrent) => {
     setBusyHash(t.infoHash);
     try {
-      await apiJSON(`/admin/api/downloads/${encodeURIComponent(t.infoHash)}/pin`, {
-        method: "POST",
-        body: JSON.stringify({ pinned: !t.pinned }),
-      });
+      await adminApi.pinDownload(t.infoHash, !t.pinned);
       notify(!t.pinned ? "Pinned" : "Unpinned", "success");
       onChanged();
     } catch (err) {
@@ -80,9 +73,7 @@ export function LibrarySeriesCard({ series, onChanged }: LibrarySeriesCardProps)
     if (!ok) return;
     setBusyHash(t.infoHash);
     try {
-      await apiJSON(`/admin/api/downloads/${encodeURIComponent(t.infoHash)}?deleteFiles=true`, {
-        method: "DELETE",
-      });
+      await adminApi.removeDownload(t.infoHash, true);
       notify("Torrent removed", "success");
       onChanged();
       void refreshOverview();

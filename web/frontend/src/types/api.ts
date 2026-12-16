@@ -249,24 +249,6 @@ export interface PagesResult {
   seeders?: number;
 }
 
-export interface MappingItem {
-  normalizedTitle: string;
-  anilistId: number;
-  manualOverride: boolean;
-  customCoverUrl: string;
-  updatedAt: number;
-  matchedTitle?: string;
-  matchedCover?: string;
-}
-
-export interface MappingsResponse {
-  mappings: MappingItem[];
-  total: number;
-  page: number;
-  limit: number;
-  hasNextPage: boolean;
-}
-
 export interface AniListResult {
   anilistId: number;
   title: string;
@@ -335,6 +317,28 @@ export interface LibraryResponse {
   limit: number;
   hasNextPage: boolean;
   uncategorizedCount: number;
+}
+
+export interface AdminSettingsPatch {
+  nyaaUrl?: string;
+  defaultUncachedPolicy?: string;
+  defaultSort?: string;
+  defaultCategory?: string;
+  storageLimitBytes?: number;
+  debridCacheLimitBytes?: number;
+  p2pSeedRatio?: number;
+  p2pSeedMaxDurationSec?: number;
+  p2pMaxUploadBps?: number;
+  p2pMaxDownloadBps?: number;
+  cacheBypass?: boolean;
+  hideUncachedTorrents?: boolean;
+  dedupReleases?: boolean;
+  hideChapters?: boolean;
+  deleteUncachedProbe?: boolean;
+  seriesAdminMode?: string;
+  setupCompleted?: boolean;
+  logLevel?: string;
+  logFormat?: string;
 }
 
 export interface AdminSettings {
@@ -484,4 +488,112 @@ export interface LogsQueryResult {
   modules: string[];
   counts: Record<string, number>;
   config: LogStatusConfig;
+}
+
+export interface ReposResponse {
+  serverUrl?: string;
+  repos: Record<string, string>;
+}
+
+export interface SeriesResolutionResponse {
+  seriesId: string;
+}
+
+export interface StatusResponse {
+  status: string;
+}
+
+export interface StartDownloadRequest {
+  infoHash?: string;
+  releaseToken?: string;
+  fileIndices?: number[];
+  dirPrefix?: string;
+  allFiles?: boolean;
+  pinned?: boolean;
+}
+
+export interface StartDownloadResponse {
+  status: string;
+  source?: string;
+}
+
+export interface StorageScanResponse {
+  scannedTorrents: number;
+  adoptedEntries: number;
+  prunedEntries: number;
+}
+
+export interface StorageCleanupRequest {
+  infoHash?: string;
+  fileIndex?: number;
+  kinds?: string[];
+  includeProtected: boolean;
+}
+
+export interface CachePurgeResponse {
+  purged: string;
+  pruned?: number;
+}
+
+export interface ServiceTestRequest {
+  credentials?: Record<string, string>;
+}
+
+export interface ServiceUpdateRequest {
+  enabled?: boolean;
+  credentials?: Record<string, string>;
+}
+
+export interface LibraryListParams {
+  scope?: string;
+  filter?: string;
+  page?: number;
+  limit?: number;
+  q?: string;
+}
+
+export interface LibrarySeriesMatchRequest {
+  normalizedTitles: string[];
+  anilistId: number;
+  displayTitle: string;
+  customCoverUrl: string;
+}
+
+export interface ReleaseUnitUpdateRequest {
+  releaseKey: string;
+  volume: string | null;
+  chapter: string | null;
+}
+
+export interface IndexerSearchParams {
+  q?: string;
+  category?: string;
+  sort?: string;
+  page?: number;
+  checkDebrid?: boolean;
+}
+
+export interface IndexerImportRequest {
+  torrent: {
+    infoHash: string;
+    nyaaId: number;
+    title: string;
+    category: string;
+    size: number;
+    sizeLabel?: string;
+    seeders: number;
+    leechers: number;
+    completed: number;
+    publishedAt: number;
+  };
+  inspect?: boolean;
+}
+
+export interface AniListSearchResponse {
+  results: AniListResult[];
+}
+
+export interface LogsClearResponse {
+  status: string;
+  cleared: number;
 }

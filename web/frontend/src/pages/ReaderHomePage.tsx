@@ -9,14 +9,16 @@ import { ReaderProgressCard } from "../components/ReaderProgressCard";
 import { ReaderSeriesCard } from "../components/ReaderSeriesCard";
 import { useReaderAuth } from "../context/ReaderAuthContext";
 import { buildCatalogEndpoint, useCatalogResult } from "../lib/catalogQuery";
+import { clientApi } from "../lib/transport";
+import { sortLabel } from "../lib/catalogLabels";
 import { useDocumentTitle } from "../lib/documentTitle";
 import { listReadingProgress } from "../lib/readingProgress";
 import { useScrollRow } from "../lib/useScrollRow";
 
 const SECTIONS = [
-  { title: "Popular", sort: "seeders" },
-  { title: "Latest", sort: "id" },
-  { title: "Recently Added", sort: "recent" },
+  { title: sortLabel("seeders"), sort: "seeders" },
+  { title: sortLabel("latest"), sort: "id" },
+  { title: sortLabel("recent"), sort: "recent" },
 ] as const;
 
 const CARD_CLASS = "carousel-card shrink-0 snap-start";
@@ -68,10 +70,14 @@ function CatalogSection({
   gateOpen: boolean;
 }) {
   const endpoint = buildCatalogEndpoint({ sort, page: 1 });
-  const { result, loading, error, retry } = useCatalogResult(endpoint, {
-    accessTokenOnly: true,
-    enabled: !gateOpen,
-  });
+  const { result, loading, error, retry } = useCatalogResult(
+    endpoint,
+    (init) => clientApi.browse({ sort, page: 1 }, init),
+    {
+      accessTokenOnly: true,
+      enabled: !gateOpen,
+    },
+  );
   const browsePath = `/browse?sort=${encodeURIComponent(sort)}`;
   const { rowRef, canScrollLeft, canScrollRight, scrollByItems } = useScrollRow(
     result?.items.length ?? 0,

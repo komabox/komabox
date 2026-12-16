@@ -3,7 +3,7 @@
 
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { apiJSON } from "../lib/api";
+import { clientApi } from "../lib/transport";
 import { useDocumentTitle } from "../lib/documentTitle";
 
 export function MangaReleaseRedirectPage() {
@@ -17,10 +17,7 @@ export function MangaReleaseRedirectPage() {
   useEffect(() => {
     let cancelled = false;
     setError(null);
-    apiJSON<{ seriesId?: string }>(
-      `/api/v1/release/${encodeURIComponent(decodedToken)}/series`,
-      { accessTokenOnly: true },
-    )
+    clientApi.resolveReleaseSeries(decodedToken, { accessTokenOnly: true })
       .then((res) => {
         if (cancelled) return;
         if (!res.seriesId) {

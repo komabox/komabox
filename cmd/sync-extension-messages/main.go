@@ -83,6 +83,7 @@ const (
 	paperbackMessagesPath   = "extensions/paperback/src/Komabox/messages.ts"
 	paperback08MessagesPath = "extensions/paperback-08/src/Komabox/messages.ts"
 	apiAuthCodesPath        = "internal/api/auth_codes_generated.go"
+	frontendMessagesPath    = "web/frontend/src/lib/sharedMessages.generated.ts"
 )
 
 func main() {
@@ -165,6 +166,7 @@ func generatedMessages(root string) (map[string][]byte, error) {
 		paperbackMessagesPath:   []byte(typescriptMessages(header, messages)),
 		paperback08MessagesPath: []byte(typescriptMessages(header, messages)),
 		apiAuthCodesPath:        []byte(goAuthCodes(header, messages)),
+		frontendMessagesPath:    []byte(frontendMessages(header, messages)),
 	}, nil
 }
 
@@ -320,6 +322,25 @@ func typescriptTemplate(value string) string {
 		"{seeds}", "${seeds}",
 	)
 	return "`" + replacer.Replace(value) + "`"
+}
+
+func frontendMessages(header string, messages sharedMessages) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "// %s\n// SPDX-License-Identifier: AGPL-3.0-or-later\n\n", header)
+	writeTSConstJSON := func(name string, value any) {
+		raw, err := json.MarshalIndent(value, "", "  ")
+		if err != nil {
+			panic(err)
+		}
+		fmt.Fprintf(&b, "export const %s = ", name)
+		b.Write(raw)
+		b.WriteString(" as const;\n\n")
+	}
+	writeTSConstJSON("SHARED_CATEGORY_OPTIONS", messages.Settings.Categories)
+	writeTSConstJSON("SHARED_SORT_LABELS", messages.SortLabels)
+	writeTSConstJSON("SHARED_UNCACHED_POLICY_OPTIONS", messages.Settings.UncachedPolicies)
+	writeTSStringConst(&b, "SHARED_SETTINGS_DEFAULT_LABEL", messages.Settings.SettingsDefaultLabel)
+	return b.String()
 }
 
 func goAuthCodes(header string, messages sharedMessages) string {

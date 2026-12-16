@@ -23,6 +23,10 @@ Shared domain terms used across Komabox's backend modules, web admin/reader UI, 
 - **Debrid RAR Cache**: The bounded internal disk cache (`DataDir/debrid`) owned by `internal/stream` for full `.cbr`/`.rar` archives fetched from Debrid Providers (which cannot be streamed over HTTP Range requests), including background download progress, LRU eviction, and manual purge.
 - **Reader Host**: The frontend integration module (`web/frontend/src/lib/useReaderHost.tsx` + `readerHost.ts`) that translates Komabox `/api/v1` releases and routes for the external `komabox-reader` package — owning reader route state, chapter ordering/navigation, progress flushing, and shared `<Reader>` mounting while admin/public pages stay thin chrome wrappers.
 - **Session & Server Capabilities**: The pure-TypeScript `web/frontend/src/lib/session.ts` owner of admin/access token state, token verification and error copy, typed unauthorized events (including backend 401 `code`), the single cached/deduped `/healthz` capabilities snapshot, and reader token/indexer gates.
+- **Typed Transport**: The frontend API seam (`web/frontend/src/lib/transport.ts`) with typed `clientApi` and `adminApi` methods, pure URL builders, and descriptor-declared scoped cache invalidation over `apiJSON`.
+- **Settings Form Codec**: The pure `lib/settingsForm.ts` converter between `AdminSettings` JSON and the canonical admin/Setup form state, including GiB/KiB/hour rounding and P2P-disabled policy clamping.
+- **Debrid Provider Editor**: The shared `useDebridServiceEditor` controller hook plus `DebridCredentialFields` UI used by Setup and Services for credential drafts, secret reveal, verification, save/toggle/remove/reorder flows.
+- **AniList Match Picker**: The shared `AniListMatchPicker` search/ID-selection component used by both Library series and per-torrent match editors.
 - **Shared Catalog & Series Data**: The frontend query/polling engines in `lib/catalogQuery.ts` and `lib/seriesData.ts` that own URL-synced catalog fetching/cache state and series detail + release fetching/3-second visibility-aware polling for both Admin and Reader surfaces.
 
 ## Configuration

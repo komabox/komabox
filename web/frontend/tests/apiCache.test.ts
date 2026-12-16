@@ -81,6 +81,14 @@ test("apiJSON bypasses cache and invalidates on non-GET", async () => {
         { n: 2 },
       );
       await apiJSON("/admin/api/other", { method: "PUT", body: "{}", skipAuthPrompt: true });
+      // Mutations invalidate only their scoped prefixes by default.
+      assert.deepEqual(peekCachedJSON("/api/v1/manga/al:1", 60_000), { n: 2 });
+      await apiJSON("/api/v1/manga/al:1", {
+        method: "PUT",
+        body: "{}",
+        skipAuthPrompt: true,
+        invalidateCache: ["/api/v1/manga"],
+      });
       assert.equal(peekCachedJSON("/api/v1/manga/al:1", 60_000), undefined);
     },
   );

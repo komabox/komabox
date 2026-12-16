@@ -49,9 +49,9 @@ test("buildCatalogEndpoint builds browse/search URLs consistently", () => {
 
 test("catalogDefaultSortLabel unifies reader/admin labels", () => {
   assert.equal(catalogDefaultSortLabel("id"), "Latest");
-  assert.equal(catalogDefaultSortLabel("seeders"), "Seeders");
-  assert.equal(catalogDefaultSortLabel("leechers"), "Leechers");
-  assert.equal(catalogDefaultSortLabel("downloads"), "Downloads");
+  assert.equal(catalogDefaultSortLabel("seeders"), "Popular");
+  assert.equal(catalogDefaultSortLabel("leechers"), "Active");
+  assert.equal(catalogDefaultSortLabel("downloads"), "Most Completed");
   assert.equal(catalogDefaultSortLabel(undefined), "");
-  assert.equal(catalogDefaultSortLabel("recent"), "");
+  assert.equal(catalogDefaultSortLabel("recent"), "Recently Added");
 });

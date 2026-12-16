@@ -18,7 +18,8 @@ import { CarouselScrollButtons } from "../components/CarouselScrollButtons";
 import { ClientRepoCard } from "../components/ClientRepoCard";
 import { ServerUrlRow } from "../components/ServerUrlRow";
 import { useApp } from "../context/AppContext";
-import { apiJSON, DEFAULT_PAGE_CACHE_TTL_MS, peekCachedJSON } from "../lib/api";
+import { DEFAULT_PAGE_CACHE_TTL_MS, peekCachedJSON } from "../lib/api";
+import { adminApi, buildCatalogEndpoint, clientApi } from "../lib/transport";
 import { useDocumentTitle } from "../lib/documentTitle";
 import { useScrollRow } from "../lib/useScrollRow";
 import {
@@ -62,7 +63,7 @@ export function HomePage() {
   const fetchDownloads = useCallback(async (silent: boolean) => {
     if (!silent) setRefreshing(true);
     try {
-      const res = await apiJSON<DownloadsResponse>("/admin/api/downloads");
+      const res = await adminApi.listDownloads();
       setDownloads({
         p2p: res.p2p || [],
         debrid: res.debrid || [],
@@ -77,14 +78,17 @@ export function HomePage() {
   }, []);
 
   const fetchRecent = useCallback(async () => {
-    const endpoint = "/api/v1/browse?sort=recent&page=1";
+    const endpoint = buildCatalogEndpoint({ sort: "recent", page: 1 });
     const cached = peekCachedJSON<BrowseResult>(endpoint);
     if (cached) {
       setRecentSeries(cached.items || []);
       setLoadingRecent(false);
     }
     try {
-      const res = await apiJSON<BrowseResult>(endpoint, { cacheTtlMs: DEFAULT_PAGE_CACHE_TTL_MS });
+      const res = await clientApi.browse(
+        { sort: "recent", page: 1 },
+        { cacheTtlMs: DEFAULT_PAGE_CACHE_TTL_MS },
+      );
       setRecentSeries(res.items || []);
     } catch {
       // Avoid noisy toasts on home load.
@@ -192,11 +196,7 @@ export function HomePage() {
   const handleRescan = async () => {
     setScanning(true);
     try {
-      const res = await apiJSON<{
-        scannedTorrents: number;
-        adoptedEntries: number;
-        prunedEntries: number;
-      }>("/admin/api/storage/scan", { method: "POST" });
+      const res = await adminApi.storageScan();
       notify(
         `Scanned ${res.scannedTorrents} .torrent files, adopted ${res.adoptedEntries}, pruned ${res.prunedEntries}`,
         "success",

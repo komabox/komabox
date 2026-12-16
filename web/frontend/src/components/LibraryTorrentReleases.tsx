@@ -4,8 +4,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { useApp } from "../context/AppContext";
-import { apiJSON } from "../lib/api";
-import type { ReleaseUnit, ReleaseUnitsResponse } from "../types/api";
+import { adminApi } from "../lib/transport";
+import type { ReleaseUnit } from "../types/api";
 
 interface LibraryTorrentReleasesProps {
   infoHash: string;
@@ -30,13 +30,10 @@ function ReleaseUnitRow({ infoHash, unit, onSaved }: ReleaseUnitRowProps) {
   ) => {
     setBusy(true);
     try {
-      await apiJSON(`/admin/api/library/torrents/${encodeURIComponent(infoHash)}/releases`, {
-        method: "PUT",
-        body: JSON.stringify({
-          releaseKey: unit.releaseKey,
-          volume: nextVolume,
-          chapter: nextChapter,
-        }),
+      await adminApi.updateLibraryRelease(infoHash, {
+        releaseKey: unit.releaseKey,
+        volume: nextVolume,
+        chapter: nextChapter,
       });
       notify(successMessage, "success");
       onSaved();
@@ -131,9 +128,7 @@ export function LibraryTorrentReleases({ infoHash }: LibraryTorrentReleasesProps
     async (silent = false) => {
       if (!silent) setLoading(true);
       try {
-        const res = await apiJSON<ReleaseUnitsResponse>(
-          `/admin/api/library/torrents/${encodeURIComponent(infoHash)}/releases`,
-        );
+        const res = await adminApi.listLibraryReleases(infoHash);
         setUnits(res.units || []);
       } catch (err) {
         notify(err instanceof Error ? err.message : "Failed to load release units", "error");

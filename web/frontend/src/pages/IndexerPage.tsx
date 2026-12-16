@@ -20,7 +20,9 @@ import {
   Square,
 } from "lucide-react";
 import { useApp } from "../context/AppContext";
-import { apiJSON, DEFAULT_PAGE_CACHE_TTL_MS, peekCachedJSON } from "../lib/api";
+import { DEFAULT_PAGE_CACHE_TTL_MS, peekCachedJSON } from "../lib/api";
+import { CATEGORY_OPTIONS, DEFAULT_OPTION_LABEL, sortLabel } from "../lib/catalogLabels";
+import { adminApi, buildIndexerSearchEndpoint } from "../lib/transport";
 import { useDocumentTitle } from "../lib/documentTitle";
 import { ANILIST_LOGO_URL, fmtBytes, fmtCatalogSource, fmtCategory, fmtDate, fmtReleaseChapterLabel, isSafeHttpUrl } from "../lib/format";
 import type {
@@ -92,16 +94,10 @@ export function IndexerPage() {
     ? fmtCategory(capabilities.defaultCategory)
     : "";
 
-  const apiEndpoint = useMemo(() => {
-    const params = new URLSearchParams({
-      page: String(page),
-      sort,
-    });
-    if (q.trim()) params.set("q", q.trim());
-    if (category) params.set("category", category);
-    if (checkDebrid) params.set("checkDebrid", "1");
-    return `/admin/api/indexer/search?${params.toString()}`;
-  }, [q, category, sort, page, checkDebrid]);
+  const apiEndpoint = useMemo(
+    () => buildIndexerSearchEndpoint({ q, category, sort, page, checkDebrid }),
+    [q, category, sort, page, checkDebrid],
+  );
 
   const fetchPage = useCallback(async (forceRefresh = false) => {
     bulkCancelRef.current = true;
@@ -115,10 +111,13 @@ export function IndexerPage() {
     }
     setError(null);
     try {
-      const res = await apiJSON<IndexerSearchResult>(apiEndpoint, {
-        cacheTtlMs: forceRefresh ? 0 : DEFAULT_PAGE_CACHE_TTL_MS,
-        bypassCache: forceRefresh,
-      });
+      const res = await adminApi.listIndexer(
+        { q, category, sort, page, checkDebrid },
+        {
+          cacheTtlMs: forceRefresh ? 0 : DEFAULT_PAGE_CACHE_TTL_MS,
+          bypassCache: forceRefresh,
+        },
+      );
       setResult(res);
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Failed to query indexer";
@@ -129,7 +128,7 @@ export function IndexerPage() {
     } finally {
       setLoading(false);
     }
-  }, [apiEndpoint, notify]);
+  }, [apiEndpoint, q, category, sort, page, checkDebrid, notify]);
 
   useEffect(() => {
     void fetchPage();
@@ -148,23 +147,20 @@ export function IndexerPage() {
   };
 
   const importOne = async (item: IndexerTorrentItem): Promise<IndexerImportResult> => {
-    const res = await apiJSON<IndexerImportResult>("/admin/api/indexer/import", {
-      method: "POST",
-      body: JSON.stringify({
-        torrent: {
-          infoHash: item.infoHash,
-          nyaaId: item.nyaaId,
-          title: item.title,
-          category: item.category,
-          size: item.size,
-          sizeLabel: item.sizeLabel,
-          seeders: item.seeders,
-          leechers: item.leechers,
-          completed: item.completed,
-          publishedAt: item.publishedAt,
-        },
-        inspect: true,
-      }),
+    const res = await adminApi.importIndexer({
+      torrent: {
+        infoHash: item.infoHash,
+        nyaaId: item.nyaaId,
+        title: item.title,
+        category: item.category,
+        size: item.size,
+        sizeLabel: item.sizeLabel,
+        seeders: item.seeders,
+        leechers: item.leechers,
+        completed: item.completed,
+        publishedAt: item.publishedAt,
+      },
+      inspect: true,
     });
     setImportedByHash((prev) => ({ ...prev, [item.infoHash]: res }));
     setResult((prev) =>
@@ -209,9 +205,10 @@ export function IndexerPage() {
       if (!item.inspected) {
         await importOne(item);
       }
-      const res = await apiJSON<{ status: string; source?: string }>("/admin/api/downloads", {
-        method: "POST",
-        body: JSON.stringify({ infoHash: item.infoHash, allFiles: true, pinned: true }),
+      const res = await adminApi.startDownload({
+        infoHash: item.infoHash,
+        allFiles: true,
+        pinned: true,
       });
       const via = res.source === "debrid" ? "Debrid" : "P2P";
       notify(`Queued torrent for local download via ${via} (pinned)`, "success");
@@ -427,12 +424,13 @@ export function IndexerPage() {
             className="rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100 outline-none focus:border-brand-500"
           >
             <option value="">
-              Default{defaultCategoryLabel ? ` (${defaultCategoryLabel})` : ""}
+              {defaultCategoryLabel ? `Default (${defaultCategoryLabel})` : DEFAULT_OPTION_LABEL}
             </option>
-            <option value="3_0">All Literature</option>
-            <option value="3_1">English-translated</option>
-            <option value="3_2">Non-English-translated</option>
-            <option value="3_3">Raw</option>
+            {CATEGORY_OPTIONS.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}
+              </option>
+            ))}
           </select>
 
           <select
@@ -441,10 +439,11 @@ export function IndexerPage() {
             aria-label="Sort order"
             className="rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100 outline-none focus:border-brand-500"
           >
-            <option value="seeders">Sort: Seeders</option>
-            <option value="latest">Sort: Latest</option>
-            <option value="downloads">Sort: Downloads</option>
-            <option value="leechers">Sort: Leechers</option>
+            {(["seeders", "latest", "downloads", "leechers"] as const).map((value) => (
+              <option key={value} value={value}>
+                Sort: {sortLabel(value)}
+              </option>
+            ))}
           </select>
 
           <button

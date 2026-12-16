@@ -25,10 +25,11 @@ import {
   TorrentSortSelect,
 } from "../components/TorrentGroupsList";
 import { useApp } from "../context/AppContext";
-import { apiJSON } from "../lib/api";
+import { adminApi } from "../lib/transport";
 import { useDocumentTitle } from "../lib/documentTitle";
 import { fmtCategory, fmtReleaseChapterLabel } from "../lib/format";
 import { groupReleasesByTorrent, type TorrentGroup, type TorrentSortBy } from "../lib/releaseGrouping";
+import { CATEGORY_OPTIONS, DEFAULT_OPTION_LABEL, sharedUncachedPolicyLabel } from "../lib/catalogLabels";
 import { useSeriesData } from "../lib/seriesData";
 import { useBackNavigation } from "../lib/useBackNavigation";
 import { useSeriesViewMode } from "../lib/useSeriesViewMode";
@@ -113,10 +114,7 @@ export function SeriesPage() {
     ) => {
       setDownloadingKeys((prev) => ({ ...prev, [busyKey]: true }));
       try {
-        const res = await apiJSON<{ status: string; source?: string }>("/admin/api/downloads", {
-          method: "POST",
-          body: JSON.stringify({ ...payload, pinned: true }),
-        });
+        const res = await adminApi.startDownload({ ...payload, pinned: true });
         const via = res.source === "debrid" ? "Debrid" : "P2P";
         notify(`Queued ${label} for local download via ${via} (pinned)`, "success");
         await fetchReleases({ silent: true });
@@ -409,17 +407,13 @@ export function SeriesPage() {
                 className="bg-transparent text-neutral-200 outline-none"
               >
                 <option value="" className="bg-neutral-900 text-neutral-200">
-                  Default
+                  {DEFAULT_OPTION_LABEL}
                 </option>
-                <option value="p2p" className="bg-neutral-900 text-neutral-200">
-                  P2P Fallback
-                </option>
-                <option value="debrid" className="bg-neutral-900 text-neutral-200">
-                  Debrid-Only
-                </option>
-                <option value="hide" className="bg-neutral-900 text-neutral-200">
-                  Hide Uncached
-                </option>
+                {(["p2p", "debrid", "hide"] as const).map((value) => (
+                  <option key={value} value={value} className="bg-neutral-900 text-neutral-200">
+                    {sharedUncachedPolicyLabel(value)}
+                  </option>
+                ))}
               </select>
             </label>
             <label className="inline-flex items-center gap-1.5 rounded-md border border-neutral-700 bg-neutral-950 px-2.5 py-1 text-xs">
@@ -431,20 +425,13 @@ export function SeriesPage() {
                 className="bg-transparent text-neutral-200 outline-none"
               >
                 <option value="" className="bg-neutral-900 text-neutral-200">
-                  {defaultCategoryLabel ? `Default (${defaultCategoryLabel})` : "Default"}
+                  {defaultCategoryLabel ? `Default (${defaultCategoryLabel})` : DEFAULT_OPTION_LABEL}
                 </option>
-                <option value="3_0" className="bg-neutral-900 text-neutral-200">
-                  All Literature
-                </option>
-                <option value="3_1" className="bg-neutral-900 text-neutral-200">
-                  English
-                </option>
-                <option value="3_2" className="bg-neutral-900 text-neutral-200">
-                  Non-English
-                </option>
-                <option value="3_3" className="bg-neutral-900 text-neutral-200">
-                  Raw
-                </option>
+                {CATEGORY_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value} className="bg-neutral-900 text-neutral-200">
+                    {opt.label}
+                  </option>
+                ))}
               </select>
             </label>
             <button

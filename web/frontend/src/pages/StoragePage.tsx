@@ -5,10 +5,10 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { Search, Settings, Trash2 } from "lucide-react";
 import { useApp } from "../context/AppContext";
-import { apiJSON } from "../lib/api";
+import { adminApi } from "../lib/transport";
 import { useDocumentTitle } from "../lib/documentTitle";
 import { fmtBytes } from "../lib/format";
-import type { StorageAnalysis, StorageCleanupResult, StorageIssue, StorageIssueKind } from "../types/api";
+import type { StorageAnalysis, StorageIssue, StorageIssueKind } from "../types/api";
 
 const issueKindLabel: Record<StorageIssueKind, string> = {
   incomplete: "Incomplete",
@@ -50,7 +50,7 @@ export function StoragePage() {
   const analyzeStorage = async () => {
     setAnalyzing(true);
     try {
-      const res = await apiJSON<StorageAnalysis>("/admin/api/storage/analyze", { method: "POST" });
+      const res = await adminApi.storageAnalyze();
       setAnalysis(res);
       notify(
         res.issues.length === 0
@@ -80,10 +80,7 @@ export function StoragePage() {
 
     setCleaningIssues(true);
     try {
-      const res = await apiJSON<StorageCleanupResult>("/admin/api/storage/cleanup", {
-        method: "POST",
-        body: JSON.stringify(body),
-      });
+      const res = await adminApi.storageCleanup(body);
       const parts: string[] = [];
       if (res.removedFiles > 0) {
         parts.push(
@@ -96,7 +93,7 @@ export function StoragePage() {
         parts.push(`skipped ${res.skippedProtected} protected`);
       }
       notify(parts.length > 0 ? parts.join(" · ") : "Nothing to remove", "success");
-      const next = await apiJSON<StorageAnalysis>("/admin/api/storage/analyze", { method: "POST" });
+      const next = await adminApi.storageAnalyze();
       setAnalysis(next);
       await refreshOverview();
     } catch (err) {
@@ -149,10 +146,7 @@ export function StoragePage() {
 
     setPurgingScope(scope);
     try {
-      await apiJSON("/admin/api/cache/purge", {
-        method: "POST",
-        body: JSON.stringify({ scope }),
-      });
+      await adminApi.cachePurge(scope);
       notify(`Completed: ${label}`, "success");
       await refreshOverview();
     } catch (err) {
@@ -174,10 +168,7 @@ export function StoragePage() {
 
     setPurgingScope("unused_torrents");
     try {
-      const res = await apiJSON<{ purged: string; pruned: number }>("/admin/api/cache/purge", {
-        method: "POST",
-        body: JSON.stringify({ scope: "unused_torrents" }),
-      });
+      const res = await adminApi.cachePurge("unused_torrents");
       const count = res.pruned || 0;
       notify(
         count === 0

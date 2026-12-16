@@ -8,6 +8,7 @@ import { ReaderProgressCard } from "../components/ReaderProgressCard";
 import { ReaderSeriesCard } from "../components/ReaderSeriesCard";
 import { useReaderAuth } from "../context/ReaderAuthContext";
 import { catalogDefaultSortLabel, useCatalogQuery } from "../lib/catalogQuery";
+import { CATEGORY_OPTIONS, DEFAULT_OPTION_LABEL, SORT_OPTIONS } from "../lib/catalogLabels";
 import { useDocumentTitle } from "../lib/documentTitle";
 import { fmtCategory } from "../lib/format";
 import { listReadingProgress } from "../lib/readingProgress";
@@ -116,20 +117,13 @@ export function ReaderBrowsePage() {
               className="bg-transparent text-neutral-100 outline-none"
             >
               <option value="" className="bg-neutral-900 text-neutral-100">
-                {defaultCategoryLabel ? `Default (${defaultCategoryLabel})` : "Default"}
+                {defaultCategoryLabel ? `Default (${defaultCategoryLabel})` : DEFAULT_OPTION_LABEL}
               </option>
-              <option value="3_1" className="bg-neutral-900 text-neutral-100">
-                English Literature
-              </option>
-              <option value="3_0" className="bg-neutral-900 text-neutral-100">
-                All Literature
-              </option>
-              <option value="3_2" className="bg-neutral-900 text-neutral-100">
-                Non-English Literature
-              </option>
-              <option value="3_3" className="bg-neutral-900 text-neutral-100">
-                Raw Literature
-              </option>
+              {CATEGORY_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value} className="bg-neutral-900 text-neutral-100">
+                  {opt.label}
+                </option>
+              ))}
             </select>
           </label>
           <label className="inline-flex items-center gap-2 rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm focus-within:border-brand-500">
@@ -141,23 +135,13 @@ export function ReaderBrowsePage() {
               className="bg-transparent text-neutral-100 outline-none"
             >
               <option value="" className="bg-neutral-900 text-neutral-100">
-                {defaultSortLabel ? `Default (${defaultSortLabel})` : "Default"}
+                {defaultSortLabel ? `Default (${defaultSortLabel})` : DEFAULT_OPTION_LABEL}
               </option>
-              <option value="seeders" className="bg-neutral-900 text-neutral-100">
-                Seeders
-              </option>
-              <option value="id" className="bg-neutral-900 text-neutral-100">
-                Latest
-              </option>
-              <option value="recent" className="bg-neutral-900 text-neutral-100">
-                Recently Added
-              </option>
-              <option value="leechers" className="bg-neutral-900 text-neutral-100">
-                Leechers
-              </option>
-              <option value="downloads" className="bg-neutral-900 text-neutral-100">
-                Downloads
-              </option>
+              {SORT_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value} className="bg-neutral-900 text-neutral-100">
+                  {opt.label}
+                </option>
+              ))}
             </select>
           </label>
           <button

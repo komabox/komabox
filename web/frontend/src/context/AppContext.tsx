@@ -11,7 +11,8 @@ import React, {
   useSyncExternalStore,
 } from "react";
 import { TokenDialog } from "../components/TokenDialog";
-import { ApiError, apiJSON } from "../lib/api";
+import { ApiError } from "../lib/api";
+import { adminApi } from "../lib/transport";
 import {
   ensureCapabilities,
   getSessionState,
@@ -96,7 +97,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const refreshOverview = useCallback(async (): Promise<boolean> => {
     const onPublicView = isPublicAdminPath(window.location.pathname);
     try {
-      const ov = await apiJSON<AdminOverview>("/admin/api/overview", {
+      const ov = await adminApi.overview({
         skipAuthPrompt: onPublicView,
       });
       setOverview(ov);

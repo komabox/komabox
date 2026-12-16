@@ -3,7 +3,7 @@
 
 import { useState } from "react";
 import { AlertCircle, CheckCircle2, Loader2 } from "lucide-react";
-import { apiJSON } from "../lib/api";
+import { adminApi } from "../lib/transport";
 import { NYAA_WIKI_URL, SETTINGS_COPY } from "../lib/settingsCopy";
 import type { IndexerTestResult } from "../types/api";
 
@@ -32,10 +32,7 @@ export function IndexerUrlField({
     setTesting(true);
     setResult(null);
     try {
-      const res = await apiJSON<IndexerTestResult>("/admin/api/indexer/test", {
-        method: "POST",
-        body: JSON.stringify({ url: candidate }),
-      });
+      const res = await adminApi.testIndexer(candidate);
       setResult(res);
     } catch (err) {
       setResult({

@@ -2,8 +2,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { apiJSON, DEFAULT_PAGE_CACHE_TTL_MS, peekCachedJSON } from "./api.ts";
+import { DEFAULT_PAGE_CACHE_TTL_MS, peekCachedJSON } from "./api.ts";
+import { buildCatalogEndpoint, clientApi, type TransportOptions } from "./transport.ts";
+export { buildCatalogEndpoint };
 import type { BrowseResult } from "../types/api";
+import { sortLabel } from "./catalogLabels.ts";
 
 export interface CatalogQueryValues {
   q: string;
@@ -24,38 +27,9 @@ export function parseCatalogQuery(searchParams: URLSearchParams): CatalogQueryVa
   };
 }
 
-export function buildCatalogEndpoint(values: {
-  q?: string;
-  category?: string;
-  sort?: string;
-  page?: number;
-  nocache?: boolean;
-}): string {
-  const page = Math.max(1, Math.floor(Number(values.page || 1) || 1));
-  const params = new URLSearchParams({ page: String(page) });
-  const category = (values.category || "").trim();
-  const sort = (values.sort || "").trim();
-  const q = (values.q || "").trim();
-  if (category) params.set("category", category);
-  if (sort) params.set("sort", sort);
-  if (q) params.set("q", q);
-  if (values.nocache) params.set("nocache", "1");
-  return `${q ? "/api/v1/search" : "/api/v1/browse"}?${params.toString()}`;
-}
 
 export function catalogDefaultSortLabel(raw?: string): string {
-  switch (raw) {
-    case "id":
-      return "Latest";
-    case "leechers":
-      return "Leechers";
-    case "downloads":
-      return "Downloads";
-    case "seeders":
-      return "Seeders";
-    default:
-      return "";
-  }
+  return sortLabel(raw);
 }
 
 export interface CatalogResultOptions {
@@ -77,6 +51,7 @@ export interface CatalogResultState {
 /** Shared fetch/cache/loading/error/retry loop for catalog result endpoints. */
 export function useCatalogResult(
   endpoint: string,
+  loader: (init: TransportOptions) => Promise<BrowseResult>,
   options: CatalogResultOptions = {},
 ): CatalogResultState {
   const {
@@ -88,9 +63,11 @@ export function useCatalogResult(
     onError,
   } = options;
   const onErrorRef = useRef(onError);
+  const loaderRef = useRef(loader);
   useEffect(() => {
     onErrorRef.current = onError;
-  }, [onError]);
+    loaderRef.current = loader;
+  }, [onError, loader]);
   const [result, setResult] = useState<BrowseResult | null>(null);
   const [loading, setLoading] = useState(enabled);
   const [error, setError] = useState<string | null>(null);
@@ -112,7 +89,7 @@ export function useCatalogResult(
       setLoading(true);
     }
     setError(null);
-    apiJSON<BrowseResult>(endpoint, {
+    loaderRef.current({
       accessTokenOnly,
       cacheTtlMs: bypassCache ? 0 : cacheTtlMs,
       bypassCache,
@@ -207,7 +184,22 @@ export function useCatalogQuery(options: CatalogQueryOptions): CatalogQueryState
     [values.q, values.category, values.sort, values.page, values.nocache, withNocache],
   );
   const bypassCache = withNocache && values.nocache;
-  const { result, loading, error, retry } = useCatalogResult(endpoint, {
+  const loader = useCallback(
+    (init: TransportOptions) => {
+      const params = {
+        q: values.q,
+        category: values.category,
+        sort: values.sort,
+        page: values.page,
+        nocache: withNocache && values.nocache,
+      };
+      return values.q.trim()
+        ? clientApi.search(params, init)
+        : clientApi.browse(params, init);
+    },
+    [values.q, values.category, values.sort, values.page, values.nocache, withNocache],
+  );
+  const { result, loading, error, retry } = useCatalogResult(endpoint, loader, {
     accessTokenOnly,
     enabled,
     bypassCache,

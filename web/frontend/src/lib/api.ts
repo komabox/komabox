@@ -28,6 +28,11 @@ export interface ApiFetchInit extends RequestInit {
   bypassCache?: boolean;
   /** Use only the stored access token (never the admin key) for auth resolution. */
   accessTokenOnly?: boolean;
+  /**
+   * For non-GET requests, path prefixes to drop from the in-memory GET cache after
+   * success. Defaults to the request pathname; "all" clears the entire cache; false skips.
+   */
+  invalidateCache?: readonly string[] | "all" | false;
 }
 
 const MAX_JSON_CACHE_ENTRIES = 150;
@@ -81,8 +86,14 @@ export function invalidateApiCache(pathPrefix?: string): void {
 }
 
 export async function apiFetch(path: string, init: ApiFetchInit = {}): Promise<Response> {
-  const { skipAuthPrompt, cacheTtlMs: _ttl, bypassCache: _bypass, accessTokenOnly, ...fetchInit } =
-    init;
+  const {
+    skipAuthPrompt,
+    cacheTtlMs: _ttl,
+    bypassCache: _bypass,
+    accessTokenOnly,
+    invalidateCache: _invalidate,
+    ...fetchInit
+  } = init;
   const headers = new Headers(fetchInit.headers);
   const token = resolveAuthToken(path, headers, accessTokenOnly);
   if (token && !headers.has("Authorization")) {
@@ -93,6 +104,21 @@ export async function apiFetch(path: string, init: ApiFetchInit = {}): Promise<R
     await reportUnauthorizedResponse(resp, path);
   }
   return resp;
+}
+
+function invalidateAfterMutation(path: string, invalidateCache: ApiFetchInit["invalidateCache"]) {
+  if (invalidateCache === "all") {
+    invalidateApiCache();
+    return;
+  }
+  if (Array.isArray(invalidateCache)) {
+    for (const prefix of invalidateCache) {
+      invalidateApiCache(prefix);
+    }
+    return;
+  }
+  if (invalidateCache === false) return;
+  invalidateApiCache(path.split("?")[0]);
 }
 
 function mutationInvalidatesCapabilities(path: string): boolean {
@@ -145,7 +171,7 @@ export async function apiJSON<T>(path: string, init: ApiFetchInit = {}): Promise
       jsonCache.delete(key);
       jsonCache.set(key, { data, fetchedAt: Date.now() });
     } else if (!isGet) {
-      invalidateApiCache();
+      invalidateAfterMutation(path, init.invalidateCache);
       if (mutationInvalidatesCapabilities(path)) {
         invalidateCapabilities();
       }

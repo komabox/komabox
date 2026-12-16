@@ -6,6 +6,7 @@ import { useSearchParams } from "react-router-dom";
 import { Copy, Play } from "lucide-react";
 import { useApp } from "../context/AppContext";
 import { apiRaw, type RawResponseResult } from "../lib/api";
+import { CATEGORY_OPTIONS, DEFAULT_OPTION_LABEL, sortLabel } from "../lib/catalogLabels";
 import { useDocumentTitle } from "../lib/documentTitle";
 import { copyToClipboard } from "../lib/clipboard";
 import { fmtBytes } from "../lib/format";
@@ -199,11 +200,12 @@ export function ExplorerPage() {
                   onChange={(e) => setParam("category", e.target.value)}
                   className="rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100 outline-none focus:border-brand-500"
                 >
-                  <option value="">Default</option>
-                  <option value="3_1">English Literature</option>
-                  <option value="3_0">All Literature</option>
-                  <option value="3_2">Non-English Literature</option>
-                  <option value="3_3">Raw Literature</option>
+                  <option value="">{DEFAULT_OPTION_LABEL}</option>
+                  {CATEGORY_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
                 </select>
               </label>
             )}
@@ -215,11 +217,12 @@ export function ExplorerPage() {
                   onChange={(e) => setParam("sort", e.target.value)}
                   className="rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100 outline-none focus:border-brand-500"
                 >
-                  <option value="">Default</option>
-                  <option value="seeders">seeders</option>
-                  <option value="id">id (latest)</option>
-                  <option value="leechers">leechers</option>
-                  <option value="downloads">downloads</option>
+                  <option value="">{DEFAULT_OPTION_LABEL}</option>
+                  {(["seeders", "id", "leechers", "downloads"] as const).map((value) => (
+                    <option key={value} value={value}>
+                      {sortLabel(value)}
+                    </option>
+                  ))}
                 </select>
               </label>
             )}

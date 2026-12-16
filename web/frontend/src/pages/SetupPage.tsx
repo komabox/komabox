@@ -4,15 +4,11 @@
 import { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
-  AlertCircle,
   ArrowLeft,
   ArrowRight,
   Check,
   CheckCircle2,
   Cloud,
-  ExternalLink,
-  Eye,
-  EyeOff,
   Filter,
   Globe,
   Loader2,
@@ -20,6 +16,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import { ClientRepoCard } from "../components/ClientRepoCard";
+import { DebridCredentialFields } from "../components/DebridCredentialFields";
 import { IndexerUrlField } from "../components/IndexerUrlField";
 import { ServerUrlRow } from "../components/ServerUrlRow";
 import { DeleteUncachedProbeToggle } from "../components/DeleteUncachedProbeToggle";
@@ -29,27 +26,24 @@ import {
   UntestedProviderDialog,
 } from "../components/UntestedProviderDialog";
 import { useApp } from "../context/AppContext";
-import { apiJSON } from "../lib/api";
+import { sharedUncachedPolicyLabel } from "../lib/catalogLabels";
 import { useDocumentTitle } from "../lib/documentTitle";
 import {
   CATEGORY_LABELS,
   CATEGORY_OPTIONS,
   SETTINGS_COPY,
   UNCACHED_POLICY_LABELS,
-  UNCACHED_POLICY_OPTIONS,
 } from "../lib/settingsCopy";
-import type { AdminSettings, DebridServiceView, ServicesResponse, ServiceTestResult } from "../types/api";
-
-interface SetupForm {
-  nyaaUrl: string;
-  defaultCategory: string;
-  storageLimitGiB: string;
-  defaultUncachedPolicy: string;
-  hideUncachedTorrents: boolean;
-  dedupReleases: boolean;
-  hideChapters: boolean;
-  deleteUncachedProbe: boolean;
-}
+import {
+  DEFAULT_SETTINGS_FORM,
+  settingsFormFromAdmin,
+  settingsFormPatch,
+  uncachedPolicyOptions,
+  type SettingsFormState,
+} from "../lib/settingsForm";
+import { adminApi } from "../lib/transport";
+import { useDebridServiceEditor } from "../lib/useDebridServiceEditor";
+import type { DebridServiceView } from "../types/api";
 
 const STEPS = [
   { id: 0, label: "Indexer", icon: Globe },
@@ -59,7 +53,7 @@ const STEPS = [
 ] as const;
 
 export function SetupPage() {
-  const { overview, authRequired, authRevision, refreshOverview, notify } = useApp();
+  const { overview, authRequired, authRevision, refreshOverview, notify, confirm } = useApp();
   const navigate = useNavigate();
   useDocumentTitle("Setup", "Komabox Admin");
 
@@ -68,59 +62,43 @@ export function SetupPage() {
   const [saving, setSaving] = useState(false);
   const [skipping, setSkipping] = useState(false);
   const [p2pDisabled, setP2pDisabled] = useState(false);
+  const [form, setForm] = useState<SettingsFormState>(DEFAULT_SETTINGS_FORM);
 
-  const [form, setForm] = useState<SetupForm>({
-    nyaaUrl: "",
-    defaultCategory: "3_1",
-    storageLimitGiB: "0",
-    defaultUncachedPolicy: "p2p",
-    hideUncachedTorrents: true,
-    dedupReleases: true,
-    hideChapters: true,
-    deleteUncachedProbe: true,
-  });
-
-  // Debrid services state for Step 3
-  const [services, setServices] = useState<DebridServiceView[]>([]);
-  const [expandedServiceId, setExpandedServiceId] = useState<string | null>(null);
-  const [serviceDrafts, setServiceDrafts] = useState<Record<string, Record<string, string>>>({});
-  const [visibleSecrets, setVisibleSecrets] = useState<Record<string, boolean>>({});
-  const [busyServiceId, setBusyServiceId] = useState<string | null>(null);
-  const [testingServiceId, setTestingServiceId] = useState<string | null>(null);
-  const [serviceTests, setServiceTests] = useState<Record<string, ServiceTestResult | undefined>>({});
-  const [untestedDialogService, setUntestedDialogService] = useState<DebridServiceView | null>(null);
+  const {
+    services,
+    expandedId: expandedServiceId,
+    setExpandedId: setExpandedServiceId,
+    drafts: serviceDrafts,
+    visibleSecrets,
+    busyId: busyServiceId,
+    testingId: testingServiceId,
+    testResults: serviceTests,
+    untestedDialogService,
+    setUntestedDialogService,
+    loadServices,
+    setFieldDraft,
+    toggleSecret,
+    verifyService,
+    saveCredentials,
+    toggleEnabled,
+    hasCredentialDraft,
+  } = useDebridServiceEditor({ notify, confirm, refreshOverview });
 
   const loadInitialData = useCallback(async () => {
     setLoading(true);
     try {
-      const [settings, svcRes] = await Promise.all([
-        apiJSON<AdminSettings>("/admin/api/settings"),
-        apiJSON<ServicesResponse>("/admin/api/services"),
+      const [settings] = await Promise.all([
+        adminApi.getSettings(),
+        loadServices({ silent: true }),
       ]);
-      const storageGiB = (settings.storageLimitBytes || 0) / (1024 * 1024 * 1024);
-      const isP2PDisabled = Boolean(settings.p2pDisabled);
-      setP2pDisabled(isP2PDisabled);
-      const initialPolicy =
-        isP2PDisabled && (!settings.defaultUncachedPolicy || settings.defaultUncachedPolicy === "p2p")
-          ? "debrid"
-          : settings.defaultUncachedPolicy || "p2p";
-      setForm({
-        nyaaUrl: settings.nyaaUrl || "",
-        defaultCategory: settings.defaultCategory || "3_1",
-        storageLimitGiB: storageGiB > 0 ? Number(storageGiB.toFixed(1)).toString() : "0",
-        defaultUncachedPolicy: initialPolicy,
-        hideUncachedTorrents: settings.hideUncachedTorrents ?? true,
-        dedupReleases: settings.dedupReleases ?? true,
-        hideChapters: settings.hideChapters ?? true,
-        deleteUncachedProbe: settings.deleteUncachedProbe ?? true,
-      });
-      setServices(svcRes.services || []);
+      setP2pDisabled(Boolean(settings.p2pDisabled));
+      setForm(settingsFormFromAdmin(settings));
     } catch {
       // Auth modal or error banner handles unauthorized/disconnected states.
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [loadServices]);
 
   useEffect(() => {
     void loadInitialData();
@@ -163,7 +141,7 @@ export function SetupPage() {
               <button
                 type="button"
                 disabled={busy}
-                onClick={() => void handleToggleService(svc)}
+                onClick={() => void toggleEnabled(svc)}
                 className="rounded-lg border border-neutral-700 bg-neutral-800 px-2.5 py-1 text-xs text-neutral-200 hover:border-neutral-500 disabled:opacity-50"
               >
                 {svc.enabled ? "Disable" : "Enable"}
@@ -181,103 +159,35 @@ export function SetupPage() {
 
         {expanded && (
           <form
-            onSubmit={(e) => void handleSaveService(e, svc)}
+            onSubmit={(e) => {
+              e.preventDefault();
+              void saveCredentials(svc, {
+                collapse: true,
+                successMessage: `${svc.name} saved & enabled`,
+              });
+            }}
             className="space-y-3 border-t border-neutral-800/80 p-3.5"
           >
-            {svc.fields.map((field) => {
-              const secretKey = `${svc.id}:${field.key}`;
-              const revealed = Boolean(visibleSecrets[secretKey]);
-              const masked = svc.maskedCredentials?.[field.key];
-              return (
-                <label key={field.key} className="flex flex-col gap-1 text-xs text-neutral-400">
-                  <span className="flex items-center justify-between gap-2">
-                    <span>{field.label}</span>
-                    {masked && (
-                      <span className="font-mono text-[11px] text-neutral-500">
-                        Saved: {masked}
-                      </span>
-                    )}
-                  </span>
-                  <div className="relative">
-                    <input
-                      type={field.secret && !revealed ? "password" : "text"}
-                      value={draft[field.key] ?? ""}
-                      onChange={(e) => setFieldDraft(svc.id, field.key, e.target.value)}
-                      placeholder={field.placeholder}
-                      className="w-full rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 pr-9 text-sm text-neutral-100 outline-none focus:border-brand-500"
-                    />
-                    {field.secret && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setVisibleSecrets((prev) => ({
-                            ...prev,
-                            [secretKey]: !prev[secretKey],
-                          }))
-                        }
-                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-neutral-200"
-                        aria-label={revealed ? "Hide secret" : "Show secret"}
-                      >
-                        {revealed ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                      </button>
-                    )}
-                  </div>
-                </label>
-              );
-            })}
-
-            {serviceTests[svc.id] && (
-              <div
-                className={`flex items-start gap-1.5 rounded-lg border px-2.5 py-2 text-xs ${
-                  serviceTests[svc.id]?.ok
-                    ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
-                    : "border-red-500/30 bg-red-500/10 text-red-300"
-                }`}
-              >
-                {serviceTests[svc.id]?.ok ? (
-                  <>
-                    <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                    <span>
-                      API verified
-                      {typeof serviceTests[svc.id]?.latencyMs === "number"
-                        ? ` (${serviceTests[svc.id]?.latencyMs} ms)`
-                        : ""}
-                    </span>
-                  </>
-                ) : (
-                  <>
-                    <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                    <span className="break-words">
-                      {serviceTests[svc.id]?.error || "Verification failed"}
-                    </span>
-                  </>
-                )}
-              </div>
-            )}
+            <DebridCredentialFields
+              service={svc}
+              draft={draft}
+              visibleSecrets={visibleSecrets}
+              testResult={serviceTests[svc.id]}
+              onFieldChange={(fieldKey, value) => setFieldDraft(svc.id, fieldKey, value)}
+              onToggleSecret={(fieldKey) => toggleSecret(svc.id, fieldKey)}
+            />
 
             <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-              {svc.keyUrl ? (
-                <a
-                  href={svc.keyUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-1 text-xs text-brand-400 hover:text-brand-300"
-                >
-                  Get API key <ExternalLink className="h-3 w-3" />
-                </a>
-              ) : (
-                <span />
-              )}
+              <span />
               <div className="flex items-center gap-2">
                 <button
                   type="button"
                   disabled={
                     testingServiceId === svc.id ||
                     busy ||
-                    (!svc.configured &&
-                      !Object.values(draft).some((v) => v.trim() !== ""))
+                    (!svc.configured && !hasCredentialDraft(svc, draft))
                   }
-                  onClick={() => void handleVerifyService(svc)}
+                  onClick={() => void verifyService(svc)}
                   className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-700 bg-neutral-800 px-3 py-1.5 text-xs font-medium text-neutral-200 hover:border-neutral-500 disabled:opacity-50"
                 >
                   {testingServiceId === svc.id ? (
@@ -305,154 +215,24 @@ export function SetupPage() {
     );
   };
 
-  const setFieldDraft = (serviceId: string, fieldKey: string, value: string) => {
-    setServiceDrafts((prev) => ({
-      ...prev,
-      [serviceId]: {
-        ...(prev[serviceId] || {}),
-        [fieldKey]: value,
-      },
-    }));
-    setServiceTests((prev) => {
-      if (!prev[serviceId]) return prev;
-      const next = { ...prev };
-      delete next[serviceId];
-      return next;
-    });
-  };
-
-  const handleVerifyService = async (service: DebridServiceView) => {
-    const draft = serviceDrafts[service.id] || {};
-    const credentials: Record<string, string> = {};
-    for (const field of service.fields) {
-      const raw = draft[field.key];
-      if (typeof raw === "string" && raw.trim() !== "") {
-        credentials[field.key] = raw.trim();
-      }
-    }
-    if (!service.configured && Object.keys(credentials).length === 0) {
-      setServiceTests((prev) => ({
-        ...prev,
-        [service.id]: {
-          ok: false,
-          provider: service.id,
-          error: `Enter ${service.name} credentials first`,
-        },
-      }));
-      return;
-    }
-
-    setTestingServiceId(service.id);
-    setServiceTests((prev) => {
-      const next = { ...prev };
-      delete next[service.id];
-      return next;
-    });
-    try {
-      const res = await apiJSON<ServiceTestResult>(
-        `/admin/api/services/${encodeURIComponent(service.id)}/test`,
-        {
-          method: "POST",
-          body: JSON.stringify({ credentials }),
-        },
-      );
-      setServiceTests((prev) => ({ ...prev, [service.id]: res }));
-    } catch (err) {
-      setServiceTests((prev) => ({
-        ...prev,
-        [service.id]: {
-          ok: false,
-          provider: service.id,
-          error: err instanceof Error ? err.message : "Verification failed",
-        },
-      }));
-    } finally {
-      setTestingServiceId(null);
-    }
-  };
-
-  const handleSaveService = async (e: React.FormEvent, service: DebridServiceView) => {
-    e.preventDefault();
-    const draft = serviceDrafts[service.id] || {};
-    const credentials: Record<string, string> = {};
-    for (const field of service.fields) {
-      const raw = draft[field.key];
-      if (typeof raw === "string" && raw.trim() !== "") {
-        credentials[field.key] = raw.trim();
-      }
-    }
-    if (Object.keys(credentials).length === 0) {
-      notify(`Enter ${service.name} credentials first`, "error");
-      return;
-    }
-
-    setBusyServiceId(service.id);
-    try {
-      const res = await apiJSON<ServicesResponse>(
-        `/admin/api/services/${encodeURIComponent(service.id)}`,
-        {
-          method: "PUT",
-          body: JSON.stringify({ enabled: true, credentials }),
-        },
-      );
-      setServices(res.services || []);
-      setServiceDrafts((prev) => {
-        const next = { ...prev };
-        delete next[service.id];
-        return next;
-      });
-      setExpandedServiceId(null);
-      notify(`${service.name} saved & enabled`, "success");
-      await refreshOverview();
-    } catch (err) {
-      notify(err instanceof Error ? err.message : "Failed to save service", "error");
-    } finally {
-      setBusyServiceId(null);
-    }
-  };
-
-  const handleToggleService = async (service: DebridServiceView) => {
-    if (!service.configured) {
-      setExpandedServiceId(service.id);
-      return;
-    }
-    setBusyServiceId(service.id);
-    try {
-      const res = await apiJSON<ServicesResponse>(
-        `/admin/api/services/${encodeURIComponent(service.id)}`,
-        {
-          method: "PUT",
-          body: JSON.stringify({ enabled: !service.enabled }),
-        },
-      );
-      setServices(res.services || []);
-      notify(`${service.name} ${!service.enabled ? "enabled" : "disabled"}`, "success");
-      await refreshOverview();
-    } catch (err) {
-      notify(err instanceof Error ? err.message : "Failed to update service", "error");
-    } finally {
-      setBusyServiceId(null);
-    }
-  };
-
   const handleCompleteSetup = async () => {
     setSaving(true);
     try {
-      const storageGiB = Math.max(0, Number(form.storageLimitGiB || 0));
-      await apiJSON("/admin/api/settings", {
-        method: "PUT",
-        body: JSON.stringify({
-          nyaaUrl: form.nyaaUrl.trim(),
-          defaultCategory: form.defaultCategory,
-          storageLimitBytes: Math.round(storageGiB * 1024 * 1024 * 1024),
-          defaultUncachedPolicy: form.defaultUncachedPolicy,
-          hideUncachedTorrents: form.hideUncachedTorrents,
-          dedupReleases: form.dedupReleases,
-          hideChapters: form.hideChapters,
-          deleteUncachedProbe: form.deleteUncachedProbe,
+      await adminApi.updateSettings(
+        settingsFormPatch(form, {
+          fields: [
+            "nyaaUrl",
+            "defaultCategory",
+            "storageLimitBytes",
+            "defaultUncachedPolicy",
+            "hideUncachedTorrents",
+            "dedupReleases",
+            "hideChapters",
+            "deleteUncachedProbe",
+          ],
           setupCompleted: true,
         }),
-      });
+      );
       await refreshOverview();
       notify("Setup saved", "success");
       setStep(3);
@@ -466,10 +246,7 @@ export function SetupPage() {
   const handleSkipSetup = async () => {
     setSkipping(true);
     try {
-      await apiJSON("/admin/api/settings", {
-        method: "PUT",
-        body: JSON.stringify({ setupCompleted: true }),
-      });
+      await adminApi.updateSettings({ setupCompleted: true });
       await refreshOverview();
       navigate("/admin", { replace: true });
     } catch (err) {
@@ -649,10 +426,7 @@ export function SetupPage() {
                       {SETTINGS_COPY.defaultUncachedPolicy.label}
                     </div>
                     <div className="space-y-2">
-                      {(p2pDisabled
-                        ? UNCACHED_POLICY_OPTIONS.filter((opt) => opt.value !== "p2p")
-                        : UNCACHED_POLICY_OPTIONS
-                      ).map((opt) => {
+                      {uncachedPolicyOptions(p2pDisabled).map((opt) => {
                         const selected = form.defaultUncachedPolicy === opt.value;
                         const isRecommended = p2pDisabled ? opt.value === "debrid" : opt.recommended;
                         return (
@@ -771,7 +545,7 @@ export function SetupPage() {
 
                   {form.defaultUncachedPolicy === "debrid" && activeDebridServices.length === 0 && (
                     <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200">
-                      You selected <strong>Debrid-Only</strong> policy. Configure at least one
+                      You selected <strong>{sharedUncachedPolicyLabel("debrid")}</strong> policy. Configure at least one
                       Debrid provider below (or later under <strong>Services</strong>) to stream
                       releases.
                     </div>

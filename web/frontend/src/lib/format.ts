@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import type { ReleaseItem } from "../types/api";
+import { categoryLabel } from "./catalogLabels.ts";
 
 export function fmtBytes(n?: number): string {
   if (!n || n <= 0) return "0 B";
@@ -64,19 +65,8 @@ export function fmtDuration(sec?: number): string {
   return `${s}s`;
 }
 
-export function fmtCategory(cat?: string): string {
-  switch (cat) {
-    case "3_0":
-      return "All Literature";
-    case "3_1":
-      return "English";
-    case "3_2":
-      return "Non-English";
-    case "3_3":
-      return "Raw";
-    default:
-      return cat || "";
-  }
+export function fmtCategory(raw?: string): string {
+  return categoryLabel(raw) || "Other";
 }
 
 function decodeBasicEntities(s: string): string {

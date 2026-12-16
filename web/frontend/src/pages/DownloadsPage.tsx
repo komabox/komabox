@@ -12,7 +12,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { useApp } from "../context/AppContext";
-import { apiJSON } from "../lib/api";
+import { adminApi } from "../lib/transport";
 import { useDocumentTitle } from "../lib/documentTitle";
 import {
   fmtBytes,
@@ -68,8 +68,7 @@ export function DownloadsPage() {
     async (silent: boolean, forceRefresh = false) => {
       if (!silent) setRefreshing(true);
       try {
-        const endpoint = forceRefresh ? "/admin/api/downloads?refresh=true" : "/admin/api/downloads";
-        const res = await apiJSON<DownloadsResponse>(endpoint);
+        const res = await adminApi.listDownloads({ refresh: forceRefresh });
         setData({
           p2p: res.p2p || [],
           debrid: res.debrid || [],
@@ -170,7 +169,8 @@ export function DownloadsPage() {
     const action = t.state === "paused" ? "resume" : "pause";
     setBusyHash(t.infoHash);
     try {
-      await apiJSON(`/admin/api/downloads/${t.infoHash}/${action}`, { method: "POST" });
+      if (action === "pause") await adminApi.pauseDownload(t.infoHash);
+      else await adminApi.resumeDownload(t.infoHash);
       notify(action === "pause" ? "Torrent paused" : "Torrent resumed", "success");
       await fetchDownloads(true);
     } catch (err) {
@@ -183,7 +183,7 @@ export function DownloadsPage() {
   const redownload = async (t: P2PDownload) => {
     setBusyHash(t.infoHash);
     try {
-      await apiJSON(`/admin/api/downloads/${t.infoHash}/resume`, { method: "POST" });
+      await adminApi.resumeDownload(t.infoHash);
       notify("Re-download started", "success");
       await fetchDownloads(true);
     } catch (err) {
@@ -204,9 +204,7 @@ export function DownloadsPage() {
 
     setBusyHash(t.infoHash);
     try {
-      await apiJSON(`/admin/api/downloads/${t.infoHash}?deleteFiles=true`, {
-        method: "DELETE",
-      });
+      await adminApi.removeDownload(t.infoHash, true);
       notify("Torrent removed", "success");
       await Promise.all([fetchDownloads(true), refreshOverview()]);
     } catch (err) {
@@ -220,10 +218,7 @@ export function DownloadsPage() {
     const selected = draftFiles[t.infoHash] ?? t.selectedFiles ?? [];
     setBusyHash(t.infoHash);
     try {
-      await apiJSON(`/admin/api/downloads/${t.infoHash}/files`, {
-        method: "PUT",
-        body: JSON.stringify({ selectedFiles: selected }),
-      });
+      await adminApi.setDownloadFiles(t.infoHash, selected);
       setDraftFiles((prev) => {
         const copy = { ...prev };
         delete copy[t.infoHash];
@@ -259,11 +254,7 @@ export function DownloadsPage() {
     const key = `${provider}-${d.hash || d.id}`;
     setBusyDebridKey(key);
     try {
-      const qs = d.hash ? `?hash=${encodeURIComponent(d.hash)}` : "";
-      await apiJSON(
-        `/admin/api/downloads/debrid/${encodeURIComponent(provider || "default")}/${encodeURIComponent(d.id)}${qs}`,
-        { method: "DELETE" },
-      );
+      await adminApi.removeDebridTorrent(provider || "default", d.id, d.hash || undefined);
       notify("Removed torrent from Debrid account", "success");
       await fetchDownloads(true, true);
     } catch (err) {

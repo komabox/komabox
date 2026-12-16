@@ -8,102 +8,45 @@ import { ClientRepoCard } from "../components/ClientRepoCard";
 import { IndexerUrlField } from "../components/IndexerUrlField";
 import { ServerUrlRow } from "../components/ServerUrlRow";
 import { useApp } from "../context/AppContext";
-import { apiJSON } from "../lib/api";
+import { SORT_OPTIONS } from "../lib/catalogLabels";
 import { useDocumentTitle } from "../lib/documentTitle";
 import {
   CATEGORY_OPTIONS,
   SETTINGS_COPY,
   UNCACHED_POLICY_DESCRIPTIONS,
-  UNCACHED_POLICY_OPTIONS,
 } from "../lib/settingsCopy";
+import {
+  DEFAULT_SETTINGS_FORM,
+  settingsFormFromAdmin,
+  settingsFormPatch,
+  uncachedPolicyOptions,
+  type SettingsFormState,
+} from "../lib/settingsForm";
+import { adminApi } from "../lib/transport";
 import type { AdminSettings } from "../types/api";
-
-interface FormState {
-  nyaaUrl: string;
-  defaultUncachedPolicy: string;
-  defaultSort: string;
-  defaultCategory: string;
-  storageLimitGiB: string;
-  debridCacheLimitGiB: string;
-  p2pSeedRatio: string;
-  p2pSeedMaxHours: string;
-  p2pMaxUploadKiB: string;
-  p2pMaxDownloadKiB: string;
-  cacheBypass: boolean;
-  hideUncachedTorrents: boolean;
-  dedupReleases: boolean;
-  hideChapters: boolean;
-  seriesAdminMode: string;
-}
-
-function buildFormState(s: AdminSettings): FormState {
-  const defaultPolicy =
-    s.p2pDisabled && (!s.defaultUncachedPolicy || s.defaultUncachedPolicy === "p2p")
-      ? "debrid"
-      : s.defaultUncachedPolicy || "p2p";
-  return {
-    nyaaUrl: s.nyaaUrl || "",
-    defaultUncachedPolicy: defaultPolicy,
-    defaultSort: s.defaultSort || "seeders",
-    defaultCategory: s.defaultCategory || "3_1",
-    storageLimitGiB: ((s.storageLimitBytes || 0) / (1024 * 1024 * 1024)).toFixed(1),
-    debridCacheLimitGiB: ((s.debridCacheLimitBytes || 0) / (1024 * 1024 * 1024)).toFixed(1),
-    p2pSeedRatio: String(s.p2pSeedRatio ?? 1),
-    p2pSeedMaxHours: String(Math.round((s.p2pSeedMaxDurationSec || 0) / 3600)),
-    p2pMaxUploadKiB: String(Math.round((s.p2pMaxUploadBps || 0) / 1024)),
-    p2pMaxDownloadKiB: String(Math.round((s.p2pMaxDownloadBps || 0) / 1024)),
-    cacheBypass: Boolean(s.cacheBypass),
-    hideUncachedTorrents: s.hideUncachedTorrents ?? true,
-    dedupReleases: s.dedupReleases ?? true,
-    hideChapters: s.hideChapters ?? true,
-    seriesAdminMode: s.seriesAdminMode || "show",
-  };
-}
 
 export function SettingsPage() {
   const { overview, refreshOverview, notify } = useApp();
   useDocumentTitle("Settings & Extensions", "Komabox Admin");
   const [meta, setMeta] = useState<AdminSettings | null>(null);
-  const [initialForm, setInitialForm] = useState<FormState | null>(null);
-  const [form, setForm] = useState<FormState>({
-    nyaaUrl: "",
-    defaultUncachedPolicy: "p2p",
-    defaultSort: "seeders",
-    defaultCategory: "3_1",
-    storageLimitGiB: "0.0",
-    debridCacheLimitGiB: "5.0",
-    p2pSeedRatio: "1",
-    p2pSeedMaxHours: "0",
-    p2pMaxUploadKiB: "0",
-    p2pMaxDownloadKiB: "0",
-    cacheBypass: false,
-    hideUncachedTorrents: true,
-    dedupReleases: true,
-    hideChapters: true,
-    seriesAdminMode: "show",
-  });
+  const [initialForm, setInitialForm] = useState<SettingsFormState | null>(null);
+  const [form, setForm] = useState<SettingsFormState>(DEFAULT_SETTINGS_FORM);
   const [saving, setSaving] = useState(false);
 
   const p2pDisabled = Boolean(meta?.p2pDisabled);
-  const policyOptions = useMemo(
-    () =>
-      p2pDisabled
-        ? UNCACHED_POLICY_OPTIONS.filter((opt) => opt.value !== "p2p")
-        : UNCACHED_POLICY_OPTIONS,
-    [p2pDisabled],
-  );
+  const policyOptions = useMemo(() => uncachedPolicyOptions(p2pDisabled), [p2pDisabled]);
 
   const hasUnsavedChanges = useMemo(() => {
     if (!initialForm) return false;
-    return (Object.keys(initialForm) as Array<keyof FormState>).some(
+    return (Object.keys(initialForm) as Array<keyof SettingsFormState>).some(
       (key) => form[key] !== initialForm[key],
     );
   }, [form, initialForm]);
 
   const loadSettings = useCallback(async () => {
     try {
-      const s = await apiJSON<AdminSettings>("/admin/api/settings");
-      const nextForm = buildFormState(s);
+      const s = await adminApi.getSettings();
+      const nextForm = settingsFormFromAdmin(s);
       setMeta(s);
       setForm(nextForm);
       setInitialForm(nextForm);
@@ -120,30 +63,7 @@ export function SettingsPage() {
     e.preventDefault();
     setSaving(true);
     try {
-      const payload: Record<string, unknown> = {
-        nyaaUrl: form.nyaaUrl.trim(),
-        defaultUncachedPolicy: form.defaultUncachedPolicy,
-        defaultSort: form.defaultSort,
-        defaultCategory: form.defaultCategory,
-        storageLimitBytes: Math.round(Number(form.storageLimitGiB || 0) * 1024 * 1024 * 1024),
-        debridCacheLimitBytes: Math.round(
-          Number(form.debridCacheLimitGiB || 0) * 1024 * 1024 * 1024,
-        ),
-        p2pSeedRatio: Number(form.p2pSeedRatio || 0),
-        p2pSeedMaxDurationSec: Math.round(Number(form.p2pSeedMaxHours || 0) * 3600),
-        p2pMaxUploadBps: Math.round(Number(form.p2pMaxUploadKiB || 0) * 1024),
-        p2pMaxDownloadBps: Math.round(Number(form.p2pMaxDownloadKiB || 0) * 1024),
-        cacheBypass: form.cacheBypass,
-        hideUncachedTorrents: form.hideUncachedTorrents,
-        dedupReleases: form.dedupReleases,
-        hideChapters: form.hideChapters,
-        seriesAdminMode: form.seriesAdminMode,
-      };
-
-      await apiJSON("/admin/api/settings", {
-        method: "PUT",
-        body: JSON.stringify(payload),
-      });
+      await adminApi.updateSettings(settingsFormPatch(form));
       notify("Settings saved & hot-reloaded", "success");
       await Promise.all([loadSettings(), refreshOverview()]);
     } catch (err) {
@@ -238,10 +158,11 @@ export function SettingsPage() {
                 onChange={(e) => setForm({ ...form, defaultSort: e.target.value })}
                 className="rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100 outline-none focus:border-brand-500"
               >
-                <option value="seeders">Popular (Seeders)</option>
-                <option value="id">Latest</option>
-                <option value="leechers">Active (Leechers)</option>
-                <option value="downloads">Most Completed</option>
+                {SORT_OPTIONS.filter((option) => option.value !== "recent").map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
               </select>
             </label>
 

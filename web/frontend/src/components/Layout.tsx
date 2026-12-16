@@ -19,7 +19,7 @@ import {
   X,
 } from "lucide-react";
 import { useApp } from "../context/AppContext";
-import { apiJSON } from "../lib/api";
+import { adminApi } from "../lib/transport";
 import { useDocumentTitle } from "../lib/documentTitle";
 import { fmtDuration, fmtProviderName } from "../lib/format";
 import type { UpdateCheckResponse } from "../types/api";
@@ -105,7 +105,7 @@ export function Layout() {
     let cancelled = false;
     setUpdateInfo(null);
     if (!appVersion || appVersion === "dev") return;
-    void apiJSON<UpdateCheckResponse>("/admin/api/update")
+    void adminApi.updateCheck()
       .then((u) => {
         if (!cancelled && u.updateAvailable && u.releaseUrl) setUpdateInfo(u);
       })

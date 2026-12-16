@@ -3,6 +3,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronUp, ExternalLink, Search } from "lucide-react";
+import { sortLabel } from "../lib/catalogLabels";
 import { ANILIST_LOGO_URL, cleanDescription, fmtSeriesStatus } from "../lib/format";
 import type { DiscoverSort, SeriesDetail } from "../types/api";
 import { FormattedDescription } from "./FormattedDescription";
@@ -78,10 +79,10 @@ export function SeriesDetailCard({
                     className="bg-transparent text-right text-brand-200 outline-none disabled:opacity-50"
                   >
                     <option value="seeders" className="bg-neutral-900 text-neutral-200">
-                      Seeders
+                      {sortLabel("seeders")}
                     </option>
                     <option value="latest" className="bg-neutral-900 text-neutral-200">
-                      Latest
+                      {sortLabel("latest")}
                     </option>
                   </select>
                 </label>

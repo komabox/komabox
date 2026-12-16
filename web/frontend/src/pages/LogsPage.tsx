@@ -17,11 +17,11 @@ import {
   X,
 } from "lucide-react";
 import { useApp } from "../context/AppContext";
-import { apiFetch, apiJSON } from "../lib/api";
+import { adminApi } from "../lib/transport";
 import { useDocumentTitle } from "../lib/documentTitle";
 import { copyToClipboard } from "../lib/clipboard";
 import { fmtBytes } from "../lib/format";
-import type { LogEntry, LogStatusConfig, LogsQueryResult } from "../types/api";
+import type { LogEntry, LogStatusConfig } from "../types/api";
 
 const FILTER_LEVELS = ["fatal", "error", "warn", "info", "debug", "trace"] as const;
 const RUNTIME_LEVELS = ["trace", "debug", "info", "warn", "error", "fatal", "silent"] as const;
@@ -213,7 +213,7 @@ export function LogsPage() {
       });
 
       try {
-        const resp = await apiFetch(`/admin/api/logs/stream?${params.toString()}`, {
+        const resp = await adminApi.logsStream(params, {
           headers: { Accept: "text/event-stream" },
           signal: streamController.signal,
         });
@@ -342,7 +342,7 @@ export function LogsPage() {
           order,
           limit: 250,
         });
-        const res = await apiJSON<LogsQueryResult>(`/admin/api/logs?${params.toString()}`, {
+        const res = await adminApi.logsQuery(params, {
           signal: fetchController.signal,
         });
         if (cancelled) return;
@@ -417,7 +417,7 @@ export function LogsPage() {
         limit: 250,
         beforeId: nextBeforeId,
       });
-      const res = await apiJSON<LogsQueryResult>(`/admin/api/logs?${params.toString()}`);
+      const res = await adminApi.logsQuery(params);
       const extra = (res.entries || []).filter((x) => !seenIdsRef.current.has(x.id));
       for (const e of extra) {
         seenIdsRef.current.add(e.id);
@@ -435,10 +435,7 @@ export function LogsPage() {
   const handleRuntimeLevelChange = async (newLevel: string) => {
     setUpdatingLevel(true);
     try {
-      await apiJSON("/admin/api/settings", {
-        method: "PUT",
-        body: JSON.stringify({ logLevel: newLevel }),
-      });
+      await adminApi.updateSettings({ logLevel: newLevel });
       setConfig((prev) => (prev ? { ...prev, level: newLevel } : prev));
       notify(`Log level set to ${newLevel}`, "success");
     } catch (err) {
@@ -460,7 +457,7 @@ export function LogsPage() {
         limit: 2000,
       });
       params.set("format", format);
-      const resp = await apiFetch(`/admin/api/logs/export?${params.toString()}`);
+      const resp = await adminApi.logsExport(params);
       if (!resp.ok) {
         throw new Error(`Export failed (${resp.status})`);
       }
@@ -487,7 +484,7 @@ export function LogsPage() {
     }
     setClearing(true);
     try {
-      await apiJSON("/admin/api/logs", { method: "DELETE" });
+      await adminApi.clearLogs();
       setConfirmClear(false);
       setExpandedIds({});
       notify("Log buffer and rolling files cleared", "success");

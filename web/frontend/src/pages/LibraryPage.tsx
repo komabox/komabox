@@ -7,7 +7,7 @@ import { AlertTriangle, ChevronLeft, ChevronRight, Loader2, RefreshCw, Search } 
 import { LibrarySeriesCard } from "../components/LibrarySeriesCard";
 import { LibrarySeriesEditor } from "../components/LibrarySeriesEditor";
 import { useApp } from "../context/AppContext";
-import { apiJSON } from "../lib/api";
+import { adminApi } from "../lib/transport";
 import { useDocumentTitle } from "../lib/documentTitle";
 import type { LibraryResponse, LibrarySeries } from "../types/api";
 
@@ -57,14 +57,13 @@ export function LibraryPage() {
     async (silent = false) => {
       if (!silent) setLoading(true);
       try {
-        const qs = new URLSearchParams({
+        const res = await adminApi.listLibrary({
           scope,
           filter,
-          page: String(page),
-          limit: "50",
+          page,
+          limit: 50,
+          q: activeQuery || undefined,
         });
-        if (activeQuery) qs.set("q", activeQuery);
-        const res = await apiJSON<LibraryResponse>(`/admin/api/library?${qs.toString()}`);
         setData({
           items: res.items || [],
           total: res.total || 0,
@@ -119,14 +118,14 @@ export function LibraryPage() {
           cancelled = true;
         };
       }
-      const qs = new URLSearchParams({
-        scope: "all",
-        filter: "all",
-        page: "1",
-        limit: "200",
-        q: String(prefillAniListId),
-      });
-      void apiJSON<LibraryResponse>(`/admin/api/library?${qs.toString()}`)
+      void adminApi
+        .listLibrary({
+          scope: "all",
+          filter: "all",
+          page: 1,
+          limit: 200,
+          q: String(prefillAniListId),
+        })
         .then((res) => {
           if (cancelled) return;
           const match = (res.items || []).find((s) => s.anilistId === prefillAniListId);
@@ -167,11 +166,7 @@ export function LibraryPage() {
   const rescanStorage = async () => {
     setScanning(true);
     try {
-      const res = await apiJSON<{
-        scannedTorrents: number;
-        adoptedEntries: number;
-        prunedEntries: number;
-      }>("/admin/api/storage/scan", { method: "POST" });
+      const res = await adminApi.storageScan();
       notify(
         `Scanned ${res.scannedTorrents} .torrent files, adopted ${res.adoptedEntries}, pruned ${res.prunedEntries}`,
         "success",

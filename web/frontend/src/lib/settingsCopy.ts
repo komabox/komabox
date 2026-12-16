@@ -1,37 +1,35 @@
 // Copyright 2026 The Komabox Authors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import {
+  CATEGORY_LABELS,
+  CATEGORY_OPTIONS,
+  sharedUncachedPolicyLabel,
+} from "./catalogLabels.ts";
+
+export { CATEGORY_LABELS, CATEGORY_OPTIONS };
+export { DEFAULT_OPTION_LABEL } from "./catalogLabels.ts";
+
 export const NYAA_WIKI_URL = "https://en.wikipedia.org/wiki/Nyaa_Torrents";
-
-export const CATEGORY_OPTIONS = [
-  { value: "3_1", label: "English" },
-  { value: "3_0", label: "All Literature" },
-  { value: "3_2", label: "Non-English" },
-  { value: "3_3", label: "Raw" },
-] as const;
-
-export const CATEGORY_LABELS: Record<string, string> = Object.fromEntries(
-  CATEGORY_OPTIONS.map((o) => [o.value, o.label]),
-);
 
 export const UNCACHED_POLICY_OPTIONS = [
   {
     value: "p2p",
-    label: "P2P Fallback",
+    label: sharedUncachedPolicyLabel("p2p"),
     recommended: true,
     description:
       "Streams from local storage or Debrid when cached; otherwise stream and download directly using P2P.",
   },
   {
     value: "debrid",
-    label: "Debrid-Only",
+    label: sharedUncachedPolicyLabel("debrid"),
     recommended: false,
     description:
       "Queues uncached releases on the configured Debrid provider and never falls back to P2P.",
   },
   {
     value: "hide",
-    label: "Hide Uncached",
+    label: sharedUncachedPolicyLabel("hide"),
     recommended: false,
     description:
       "Only shows releases available locally or cached on Debrid. Requires a bulk cache-check provider (not on-demand probe).",

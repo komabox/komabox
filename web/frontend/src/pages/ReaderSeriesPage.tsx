@@ -1,25 +1,24 @@
 // Copyright 2026 The Komabox Authors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, Navigate, useParams, useSearchParams } from "react-router-dom";
 import { ArrowLeft, BookOpen, Eye, RefreshCw, Shield } from "lucide-react";
 import { SeriesDetailCard } from "../components/SeriesDetailCard";
 import { ReleaseFilesList } from "../components/TorrentGroupsList";
 import { useReaderAuth } from "../context/ReaderAuthContext";
-import { apiJSON, DEFAULT_PAGE_CACHE_TTL_MS } from "../lib/api";
 import { useDocumentTitle } from "../lib/documentTitle";
-import { buildReadPath } from "../lib/readerPaths";
+import { buildReadPath } from "../lib/readerHost";
 import { getReadingProgress } from "../lib/readingProgress";
+import { useSeriesData } from "../lib/seriesData";
 import { useBackNavigation } from "../lib/useBackNavigation";
-import type { ReleaseItem, ReleasesResponse, SeriesDetail } from "../types/api";
+import type { ReleaseItem } from "../types/api";
 
 export function ReaderSeriesPage() {
   const { seriesId = "" } = useParams();
   const decodedId = decodeURIComponent(seriesId);
   const goBack = useBackNavigation("/browse");
   const [searchParams, setSearchParams] = useSearchParams();
-  const { accessToken, gateOpen, capabilities } = useReaderAuth();
+  const { gateOpen, capabilities } = useReaderAuth();
   const seriesAdminMode = capabilities?.seriesAdminMode || "show";
   const redirectToAdmin = seriesAdminMode === "admin";
   const showAdminLink = seriesAdminMode === "show" && Boolean(capabilities?.adminEnabled);
@@ -29,101 +28,26 @@ export function ReaderSeriesPage() {
   const category = searchParams.get("category") || "";
   const view = searchParams.get("view") || "";
   const showAll = view === "all" || view === "web";
-
-  const [detail, setDetail] = useState<SeriesDetail | null>(null);
-  useDocumentTitle(detail?.title || "");
-  const [releases, setReleases] = useState<ReleaseItem[]>([]);
-  const [loadingDetail, setLoadingDetail] = useState(true);
-  const [loadingReleases, setLoadingReleases] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [releasesError, setReleasesError] = useState<string | null>(null);
-  const [reloadNonce, setReloadNonce] = useState(0);
   const progress = getReadingProgress(decodedId);
 
-  const detailEndpoint = useMemo(
-    () => `/api/v1/manga/${encodeURIComponent(decodedId)}`,
-    [decodedId],
-  );
-
-  const releasesEndpoint = useMemo(() => {
-    const qs = new URLSearchParams();
-    if (showAll) qs.set("view", "all");
-    if (uncached) qs.set("uncached", uncached);
-    if (category) qs.set("category", category);
-    const s = qs.toString();
-    return `/api/v1/manga/${encodeURIComponent(decodedId)}/releases${s ? `?${s}` : ""}`;
-  }, [decodedId, showAll, uncached, category]);
-
-  useEffect(() => {
-    if (gateOpen || redirectToAdmin) return;
-    let cancelled = false;
-    setLoadingDetail(true);
-    setError(null);
-    apiJSON<SeriesDetail>(detailEndpoint, {
-      cacheTtlMs: reloadNonce > 0 ? 0 : DEFAULT_PAGE_CACHE_TTL_MS,
-      bypassCache: reloadNonce > 0,
-      accessTokenOnly: true,
-    })
-      .then((res) => {
-        if (!cancelled) setDetail(res);
-      })
-      .catch((err) => {
-        if (!cancelled) {
-          setError(err instanceof Error ? err.message : "Failed to load manga details.");
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setLoadingDetail(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [detailEndpoint, reloadNonce, accessToken, gateOpen, redirectToAdmin]);
-
-  const fetchReleases = useCallback(
-    async (silent: boolean) => {
-      if (gateOpen || redirectToAdmin) return;
-      if (!silent) {
-        setLoadingReleases(true);
-        setReleasesError(null);
-      }
-      try {
-        const res = await apiJSON<ReleasesResponse>(releasesEndpoint, {
-          cacheTtlMs: silent ? 0 : reloadNonce > 0 ? 0 : DEFAULT_PAGE_CACHE_TTL_MS,
-          bypassCache: reloadNonce > 0,
-          accessTokenOnly: true,
-        });
-        setReleases(res.releases || []);
-        setReleasesError(null);
-      } catch (err) {
-        if (!silent) {
-          setReleasesError(err instanceof Error ? err.message : "Failed to load releases.");
-        }
-      } finally {
-        if (!silent) setLoadingReleases(false);
-      }
-    },
-    [releasesEndpoint, reloadNonce, accessToken, gateOpen, redirectToAdmin],
-  );
-
-  useEffect(() => {
-    void fetchReleases(false);
-  }, [fetchReleases]);
-
-  const hasDownloading = useMemo(
-    () => releases.some((r) => r.availability === "downloading"),
-    [releases],
-  );
-
-  useEffect(() => {
-    if (!hasDownloading) return;
-    const id = window.setInterval(() => {
-      if (document.visibilityState === "visible") {
-        void fetchReleases(true);
-      }
-    }, 3000);
-    return () => window.clearInterval(id);
-  }, [hasDownloading, fetchReleases]);
+  const {
+    detail,
+    releases,
+    loadingDetail,
+    loadingReleases,
+    detailError: error,
+    releasesError,
+    fetchReleases,
+    reload,
+  } = useSeriesData({
+    seriesId: decodedId,
+    accessTokenOnly: true,
+    view: showAll ? "all" : "",
+    uncached,
+    category,
+    enabled: !gateOpen && !redirectToAdmin,
+  });
+  useDocumentTitle(detail?.title || "");
 
   const toggleShowAll = () => {
     const next = new URLSearchParams(searchParams);
@@ -164,7 +88,7 @@ export function ReaderSeriesPage() {
           <p>{error}</p>
           <button
             type="button"
-            onClick={() => setReloadNonce((n) => n + 1)}
+            onClick={reload}
             className="mt-3 inline-flex items-center gap-1.5 rounded-lg border border-red-500/40 bg-red-900/30 px-3 py-1.5 text-xs font-medium text-red-100 hover:bg-red-900/50"
           >
             <RefreshCw className="h-3.5 w-3.5" />
@@ -200,7 +124,7 @@ export function ReaderSeriesPage() {
                 <p>{releasesError}</p>
                 <button
                   type="button"
-                  onClick={() => void fetchReleases(false)}
+                  onClick={() => void fetchReleases()}
                   className="mt-2 inline-flex items-center gap-1.5 rounded-lg border border-red-500/40 bg-red-900/30 px-3 py-1.5 text-xs font-medium text-red-100 hover:bg-red-900/50"
                 >
                   <RefreshCw className="h-3.5 w-3.5" />

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { isIosDevice, isStandaloneMode } from "../src/lib/pwa.ts";
+import { isIosDevice, isStandaloneMode } from "../src/lib/usePwaInstall.ts";
 
 test("isStandaloneMode detects standalone display mode", () => {
   assert.equal(

@@ -1,6 +1,8 @@
 // Copyright 2026 The Komabox Authors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+export type DiscoverSort = "seeders" | "latest";
+
 export interface HealthzResponse {
   service: string;
   status: string;

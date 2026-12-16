@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { withDownscaleParam } from "../src/lib/webReaderPrefs.ts";
+import { withDownscaleParam } from "../src/lib/useWebReaderPrefs.ts";
 
 test("withDownscaleParam appends only when enabled", () => {
   assert.equal(

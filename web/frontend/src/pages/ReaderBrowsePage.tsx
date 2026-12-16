@@ -1,114 +1,51 @@
 // Copyright 2026 The Komabox Authors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { ChevronLeft, ChevronRight, RefreshCw, Search } from "lucide-react";
 import { ReaderProgressCard } from "../components/ReaderProgressCard";
 import { ReaderSeriesCard } from "../components/ReaderSeriesCard";
 import { useReaderAuth } from "../context/ReaderAuthContext";
-import { apiJSON, DEFAULT_PAGE_CACHE_TTL_MS } from "../lib/api";
+import { catalogDefaultSortLabel, useCatalogQuery } from "../lib/catalogQuery";
 import { useDocumentTitle } from "../lib/documentTitle";
 import { fmtCategory } from "../lib/format";
 import { listReadingProgress } from "../lib/readingProgress";
-import type { BrowseResult } from "../types/api";
 
 export function ReaderBrowsePage() {
-  const { accessToken, gateOpen, capabilities } = useReaderAuth();
+  const { gateOpen, capabilities } = useReaderAuth();
   const [searchParams, setSearchParams] = useSearchParams();
-
   const view = searchParams.get("view") || "";
   const isContinue = view === "continue";
   useDocumentTitle(isContinue ? "Continue Reading" : "Browse & Search");
-  const q = searchParams.get("q") || "";
-  const category = searchParams.get("category") || "";
-  const sort = searchParams.get("sort") || "";
-  const page = Math.max(1, Number(searchParams.get("page") || "1") || 1);
-
-  const [queryInput, setQueryInput] = useState(q);
-  const [categoryInput, setCategoryInput] = useState(category);
-  const [sortInput, setSortInput] = useState(sort);
-  const [result, setResult] = useState<BrowseResult | null>(null);
-  const [loading, setLoading] = useState(!isContinue);
-  const [error, setError] = useState<string | null>(null);
-  const [retryNonce, setRetryNonce] = useState(0);
   const progressEntries = useMemo(() => (isContinue ? listReadingProgress() : []), [isContinue]);
-
-  useEffect(() => {
-    setQueryInput(q);
-  }, [q]);
-
-  useEffect(() => {
-    setCategoryInput(category);
-  }, [category]);
-
-  useEffect(() => {
-    setSortInput(sort);
-  }, [sort]);
-
-  const apiEndpoint = useMemo(() => {
-    const params = new URLSearchParams({ page: String(page) });
-    if (category) params.set("category", category);
-    if (sort) params.set("sort", sort);
-    if (q.trim()) params.set("q", q.trim());
-    return q.trim()
-      ? `/api/v1/search?${params.toString()}`
-      : `/api/v1/browse?${params.toString()}`;
-  }, [q, category, sort, page]);
-
-  useEffect(() => {
-    if (isContinue) {
-      setLoading(false);
-      setError(null);
-      return;
-    }
-    if (gateOpen) return;
-    let cancelled = false;
-    setLoading(true);
-    setError(null);
-    apiJSON<BrowseResult>(apiEndpoint, {
-      cacheTtlMs: DEFAULT_PAGE_CACHE_TTL_MS,
-      accessTokenOnly: true,
-    })
-      .then((res) => {
-        if (!cancelled) setResult(res);
-      })
-      .catch((err) => {
-        if (!cancelled) {
-          setError(err instanceof Error ? err.message : "Failed to load catalog.");
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [apiEndpoint, isContinue, retryNonce, accessToken, gateOpen]);
-
-  const updateParams = (patch: Record<string, string>) => {
-    const next = new URLSearchParams(searchParams);
-    next.delete("token");
-    for (const [key, value] of Object.entries(patch)) {
-      if (value) next.set(key, value);
-      else next.delete(key);
-    }
-    setSearchParams(next);
-  };
+  const {
+    values,
+    result,
+    loading,
+    error: loadError,
+    retry,
+    queryInput,
+    setQueryInput,
+    categoryInput,
+    setCategoryInput,
+    sortInput,
+    setSortInput,
+    updateParams,
+  } = useCatalogQuery({
+    searchParams,
+    setSearchParams,
+    accessTokenOnly: true,
+    enabled: !isContinue && !gateOpen,
+    stripToken: true,
+  });
+  const { page } = values;
+  const error = isContinue ? null : loadError;
 
   const defaultCategoryLabel = capabilities?.defaultCategory
     ? fmtCategory(capabilities.defaultCategory)
     : "";
-  const defaultSortLabel =
-    capabilities?.defaultSort === "id"
-      ? "Latest"
-      : capabilities?.defaultSort === "leechers"
-        ? "Leechers"
-        : capabilities?.defaultSort === "downloads"
-          ? "Downloads"
-          : capabilities?.defaultSort === "seeders"
-            ? "Seeders"
-            : "";
+  const defaultSortLabel = catalogDefaultSortLabel(capabilities?.defaultSort);
 
   if (isContinue) {
     return (
@@ -237,7 +174,7 @@ export function ReaderBrowsePage() {
           <p>{error}</p>
           <button
             type="button"
-            onClick={() => setRetryNonce((n) => n + 1)}
+            onClick={retry}
             className="mt-3 inline-flex items-center gap-1.5 rounded-lg border border-red-500/40 bg-red-900/30 px-3 py-1.5 text-xs font-medium text-red-100 hover:bg-red-900/50"
           >
             <RefreshCw className="h-3.5 w-3.5" />

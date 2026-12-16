@@ -1,15 +1,14 @@
 // Copyright 2026 The Komabox Authors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { useEffect, useMemo, useState } from "react";
+import { useState } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { ChevronLeft, ChevronRight, Search, Terminal } from "lucide-react";
 import { useApp } from "../context/AppContext";
 import { SeriesCard } from "../components/SeriesCard";
-import { apiJSON, DEFAULT_PAGE_CACHE_TTL_MS, peekCachedJSON } from "../lib/api";
+import { catalogDefaultSortLabel, useCatalogQuery } from "../lib/catalogQuery";
 import { useDocumentTitle } from "../lib/documentTitle";
 import { ANILIST_LOGO_URL, fmtCatalogSource, fmtCategory, fmtDate } from "../lib/format";
-import type { BrowseResult } from "../types/api";
 
 export function BrowsePage() {
   const { notify, capabilities } = useApp();
@@ -18,108 +17,34 @@ export function BrowsePage() {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const currentRoute = `${location.pathname}${location.search}`;
-
-  const q = searchParams.get("q") || "";
-  const category = searchParams.get("category") || "";
-  const sort = searchParams.get("sort") || "";
-  const page = Math.max(1, Number(searchParams.get("page") || "1") || 1);
-  const nocache = searchParams.get("nocache") === "1";
-
-  const [queryInput, setQueryInput] = useState(q);
-  const [categoryInput, setCategoryInput] = useState(category);
-  const [sortInput, setSortInput] = useState(sort);
-  const [nocacheInput, setNocacheInput] = useState(nocache);
   const [directId, setDirectId] = useState("");
-  const [result, setResult] = useState<BrowseResult | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    setQueryInput(q);
-  }, [q]);
-
-  useEffect(() => {
-    setCategoryInput(category);
-  }, [category]);
-
-  useEffect(() => {
-    setSortInput(sort);
-  }, [sort]);
-
-  useEffect(() => {
-    setNocacheInput(nocache);
-  }, [nocache]);
+  const {
+    values,
+    endpoint: apiEndpoint,
+    result,
+    loading,
+    error,
+    queryInput,
+    setQueryInput,
+    categoryInput,
+    setCategoryInput,
+    sortInput,
+    setSortInput,
+    nocacheInput,
+    setNocacheInput,
+    updateParams,
+  } = useCatalogQuery({
+    searchParams,
+    setSearchParams,
+    withNocache: true,
+    onError: (message) => notify(message, "error"),
+  });
+  const { q, category, sort, page, nocache } = values;
 
   const defaultCategoryLabel = capabilities?.defaultCategory
     ? fmtCategory(capabilities.defaultCategory)
     : "";
-  const defaultSortLabel =
-    capabilities?.defaultSort === "id"
-      ? "Latest"
-      : capabilities?.defaultSort === "leechers"
-        ? "Leechers"
-        : capabilities?.defaultSort === "downloads"
-          ? "Completed"
-          : capabilities?.defaultSort === "seeders"
-            ? "Seeders"
-            : "";
-
-  const apiEndpoint = useMemo(() => {
-    const params = new URLSearchParams({ page: String(page) });
-    if (category) params.set("category", category);
-    if (sort) params.set("sort", sort);
-    if (q.trim()) params.set("q", q.trim());
-    if (nocache) params.set("nocache", "1");
-    return q.trim()
-      ? `/api/v1/search?${params.toString()}`
-      : `/api/v1/browse?${params.toString()}`;
-  }, [q, category, sort, page, nocache]);
-
-  useEffect(() => {
-    let cancelled = false;
-    const cached = !nocache ? peekCachedJSON<BrowseResult>(apiEndpoint) : undefined;
-    if (cached) {
-      setResult(cached);
-      setLoading(false);
-    } else {
-      setLoading(true);
-    }
-    setError(null);
-
-    apiJSON<BrowseResult>(apiEndpoint, {
-      cacheTtlMs: nocache ? 0 : DEFAULT_PAGE_CACHE_TTL_MS,
-      bypassCache: nocache,
-    })
-      .then((res) => {
-        if (!cancelled) setResult(res);
-      })
-      .catch((err) => {
-        const msg = err instanceof Error ? err.message : "Failed to load catalog";
-        if (!cancelled && !cached) {
-          setError(msg);
-          notify(msg, "error");
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [apiEndpoint, nocache, notify]);
-
-  const updateParams = (patch: Record<string, string>, scrollTop = false) => {
-    const next = new URLSearchParams(searchParams);
-    for (const [k, v] of Object.entries(patch)) {
-      if (v) next.set(k, v);
-      else next.delete(k);
-    }
-    setSearchParams(next);
-    if (scrollTop) {
-      window.scrollTo({ top: 0, behavior: "smooth" });
-    }
-  };
+  const defaultSortLabel = catalogDefaultSortLabel(capabilities?.defaultSort);
 
   const explorerLink = `/admin/explorer?${new URLSearchParams({
     endpoint: q.trim() ? "search" : "browse",
@@ -292,7 +217,7 @@ export function BrowsePage() {
             <button
               type="button"
               disabled={page <= 1 || loading}
-              onClick={() => updateParams({ page: String(page - 1) }, true)}
+              onClick={() => updateParams({ page: String(page - 1) }, { scrollTop: true })}
               className="inline-flex items-center gap-1 rounded-md border border-neutral-700 bg-neutral-800 px-2.5 py-1 text-xs text-neutral-200 hover:border-neutral-500 disabled:opacity-40"
             >
               <ChevronLeft className="h-3.5 w-3.5" />
@@ -302,7 +227,7 @@ export function BrowsePage() {
             <button
               type="button"
               disabled={!result?.hasNextPage || loading}
-              onClick={() => updateParams({ page: String(page + 1) }, true)}
+              onClick={() => updateParams({ page: String(page + 1) }, { scrollTop: true })}
               className="inline-flex items-center gap-1 rounded-md border border-neutral-700 bg-neutral-800 px-2.5 py-1 text-xs text-neutral-200 hover:border-neutral-500 disabled:opacity-40"
             >
               Next
@@ -393,7 +318,7 @@ export function BrowsePage() {
             <button
               type="button"
               disabled={page <= 1 || loading}
-              onClick={() => updateParams({ page: String(page - 1) }, true)}
+              onClick={() => updateParams({ page: String(page - 1) }, { scrollTop: true })}
               className="inline-flex items-center gap-1 rounded-lg border border-neutral-700 bg-neutral-800 px-3 py-1.5 text-xs text-neutral-200 hover:border-neutral-500 disabled:opacity-40"
             >
               <ChevronLeft className="h-3.5 w-3.5" />
@@ -403,7 +328,7 @@ export function BrowsePage() {
             <button
               type="button"
               disabled={!result.hasNextPage || loading}
-              onClick={() => updateParams({ page: String(page + 1) }, true)}
+              onClick={() => updateParams({ page: String(page + 1) }, { scrollTop: true })}
               className="inline-flex items-center gap-1 rounded-lg border border-neutral-700 bg-neutral-800 px-3 py-1.5 text-xs text-neutral-200 hover:border-neutral-500 disabled:opacity-40"
             >
               Next Page

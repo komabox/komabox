@@ -4,8 +4,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Download, RefreshCw, X } from "lucide-react";
 import { apiJSON, DEFAULT_PAGE_CACHE_TTL_MS } from "../lib/api";
-import { isIosDevice } from "../lib/pwa";
-import type { PwaInstallState } from "../lib/usePwaInstall";
+import { isIosDevice, type PwaInstallState } from "../lib/usePwaInstall";
 import { ClientRepoCard } from "./ClientRepoCard";
 import { ServerUrlRow } from "./ServerUrlRow";
 

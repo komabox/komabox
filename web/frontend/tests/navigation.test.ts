@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { backFallbackFromState, canGoBackInApp } from "../src/lib/navigation.ts";
+import { backFallbackFromState, canGoBackInApp } from "../src/lib/useBackNavigation.ts";
 
 test("canGoBackInApp detects prior in-app history entries", () => {
   assert.equal(canGoBackInApp({ idx: 0 }), false);

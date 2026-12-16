@@ -1,18 +1,17 @@
 // Copyright 2026 The Komabox Authors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Link } from "react-router-dom";
 import { ChevronRight, RefreshCw } from "lucide-react";
 import { CarouselScrollButtons } from "../components/CarouselScrollButtons";
 import { ReaderProgressCard } from "../components/ReaderProgressCard";
 import { ReaderSeriesCard } from "../components/ReaderSeriesCard";
 import { useReaderAuth } from "../context/ReaderAuthContext";
-import { apiJSON, DEFAULT_PAGE_CACHE_TTL_MS } from "../lib/api";
+import { buildCatalogEndpoint, useCatalogResult } from "../lib/catalogQuery";
 import { useDocumentTitle } from "../lib/documentTitle";
 import { listReadingProgress } from "../lib/readingProgress";
 import { useScrollRow } from "../lib/useScrollRow";
-import type { BrowseResult } from "../types/api";
 
 const SECTIONS = [
   { title: "Popular", sort: "seeders" },
@@ -62,47 +61,21 @@ function SectionHeader({
 function CatalogSection({
   title,
   sort,
-  accessToken,
   gateOpen,
 }: {
   title: string;
   sort: string;
-  accessToken: string;
   gateOpen: boolean;
 }) {
-  const [result, setResult] = useState<BrowseResult | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [retryNonce, setRetryNonce] = useState(0);
+  const endpoint = buildCatalogEndpoint({ sort, page: 1 });
+  const { result, loading, error, retry } = useCatalogResult(endpoint, {
+    accessTokenOnly: true,
+    enabled: !gateOpen,
+  });
   const browsePath = `/browse?sort=${encodeURIComponent(sort)}`;
   const { rowRef, canScrollLeft, canScrollRight, scrollByItems } = useScrollRow(
     result?.items.length ?? 0,
   );
-
-  useEffect(() => {
-    if (gateOpen) return;
-    let cancelled = false;
-    setLoading(true);
-    setError(null);
-    apiJSON<BrowseResult>(`/api/v1/browse?sort=${encodeURIComponent(sort)}&page=1`, {
-      cacheTtlMs: DEFAULT_PAGE_CACHE_TTL_MS,
-      accessTokenOnly: true,
-    })
-      .then((res) => {
-        if (!cancelled) setResult(res);
-      })
-      .catch((err) => {
-        if (!cancelled) {
-          setError(err instanceof Error ? err.message : "Failed to load this section.");
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [sort, retryNonce, accessToken, gateOpen]);
 
   return (
     <section>
@@ -118,7 +91,7 @@ function CatalogSection({
           <span>{error}</span>
           <button
             type="button"
-            onClick={() => setRetryNonce((n) => n + 1)}
+            onClick={retry}
             className="ml-3 inline-flex items-center gap-1.5 rounded-lg border border-red-500/40 bg-red-900/30 px-3 py-1.5 text-xs font-medium text-red-100 hover:bg-red-900/50"
           >
             <RefreshCw className="h-3.5 w-3.5" />
@@ -150,7 +123,7 @@ function CatalogSection({
 }
 
 export function ReaderHomePage() {
-  const { accessToken, gateOpen } = useReaderAuth();
+  const { gateOpen } = useReaderAuth();
   const [continueEntries] = useState(() => listReadingProgress());
   const {
     rowRef: continueRowRef,
@@ -184,7 +157,6 @@ export function ReaderHomePage() {
           key={section.sort}
           title={section.title}
           sort={section.sort}
-          accessToken={accessToken}
           gateOpen={gateOpen}
         />
       ))}

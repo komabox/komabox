@@ -4,10 +4,9 @@
 import { useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronUp, ExternalLink, Search } from "lucide-react";
 import { ANILIST_LOGO_URL, cleanDescription, fmtSeriesStatus } from "../lib/format";
-import type { SeriesDetail } from "../types/api";
+import type { DiscoverSort, SeriesDetail } from "../types/api";
 import { FormattedDescription } from "./FormattedDescription";
 import { SeriesCover } from "./SeriesCover";
-import type { DiscoverSort } from "./SeriesTorrentsCard";
 
 interface SeriesDetailCardProps {
   detail: SeriesDetail | null;

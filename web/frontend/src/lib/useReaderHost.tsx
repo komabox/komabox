@@ -1,19 +1,28 @@
 // Copyright 2026 The Komabox Authors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { ChapterRef, ReaderChapter, ReaderSource } from "komabox-reader";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { Reader } from "komabox-reader";
+import type { ChapterRef, ReaderChapter, ReaderHostActionEvent, ReaderSource } from "komabox-reader";
 import { createKomaboxSource } from "komabox-reader/komabox";
 import { apiJSON, DEFAULT_PAGE_CACHE_TTL_MS } from "./api";
 import { reportUnauthorizedResponse } from "./session";
+import { formatReaderTitle, useDocumentTitle } from "./documentTitle";
 import { fmtReleaseChapterLabel } from "./format";
-import { useWebReaderDownscale } from "./useWebReaderPrefs";
-import { withDownscaleParam } from "./webReaderPrefs";
+import {
+  buildAdminReadPath,
+  buildReadPath,
+  orderReleases,
+  parseReaderRouteParams,
+} from "./readerHost";
 import {
   findReadingProgressByRelease,
   saveReadingProgress,
   type ReadingProgressFilters,
 } from "./readingProgress";
+import { canGoBackInApp } from "./useBackNavigation";
+import { useWebReaderDownscale, withDownscaleParam } from "./useWebReaderPrefs";
 import type { ReleaseItem, ReleasesResponse, SeriesDetail } from "../types/api";
 
 export interface ReaderNavState {
@@ -58,22 +67,6 @@ const authAwareFetch: typeof fetch = async (input, init) => {
   }
   return resp;
 };
-
-/** Ascending reading order; volume-only releases follow numbered chapters. */
-function chapterSortKey(release: ReleaseItem): number {
-  if (release.chapterNumber >= 0) return release.chapterNumber;
-  if (release.volumeNumber > 0) return release.volumeNumber;
-  return Number.POSITIVE_INFINITY;
-}
-
-export function orderReleases(releases: readonly ReleaseItem[]): ReleaseItem[] {
-  return [...releases].sort((a, b) => {
-    const left = chapterSortKey(a);
-    const right = chapterSortKey(b);
-    if (left !== right) return left - right;
-    return a.publishedAt - b.publishedAt;
-  });
-}
 
 function ChapterRow({ release }: { release: ReleaseItem }) {
   return (
@@ -208,7 +201,9 @@ export function useReaderExperience(opts: ReaderExperienceOptions): ReaderExperi
     return () => {
       cancelled = true;
     };
-  }, [chapterLabel, decodedToken, loadReleases, viewAll]);
+    // chapterLabel intentionally omitted: it is output state, not an input, and
+    // including it re-triggered this resolve loop after every label update.
+  }, [decodedToken, loadReleases, viewAll]);
 
   // The title lives on the series detail, not on a release. Router state from
   // the series page supplies it instantly; direct links fetch it.
@@ -407,4 +402,236 @@ export function useReaderExperience(opts: ReaderExperienceOptions): ReaderExperi
     initialPage: resolvedInitialPage,
     recordPage,
   };
+}
+
+export interface ReaderHostChrome {
+  decodedToken: string;
+  seriesId: string;
+  seriesTitle: string;
+  chapterLabel: string;
+  labelReady: boolean;
+  viewAll: boolean;
+  uncached: string;
+  toggleViewAll: () => void;
+  goBack: () => void;
+}
+
+export interface ReaderHostProps {
+  mode: "admin" | "public";
+  apiToken: string;
+  accessTokenOnly?: boolean;
+  resumeFromProgress?: boolean;
+  onNotify: (message: string, tone?: "info" | "success" | "error") => void;
+  renderChrome?: (chrome: ReaderHostChrome) => ReactNode;
+  renderOverlay?: () => ReactNode;
+}
+
+export function ReaderHost({
+  mode,
+  apiToken,
+  accessTokenOnly = mode === "public",
+  resumeFromProgress = mode === "public",
+  onNotify,
+  renderChrome,
+  renderOverlay,
+}: ReaderHostProps) {
+  const { releaseToken = "" } = useParams();
+  const decodedToken = decodeURIComponent(releaseToken);
+  const location = useLocation();
+  const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const navState = location.state as ReaderNavState | null;
+  const route = parseReaderRouteParams(searchParams);
+  const { uncached, category, viewAll, pageParam, seriesParam } = route;
+
+  const experience = useReaderExperience({
+    releaseToken: decodedToken,
+    seriesParam,
+    uncached,
+    category,
+    viewAll,
+    pageParam,
+    apiToken,
+    navState,
+    resumeFromProgress,
+    accessTokenOnly,
+  });
+  const { seriesId, seriesTitle, chapterLabel, labelReady, source, initialPage, recordPage } =
+    experience;
+  useDocumentTitle(
+    formatReaderTitle(seriesTitle, chapterLabel),
+    mode === "admin" ? "Komabox Admin" : "Komabox",
+  );
+
+  const updatePageParam = useCallback(
+    (page: number) => {
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          if (mode === "public") next.delete("token");
+          if (page > 0) next.set("page", String(page));
+          else next.delete("page");
+          return next;
+        },
+        { replace: true },
+      );
+    },
+    [mode, setSearchParams],
+  );
+
+  const toggleViewAll = useCallback(() => {
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        if (viewAll) next.delete("view");
+        else next.set("view", "all");
+        return next;
+      },
+      { replace: true },
+    );
+  }, [setSearchParams, viewAll]);
+
+  const requestChapter = useCallback(
+    (ref: ChapterRef) => {
+      const label = typeof ref.name === "string" && ref.name ? ref.name : undefined;
+      const opts = { seriesId, uncached, category, viewAll };
+      const path =
+        mode === "admin" ? buildAdminReadPath(ref.id, opts) : buildReadPath(ref.id, opts);
+      navigate(path, {
+        state: {
+          ...(navState?.backTo ? { backTo: navState.backTo } : {}),
+          ...(navState?.browseFrom ? { browseFrom: navState.browseFrom } : {}),
+          ...(label ? { chapterLabel: label } : {}),
+          ...(seriesTitle ? { seriesTitle } : {}),
+        },
+      });
+    },
+    [
+      mode,
+      navigate,
+      seriesId,
+      seriesTitle,
+      uncached,
+      category,
+      viewAll,
+      navState?.backTo,
+      navState?.browseFrom,
+    ],
+  );
+
+  const goBack = useCallback(() => {
+    if (canGoBackInApp()) {
+      navigate(-1);
+      return;
+    }
+    if (navState?.backTo) {
+      navigate(
+        navState.backTo,
+        navState.browseFrom ? { state: { from: navState.browseFrom } } : undefined,
+      );
+      return;
+    }
+    if (seriesId) {
+      const qs = uncached ? `?uncached=${encodeURIComponent(uncached)}` : "";
+      navigate(`/admin/series/${encodeURIComponent(seriesId)}${qs}`);
+      return;
+    }
+    navigate("/admin/browse");
+  }, [navigate, navState?.backTo, navState?.browseFrom, seriesId, uncached]);
+
+  const bookHref = useMemo(() => {
+    if (!seriesId) return undefined;
+    const qs = new URLSearchParams();
+    if (uncached) qs.set("uncached", uncached);
+    if (category) qs.set("category", category);
+    const query = qs.toString();
+    const base =
+      mode === "admin"
+        ? `/admin/series/${encodeURIComponent(seriesId)}`
+        : `/manga/${encodeURIComponent(seriesId)}`;
+    return `${base}${query ? `?${query}` : ""}`;
+  }, [mode, seriesId, uncached, category]);
+
+  const openBookDetails = useCallback(
+    (event: ReaderHostActionEvent) => {
+      if (!bookHref) return;
+      event.preventDefault();
+      navigate(bookHref);
+    },
+    [navigate, bookHref],
+  );
+
+  const openHome = useCallback(
+    (event: ReaderHostActionEvent) => {
+      event.preventDefault();
+      navigate("/");
+    },
+    [navigate],
+  );
+
+  const chrome: ReaderHostChrome = {
+    decodedToken,
+    seriesId,
+    seriesTitle,
+    chapterLabel,
+    labelReady,
+    viewAll,
+    uncached,
+    toggleViewAll,
+    goBack,
+  };
+
+  const readerElement = (
+    <Reader
+      key={viewAll ? "all" : "files"}
+      source={source}
+      chapterId={decodedToken}
+      initialPage={initialPage}
+      theme="dark"
+      messages={READER_MESSAGES}
+      pollIntervalMs={2500}
+      onPageChange={(page) => {
+        updatePageParam(page);
+        recordPage(page);
+      }}
+      onChapterRequest={requestChapter}
+      {...(mode === "public" ? { homeHref: "/", onHome: openHome } : {})}
+      bookHref={bookHref}
+      onBook={bookHref ? openBookDetails : undefined}
+      onNotify={(message, level) => onNotify(message, level)}
+      onError={(error) => onNotify(error.message, "error")}
+    />
+  );
+
+  if (mode === "admin") {
+    return (
+      <div className="flex h-[calc(100dvh-1.5rem)] min-h-[520px] flex-col gap-3 sm:h-[calc(100dvh-2.5rem)]">
+        {renderChrome?.(chrome)}
+        <div className="min-h-0 flex-1 overflow-hidden rounded-xl border border-neutral-800 bg-black/70">
+          {labelReady ? (
+            readerElement
+          ) : (
+            <div className="flex h-full items-center justify-center text-sm text-neutral-400">
+              Loading chapter…
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  if (!labelReady) {
+    return (
+      <div className="flex h-dvh w-full items-center justify-center bg-neutral-950 text-sm text-neutral-400">
+        Loading chapter…
+      </div>
+    );
+  }
+
+  return (
+    <div className="relative h-dvh w-full overflow-hidden bg-black text-neutral-100">
+      {readerElement}
+      {renderOverlay?.()}
+    </div>
+  );
 }

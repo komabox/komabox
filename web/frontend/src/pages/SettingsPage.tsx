@@ -3,14 +3,13 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { Copy, ExternalLink, Save, Sparkles } from "lucide-react";
+import { Save, Sparkles } from "lucide-react";
+import { ClientRepoCard } from "../components/ClientRepoCard";
 import { IndexerUrlField } from "../components/IndexerUrlField";
 import { ServerUrlRow } from "../components/ServerUrlRow";
 import { useApp } from "../context/AppContext";
 import { apiJSON } from "../lib/api";
 import { useDocumentTitle } from "../lib/documentTitle";
-import { copyToClipboard } from "../lib/clipboard";
-import { formatRepoLabel, getRepoDirectAdd } from "../lib/repos";
 import {
   CATEGORY_OPTIONS,
   SETTINGS_COPY,
@@ -180,45 +179,10 @@ export function SettingsPage() {
         {overview?.serverUrl && (
           <ServerUrlRow url={overview.serverUrl} notify={notify} />
         )}
-        <div className="space-y-2">
-          {Object.entries(repos).map(([name, url]) => {
-            const label = formatRepoLabel(name);
-            const directAdd = getRepoDirectAdd(name, url);
-            return (
-              <div
-                key={name}
-                className="flex flex-col gap-3 rounded-lg border border-neutral-800 bg-neutral-950/70 p-3 sm:flex-row sm:items-center sm:justify-between"
-              >
-                <div className="min-w-0 flex-1">
-                  <div className="text-xs font-bold text-neutral-100">{label}</div>
-                  <div className="break-all text-xs text-neutral-400">{url}</div>
-                </div>
-                <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-                  {directAdd && (
-                    <a
-                      href={directAdd.href}
-                      className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-xs font-medium ${directAdd.className}`}
-                    >
-                      <ExternalLink className="h-3 w-3" /> {directAdd.label}
-                    </a>
-                  )}
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      const ok = await copyToClipboard(url);
-                      notify(
-                        ok ? `Copied ${label} repo URL` : "Failed to copy to clipboard",
-                        ok ? "success" : "error",
-                      );
-                    }}
-                    className="inline-flex items-center gap-1 rounded-md border border-neutral-700 bg-neutral-800 px-2.5 py-1 text-xs text-neutral-200 hover:border-neutral-500"
-                  >
-                    <Copy className="h-3 w-3" /> Copy
-                  </button>
-                </div>
-              </div>
-            );
-          })}
+        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+          {Object.entries(repos).map(([name, url]) => (
+            <ClientRepoCard key={name} client={name} url={url} notify={notify} />
+          ))}
         </div>
       </div>
 

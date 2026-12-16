@@ -6,7 +6,9 @@ package api
 import (
 	"bytes"
 	"encoding/json"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -75,6 +77,19 @@ func (s *Server) handleRepoFile(w http.ResponseWriter, r *http.Request) {
 	}
 
 	http.ServeFile(w, r, target)
+}
+
+func isLoopbackURL(rawURL string) bool {
+	parsed, err := url.Parse(rawURL)
+	if err != nil {
+		return false
+	}
+	host := strings.ToLower(parsed.Hostname())
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 func (s *Server) resolveBaseURL(r *http.Request) string {

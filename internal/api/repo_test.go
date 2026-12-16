@@ -80,6 +80,40 @@ func TestHandleReposEndpoint(t *testing.T) {
 	}
 }
 
+func TestRepoURLsFallsBackToPublicForLoopbackBaseURL(t *testing.T) {
+	dir := t.TempDir()
+	indexFiles := map[string]string{
+		"mihon":        "index.min.json",
+		"aidoku":       "index.json",
+		"paperback":    "versioning.json",
+		"paperback-08": "versioning.json",
+	}
+	for client, file := range indexFiles {
+		clientDir := filepath.Join(dir, client)
+		if err := os.MkdirAll(clientDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(clientDir, file), []byte(`{}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for _, baseURL := range []string{
+		"http://localhost:4511",
+		"http://127.0.0.1:4511",
+		"http://127.0.1.1:4511",
+		"https://[::1]:4511",
+	} {
+		got := repoURLs(dir, baseURL)
+		for client, file := range indexFiles {
+			want := publicRepoBaseURL + "/" + client + "/" + file
+			if got[client] != want {
+				t.Fatalf("%s: %s url = %q, want %q", baseURL, client, got[client], want)
+			}
+		}
+	}
+}
+
 func TestHandleReposEndpointRequestHost(t *testing.T) {
 	dir := t.TempDir()
 	mihonDir := filepath.Join(dir, "mihon")

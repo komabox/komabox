@@ -2,12 +2,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { useEffect, useMemo, useState } from "react";
-import { Check, Copy, Download, ExternalLink, RefreshCw, Smartphone, X } from "lucide-react";
+import { Download, RefreshCw, X } from "lucide-react";
 import { apiJSON, DEFAULT_PAGE_CACHE_TTL_MS } from "../lib/api";
-import { copyToClipboard } from "../lib/clipboard";
 import { isIosDevice } from "../lib/pwa";
-import { formatRepoLabel, getRepoDirectAdd } from "../lib/repos";
 import type { PwaInstallState } from "../lib/usePwaInstall";
+import { ClientRepoCard } from "./ClientRepoCard";
 import { ServerUrlRow } from "./ServerUrlRow";
 
 interface GetKomaboxDialogProps {
@@ -27,7 +26,6 @@ export function GetKomaboxDialog({
   const [serverUrl, setServerUrl] = useState("");
   const [loadingRepos, setLoadingRepos] = useState(false);
   const [reposError, setReposError] = useState<string | null>(null);
-  const [copiedClient, setCopiedClient] = useState<string | null>(null);
   const [retryNonce, setRetryNonce] = useState(0);
 
   useEffect(() => {
@@ -44,10 +42,7 @@ export function GetKomaboxDialog({
   }, [open, onClose]);
 
   useEffect(() => {
-    if (!open) {
-      setCopiedClient(null);
-      return;
-    }
+    if (!open) return;
     let cancelled = false;
     setLoadingRepos(true);
     setReposError(null);
@@ -84,16 +79,6 @@ export function GetKomaboxDialog({
 
   const showInstall = !install.installed && initialSection !== "clients";
   const ios = isIosDevice(navigator.userAgent, navigator.maxTouchPoints);
-
-  const handleCopy = async (client: string, url: string) => {
-    const ok = await copyToClipboard(url);
-    if (ok) {
-      setCopiedClient(client);
-      window.setTimeout(() => {
-        setCopiedClient((current) => (current === client ? null : current));
-      }, 1800);
-    }
-  };
 
   return (
     <div
@@ -157,10 +142,7 @@ export function GetKomaboxDialog({
         )}
 
         <section className="mt-4">
-          <div className="flex items-center gap-2">
-            <Smartphone className="h-4 w-4 text-emerald-400" />
-            <h4 className="text-sm font-semibold text-neutral-100">Connect a client</h4>
-          </div>
+          <h4 className="text-sm font-semibold text-neutral-100">Connect a client</h4>
           <p className="mt-1 text-xs text-neutral-400">
             Add the repository URL in Mihon, Aidoku, or Paperback, then set your server URL in the
             extension settings.
@@ -185,44 +167,10 @@ export function GetKomaboxDialog({
           ) : repoEntries.length === 0 ? (
             <p className="mt-3 text-xs text-neutral-500">No extension repositories configured.</p>
           ) : (
-            <div className="mt-3 space-y-2">
-              {repoEntries.map(([client, url]) => {
-                const label = formatRepoLabel(client);
-                const directAdd = getRepoDirectAdd(client, url);
-                const copied = copiedClient === client;
-                return (
-                  <div
-                    key={client}
-                    className="flex items-center justify-between gap-2 rounded-lg border border-neutral-800 bg-neutral-950/70 px-3 py-2"
-                  >
-                    <div className="min-w-0">
-                      <div className="text-xs font-semibold text-neutral-200">{label}</div>
-                      <div className="truncate font-mono text-[11px] text-neutral-500">{url}</div>
-                    </div>
-                    <div className="flex shrink-0 items-center gap-1.5">
-                      {directAdd && (
-                        <a
-                          href={directAdd.href}
-                          className="inline-flex items-center justify-center rounded-md border border-neutral-700 bg-neutral-800 p-1.5 text-neutral-200 hover:border-neutral-500"
-                          title={directAdd.label}
-                          aria-label={directAdd.label}
-                        >
-                          <ExternalLink className="h-3.5 w-3.5" />
-                        </a>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => void handleCopy(client, url)}
-                        className="inline-flex items-center justify-center rounded-md border border-neutral-700 bg-neutral-800 p-1.5 text-neutral-200 hover:border-neutral-500"
-                        title={`Copy ${label} repo URL`}
-                        aria-label={`Copy ${label} repo URL`}
-                      >
-                        {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
+            <div className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+              {repoEntries.map(([client, url]) => (
+                <ClientRepoCard key={client} client={client} url={url} />
+              ))}
             </div>
           )}
         </section>

@@ -81,13 +81,15 @@ var repoIndexFiles = map[string]string{
 }
 
 // repoURLs returns the repository URL for each client. A client uses the
-// locally hosted /repo/... URL only when its index file exists in repoDir;
-// otherwise it falls back to the public GitHub Pages URL.
+// locally hosted /repo/... URL only when its index file exists in repoDir and
+// the base URL is not loopback; otherwise it falls back to the public GitHub
+// Pages URL.
 func repoURLs(repoDir, baseURL string) map[string]string {
+	loopback := isLoopbackURL(baseURL)
 	out := make(map[string]string, len(repoIndexFiles))
 	for client, file := range repoIndexFiles {
 		local := false
-		if repoDir != "" {
+		if !loopback && repoDir != "" {
 			if st, err := os.Stat(filepath.Join(repoDir, client, file)); err == nil && !st.IsDir() {
 				local = true
 			}

@@ -29,7 +29,12 @@ export function ServerUrlRow({ url, className, notify }: ServerUrlRowProps) {
 
   return (
     <div
-      className={`flex items-center justify-between gap-2 rounded-lg border border-neutral-800 bg-neutral-950/70 px-3 py-2${className ? ` ${className}` : ""}`}
+      className={[
+        "flex items-center justify-between gap-2 rounded-lg border border-neutral-800 bg-neutral-950/70 px-3 py-2",
+        className,
+      ]
+        .filter(Boolean)
+        .join(" ")}
     >
       <div className="min-w-0">
         <div className="text-xs font-semibold text-neutral-200">Server URL</div>

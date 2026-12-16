@@ -4,7 +4,6 @@
 export interface DirectAddConfig {
   label: string;
   href: string;
-  className: string;
 }
 
 export function isLoopbackUrl(rawUrl: string): boolean {
@@ -37,13 +36,11 @@ export function getRepoDirectAdd(name: string, url: string): DirectAddConfig | n
       return {
         label: "Add to Aidoku",
         href: `aidoku://addSourceList?url=${url}`,
-        className: "border-[#FD3052] bg-[#FD3052] text-white hover:bg-[#FD3052]/90",
       };
     case "mihon":
       return {
         label: "Add to Mihon",
         href: `mihon://extension-store?url=${encodeURIComponent(url)}`,
-        className: "border-[#0358A0] bg-[#0358A0] text-white hover:bg-[#0358A0]/90",
       };
     case "paperback":
     case "paperback-08": {
@@ -51,7 +48,6 @@ export function getRepoDirectAdd(name: string, url: string): DirectAddConfig | n
       return {
         label: "Add to Paperback",
         href: `paperback://addRepo?displayName=${encodeURIComponent("Komabox")}&url=${encodeURIComponent(repoBaseUrl)}`,
-        className: "border-[#2B3142] bg-[#2B3142] text-white hover:bg-[#2B3142]/90",
       };
     }
     default:

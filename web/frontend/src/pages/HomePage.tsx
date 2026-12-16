@@ -7,9 +7,7 @@ import {
   ArrowRight,
   Cloud,
   Compass,
-  Copy,
   Download,
-  ExternalLink,
   HardDrive,
   Link2,
   RefreshCw,
@@ -17,10 +15,10 @@ import {
   Settings,
 } from "lucide-react";
 import { CarouselScrollButtons } from "../components/CarouselScrollButtons";
+import { ClientRepoCard } from "../components/ClientRepoCard";
 import { ServerUrlRow } from "../components/ServerUrlRow";
 import { useApp } from "../context/AppContext";
 import { apiJSON, DEFAULT_PAGE_CACHE_TTL_MS, peekCachedJSON } from "../lib/api";
-import { copyToClipboard } from "../lib/clipboard";
 import { useDocumentTitle } from "../lib/documentTitle";
 import { useScrollRow } from "../lib/useScrollRow";
 import {
@@ -32,7 +30,6 @@ import {
   fmtTransferState,
   isQueueTransfer,
 } from "../lib/format";
-import { formatRepoLabel, getRepoDirectAdd } from "../lib/repos";
 import type { BrowseResult, DownloadsResponse, P2PDownload, SeriesSummary } from "../types/api";
 
 function effectiveProgress(t: P2PDownload): number {
@@ -210,11 +207,6 @@ export function HomePage() {
     } finally {
       setScanning(false);
     }
-  };
-
-  const copyText = async (value: string, label: string) => {
-    const ok = await copyToClipboard(value);
-    notify(ok ? `Copied ${label} repo URL` : "Failed to copy to clipboard", ok ? "success" : "error");
   };
 
   return (
@@ -666,43 +658,10 @@ export function HomePage() {
             <ServerUrlRow url={overview.serverUrl} notify={notify} className="mb-2.5" />
           )}
           {repoEntries.length > 0 && (
-            <div className="grid grid-cols-1 gap-2.5 md:grid-cols-3">
-              {repoEntries.map(([client, url]) => {
-                const label = formatRepoLabel(client);
-                const directAdd = getRepoDirectAdd(client, url);
-                return (
-                  <div
-                    key={client}
-                    className="flex items-center justify-between gap-2 rounded-lg border border-neutral-800 bg-neutral-950/70 px-3 py-2"
-                  >
-                    <div className="min-w-0">
-                      <div className="text-xs font-semibold text-neutral-200">{label}</div>
-                      <div className="truncate font-mono text-[11px] text-neutral-500">{url}</div>
-                    </div>
-                    <div className="flex shrink-0 items-center gap-1.5">
-                      {directAdd && (
-                        <a
-                          href={directAdd.href}
-                          className="inline-flex items-center justify-center rounded-md border border-neutral-700 bg-neutral-800 p-1.5 text-neutral-200 hover:border-neutral-500"
-                          title={directAdd.label}
-                          aria-label={directAdd.label}
-                        >
-                          <ExternalLink className="h-3.5 w-3.5" />
-                        </a>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => void copyText(url, label)}
-                        className="inline-flex items-center justify-center rounded-md border border-neutral-700 bg-neutral-800 p-1.5 text-neutral-200 hover:border-neutral-500"
-                        title={`Copy ${label} repo URL`}
-                        aria-label={`Copy ${label} repo URL`}
-                      >
-                        <Copy className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
+            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+              {repoEntries.map(([client, url]) => (
+                <ClientRepoCard key={client} client={client} url={url} notify={notify} />
+              ))}
             </div>
           )}
         </section>

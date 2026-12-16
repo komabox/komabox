@@ -1,8 +1,8 @@
 // Copyright 2026 The Komabox Authors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 import {
   ChevronDown,
   ChevronRight,
@@ -21,7 +21,7 @@ import {
   fmtRate,
   fmtTorrentTransferState,
   fmtTransferState,
-  isPartialTransfer,
+  isQueueTransfer,
 } from "../lib/format";
 import type { DebridTorrent, DownloadsResponse, P2PDownload } from "../types/api";
 
@@ -60,6 +60,9 @@ export function DownloadsPage() {
   const [draftFiles, setDraftFiles] = useState<Record<string, number[]>>({});
   const [busyHash, setBusyHash] = useState<string | null>(null);
   const [busyDebridKey, setBusyDebridKey] = useState<string | null>(null);
+  const [searchParams] = useSearchParams();
+  const highlightHash = (searchParams.get("hash") || "").trim().toLowerCase();
+  const scrolledHashRef = useRef<string | null>(null);
 
   const fetchDownloads = useCallback(
     async (silent: boolean, forceRefresh = false) => {
@@ -86,15 +89,18 @@ export function DownloadsPage() {
   );
 
   const p2pList = useMemo(
-    () =>
-      (data.p2p || []).filter((t) => {
-        const state = (t.state || "").toLowerCase();
-        if (state !== "completed" && state !== "seeding") return true;
-        return isPartialTransfer(t.state, t.bytesDone, t.totalBytes);
-      }),
+    () => (data.p2p || []).filter((t) => isQueueTransfer(t.state, t.bytesDone, t.totalBytes)),
     [data.p2p],
   );
   const debridList = data.debrid || [];
+
+  useEffect(() => {
+    if (!highlightHash || scrolledHashRef.current === highlightHash) return;
+    const el = document.getElementById(`torrent-${highlightHash}`);
+    if (!el) return;
+    scrolledHashRef.current = highlightHash;
+    el.scrollIntoView({ behavior: "smooth", block: "center" });
+  }, [highlightHash, p2pList]);
 
   const hasActiveTransfer = useMemo(() => {
     const p2pActive = p2pList.some(
@@ -379,7 +385,12 @@ export function DownloadsPage() {
               return (
                 <div
                   key={t.infoHash}
-                  className="rounded-lg border border-neutral-800 bg-neutral-950/70 p-3.5"
+                  id={`torrent-${t.infoHash.toLowerCase()}`}
+                  className={`rounded-lg border bg-neutral-950/70 p-3.5 ${
+                    highlightHash === t.infoHash.toLowerCase()
+                      ? "border-brand-500 ring-1 ring-brand-500/40"
+                      : "border-neutral-800"
+                  }`}
                 >
                   <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                     <div className="min-w-0 flex-1">

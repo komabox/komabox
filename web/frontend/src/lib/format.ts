@@ -273,6 +273,16 @@ export function isPartialTransfer(
   return (totalBytes || 0) > 0 && (bytesDone || 0) < (totalBytes || 0);
 }
 
+export function isQueueTransfer(
+  state?: string,
+  bytesDone?: number,
+  totalBytes?: number,
+): boolean {
+  const s = (state || "").trim().toLowerCase();
+  if (s !== "completed" && s !== "seeding") return true;
+  return isPartialTransfer(state, bytesDone, totalBytes);
+}
+
 export function fmtTorrentTransferState(
   state?: string,
   missing?: boolean,

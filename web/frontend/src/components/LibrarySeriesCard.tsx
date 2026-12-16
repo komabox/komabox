@@ -3,10 +3,16 @@
 
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { Minus, Pencil, Pin, PinOff, Plus, Search, Trash2 } from "lucide-react";
+import { Download, Minus, Pencil, Pin, PinOff, Plus, Search, Trash2 } from "lucide-react";
 import { useApp } from "../context/AppContext";
 import { apiJSON } from "../lib/api";
-import { ANILIST_LOGO_URL, fmtBytes, fmtTorrentTransferState, isPartialTransfer } from "../lib/format";
+import {
+  ANILIST_LOGO_URL,
+  fmtBytes,
+  fmtTorrentTransferState,
+  isPartialTransfer,
+  isQueueTransfer,
+} from "../lib/format";
 import type { LibrarySeries, LibraryTorrent } from "../types/api";
 import { LibrarySeriesEditor } from "./LibrarySeriesEditor";
 import { LibraryTorrentMatchEditor } from "./LibraryTorrentMatchEditor";
@@ -194,6 +200,7 @@ export function LibrarySeriesCard({ series, onChanged }: LibrarySeriesCardProps)
               {series.torrents.map((t) => {
                 const isBusy = busyHash === t.infoHash;
                 const partial = !t.missing && isPartialTransfer(t.state, t.bytesDone, t.size);
+                const inQueue = isQueueTransfer(t.state, t.bytesDone, t.size);
                 return (
                   <div
                     key={t.infoHash}
@@ -290,6 +297,15 @@ export function LibrarySeriesCard({ series, onChanged }: LibrarySeriesCardProps)
                         className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-neutral-800/80 pt-2.5"
                       >
                         <div className="flex flex-wrap items-center gap-1.5">
+                          {inQueue && (
+                            <Link
+                              to={`/admin/downloads?hash=${encodeURIComponent(t.infoHash)}`}
+                              aria-label={`Manage ${t.title} in downloads`}
+                              className="inline-flex items-center gap-1 rounded-md border border-neutral-700 bg-neutral-800 px-2 py-1 text-xs text-neutral-200 hover:border-neutral-500"
+                            >
+                              <Download className="h-3 w-3" /> Manage
+                            </Link>
+                          )}
                           <button
                             type="button"
                             onClick={() =>

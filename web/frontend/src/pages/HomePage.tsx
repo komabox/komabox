@@ -27,6 +27,7 @@ import {
   fmtRate,
   fmtTorrentTransferState,
   fmtTransferState,
+  isQueueTransfer,
 } from "../lib/format";
 import { formatRepoLabel, getRepoDirectAdd } from "../lib/repos";
 import type { BrowseResult, DownloadsResponse, P2PDownload, SeriesSummary } from "../types/api";
@@ -130,7 +131,8 @@ export function HomePage() {
   );
 
   const recentTransfers = useMemo(() => {
-    const sorted = [...p2pList].sort((a, b) => {
+    const queueP2P = p2pList.filter((t) => isQueueTransfer(t.state, t.bytesDone, t.totalBytes));
+    const sorted = [...queueP2P].sort((a, b) => {
       const aActive = a.state === "downloading" || a.downloadRateBps > 0 ? 1 : 0;
       const bActive = b.state === "downloading" || b.downloadRateBps > 0 ? 1 : 0;
       if (aActive !== bActive) return bActive - aActive;

@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/komabox/komabox/internal/nyaa"
+	"github.com/komabox/komabox/internal/storage"
 )
 
 // Availability ranking states for releases.
@@ -201,7 +202,7 @@ func EncodeReleaseToken(p ReleaseTokenPayload) (string, error) {
 	if !nyaa.IsValidInfoHash(p.InfoHash) {
 		return "", errors.New("invalid infoHash")
 	}
-	if p.DirPrefix != "" && !IsSafeRelSubpath(p.DirPrefix) {
+	if p.DirPrefix != "" && !storage.IsSafeRelSubpath(p.DirPrefix) {
 		return "", errors.New("invalid dirPrefix")
 	}
 	raw, err := json.Marshal(p)
@@ -225,31 +226,10 @@ func DecodeReleaseToken(token string) (ReleaseTokenPayload, error) {
 	if !nyaa.IsValidInfoHash(out.InfoHash) {
 		return out, errors.New("release token has invalid infoHash")
 	}
-	if out.DirPrefix != "" && !IsSafeRelSubpath(out.DirPrefix) {
+	if out.DirPrefix != "" && !storage.IsSafeRelSubpath(out.DirPrefix) {
 		return out, errors.New("release token has invalid dirPrefix")
 	}
 	return out, nil
-}
-
-// IsSafeRelSubpath reports whether raw is a relative subpath free of absolute prefixes,
-// backslashes, null bytes, or parent-directory ("..") traversal segments.
-func IsSafeRelSubpath(raw string) bool {
-	if raw == "" || strings.ContainsRune(raw, '\x00') || strings.ContainsRune(raw, '\\') {
-		return false
-	}
-	if strings.HasPrefix(raw, "/") || (len(raw) >= 2 && raw[1] == ':') {
-		return false
-	}
-	trimmed := strings.Trim(raw, "/")
-	if trimmed == "" {
-		return false
-	}
-	for _, seg := range strings.Split(trimmed, "/") {
-		if seg == "" || seg == "." || seg == ".." {
-			return false
-		}
-	}
-	return true
 }
 
 // FormatNyaaSeriesID creates a deterministic fallback series ID from a normalized title.

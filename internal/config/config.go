@@ -173,19 +173,34 @@ func Load() Config {
 	}
 }
 
-var defaultDebridOrder = []string{"torbox", "premiumize", "realdebrid", "alldebrid", "debridlink"}
+var envDebridProviders = []struct {
+	id     string
+	envKey string
+}{
+	{id: "torbox", envKey: "KOMABOX_TORBOX_API_KEY"},
+	{id: "premiumize", envKey: "KOMABOX_PREMIUMIZE_API_KEY"},
+	{id: "realdebrid", envKey: "KOMABOX_REALDEBRID_API_KEY"},
+	{id: "alldebrid", envKey: "KOMABOX_ALLDEBRID_API_KEY"},
+	{id: "debridlink", envKey: "KOMABOX_DEBRIDLINK_API_KEY"},
+}
+
+// DefaultDebridProviderOrder returns the env-configured provider priority order.
+func DefaultDebridProviderOrder() []string {
+	out := make([]string, 0, len(envDebridProviders))
+	for _, provider := range envDebridProviders {
+		out = append(out, provider.id)
+	}
+	return out
+}
 
 func loadEnvDebridServices() []DebridServiceConfig {
-	keys := map[string]string{
-		"torbox":     strings.TrimSpace(os.Getenv("KOMABOX_TORBOX_API_KEY")),
-		"premiumize": strings.TrimSpace(os.Getenv("KOMABOX_PREMIUMIZE_API_KEY")),
-		"realdebrid": strings.TrimSpace(os.Getenv("KOMABOX_REALDEBRID_API_KEY")),
-		"alldebrid":  strings.TrimSpace(os.Getenv("KOMABOX_ALLDEBRID_API_KEY")),
-		"debridlink": strings.TrimSpace(os.Getenv("KOMABOX_DEBRIDLINK_API_KEY")),
+	keys := make(map[string]string, len(envDebridProviders))
+	for _, provider := range envDebridProviders {
+		keys[provider.id] = strings.TrimSpace(os.Getenv(provider.envKey))
 	}
 
 	var order []string
-	seen := make(map[string]struct{}, len(defaultDebridOrder))
+	seen := make(map[string]struct{}, len(envDebridProviders))
 	if rawOrder := strings.TrimSpace(os.Getenv("KOMABOX_DEBRID_ORDER")); rawOrder != "" {
 		for _, part := range strings.Split(rawOrder, ",") {
 			id := strings.ToLower(strings.TrimSpace(part))
@@ -199,10 +214,10 @@ func loadEnvDebridServices() []DebridServiceConfig {
 			order = append(order, id)
 		}
 	}
-	for _, id := range defaultDebridOrder {
-		if _, dup := seen[id]; !dup {
-			seen[id] = struct{}{}
-			order = append(order, id)
+	for _, provider := range envDebridProviders {
+		if _, dup := seen[provider.id]; !dup {
+			seen[provider.id] = struct{}{}
+			order = append(order, provider.id)
 		}
 	}
 

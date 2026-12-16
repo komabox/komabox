@@ -146,6 +146,45 @@ func pruneResolveEntries(entries map[resolveCacheKey]*resolveCacheEntry, now tim
 	}
 }
 
+// CanServeLocal reports whether an active Debrid provider can serve a local download under
+// req.Policy. It reuses the canonical cached check and probe-resolve path without starting a job.
+func (m *Manager) CanServeLocal(ctx context.Context, req ResolveRequest) bool {
+	if m == nil || !m.Enabled() {
+		return false
+	}
+	normHash := strings.ToLower(strings.TrimSpace(req.InfoHash))
+	if normHash == "" {
+		return false
+	}
+	policy := config.NormalizeUncachedPolicy(req.Policy)
+	if policy == config.UncachedPolicyDebrid {
+		return true
+	}
+	cachedMap, checkErr := m.CheckCached(ctx, []string{normHash})
+	if checkErr == nil && cachedMap[normHash] {
+		return true
+	}
+	if !m.HasProbeProvider() {
+		return false
+	}
+	outcome := m.Resolve(ctx, ResolveRequest{
+		Magnet:              req.Magnet,
+		InfoHash:            normHash,
+		FilePath:            req.FilePath,
+		Policy:              policy,
+		DeleteUncachedProbe: req.DeleteUncachedProbe,
+		Timeout:             req.Timeout,
+		CoalesceTTL:         req.CoalesceTTL,
+	})
+	if outcome.Err != nil {
+		if !errors.Is(outcome.Err, ErrNotCached) {
+			logger.WarnContext(ctx, "debrid probe failed before local transfer", "infoHash", normHash, "err", outcome.Err)
+		}
+		return false
+	}
+	return outcome.Attempted && outcome.Result.Ready
+}
+
 // Resolve performs a coalesced, policy-aware Debrid lookup and optional uncached queue.
 // It checks cache availability, enforces probe-on-play retention rules, applies a detached
 // resolve timeout so leader cancellation does not abort shared work, and records successful
@@ -185,25 +224,22 @@ func (m *Manager) Resolve(ctx context.Context, req ResolveRequest) ResolveOutcom
 		debridCtx, cancel := context.WithTimeout(resolveCtx, timeout)
 		defer cancel()
 
-		cachedMap, checkErr := m.CheckCached(debridCtx, []string{normHash})
-		isCached := checkErr == nil && cachedMap[normHash]
-		if !(isCached || m.HasProbeProvider() || allowUncached) {
+		out := m.resolveOrQueueFile(debridCtx, req.Magnet, normHash, req.FilePath, allowUncached, keepProbe)
+		if !out.attempted {
 			return ResolveOutcome{}
 		}
-
-		res, resErr := m.resolveOrQueueFile(debridCtx, req.Magnet, normHash, req.FilePath, allowUncached, keepProbe)
-		providerName := res.Provider
+		providerName := out.result.Provider
 		if providerName == "" {
 			providerName = m.ProviderName()
 		}
-		if resErr == nil && m.store != nil {
+		if out.err == nil && m.store != nil {
 			_ = m.store.RecordDebridDownload(context.WithoutCancel(debridCtx), normHash, m.nowFn())
 		}
 		return ResolveOutcome{
-			Result:    res,
+			Result:    out.result,
 			Provider:  providerName,
 			Attempted: true,
-			Err:       resErr,
+			Err:       out.err,
 		}
 	})
 }

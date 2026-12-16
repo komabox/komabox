@@ -212,6 +212,104 @@ func GetProvider(id string) (ProviderSpec, bool) {
 	return ProviderSpec{}, false
 }
 
+// OrderedServices normalizes configured services, filters unknown provider IDs, and appends
+// registered providers that have no saved entry yet in their default disabled state.
+func OrderedServices(services []config.DebridServiceConfig) []config.DebridServiceConfig {
+	normalized := config.NormalizeDebridServices(services)
+	byID := make(map[string]config.DebridServiceConfig, len(normalized))
+	order := make([]string, 0, len(registeredProviders))
+	seen := make(map[string]struct{}, len(registeredProviders))
+	for _, svc := range normalized {
+		if _, ok := GetProvider(svc.ID); !ok {
+			continue
+		}
+		if _, dup := seen[svc.ID]; dup {
+			continue
+		}
+		seen[svc.ID] = struct{}{}
+		byID[svc.ID] = svc
+		order = append(order, svc.ID)
+	}
+	for _, meta := range ListProviders() {
+		if _, ok := seen[meta.ID]; !ok {
+			seen[meta.ID] = struct{}{}
+			order = append(order, meta.ID)
+		}
+	}
+	out := make([]config.DebridServiceConfig, 0, len(order))
+	for _, id := range order {
+		if svc, ok := byID[id]; ok {
+			out = append(out, svc)
+		} else {
+			out = append(out, config.DebridServiceConfig{ID: id, Credentials: map[string]string{}})
+		}
+	}
+	return out
+}
+
+// UpdateServiceCredentials merges allowed field updates into normalized base credentials.
+// Unknown fields are ignored. When deleteBlank is true an empty update removes the field;
+// otherwise blank updates are ignored.
+func UpdateServiceCredentials(base, updates map[string]string, fields []CredentialField, deleteBlank bool) map[string]string {
+	allowed := make(map[string]struct{}, len(fields))
+	for _, field := range fields {
+		allowed[field.Key] = struct{}{}
+	}
+	out := make(map[string]string, len(base)+len(updates))
+	for key, value := range base {
+		if _, ok := allowed[key]; !ok {
+			continue
+		}
+		if trimmed := strings.TrimSpace(value); trimmed != "" {
+			out[key] = trimmed
+		}
+	}
+	for key, value := range updates {
+		if _, ok := allowed[key]; !ok {
+			continue
+		}
+		trimmed := strings.TrimSpace(value)
+		if trimmed == "" {
+			if deleteBlank {
+				delete(out, key)
+			}
+			continue
+		}
+		out[key] = trimmed
+	}
+	return out
+}
+
+// ReorderServices orders services by the valid, de-duplicated IDs in order and preserves
+// every remaining service in its existing relative order.
+func ReorderServices(services []config.DebridServiceConfig, order []string) []config.DebridServiceConfig {
+	byID := make(map[string]config.DebridServiceConfig, len(services))
+	for _, svc := range services {
+		byID[svc.ID] = svc
+	}
+	out := make([]config.DebridServiceConfig, 0, len(services))
+	seen := make(map[string]struct{}, len(services))
+	for _, rawID := range order {
+		id := strings.ToLower(strings.TrimSpace(rawID))
+		svc, ok := byID[id]
+		if !ok {
+			continue
+		}
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		out = append(out, svc)
+	}
+	for _, svc := range services {
+		if _, ok := seen[svc.ID]; ok {
+			continue
+		}
+		out = append(out, svc)
+	}
+	return out
+}
+
 // BuildClients instantiates all enabled, configured DebridClients in configured priority order.
 func BuildClients(cfg config.Config, httpClient *http.Client) []DebridClient {
 	var clients []DebridClient

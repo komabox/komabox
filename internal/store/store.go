@@ -16,7 +16,6 @@ import (
 )
 
 // Store wraps SQLite state operations.
-// Store wraps SQLite state operations.
 type Store struct {
 	db *sql.DB
 }

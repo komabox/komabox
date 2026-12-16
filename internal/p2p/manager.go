@@ -831,16 +831,6 @@ func (m *Manager) onTorrentGotInfo(ctx context.Context, t *torrent.Torrent, hash
 	m.applyPendingSelections(ctx, t, hash)
 }
 
-// TorrentDir returns the configured managed torrent directory path.
-func (m *Manager) TorrentDir() string {
-	return m.torrentDir()
-}
-
-// InvalidateUsageCache forces the next StorageUsage call to re-measure disk usage.
-func (m *Manager) InvalidateUsageCache() {
-	m.invalidateUsageCache()
-}
-
 func (m *Manager) invalidateUsageCache() {
 	if m != nil && m.storage != nil {
 		m.storage.InvalidateUsageCache()
@@ -1581,7 +1571,7 @@ func populateLocalModTimes(baseDir, storagePath string, files []store.TorrentFil
 	}
 	rootName := filepath.Base(filepath.Clean(resolvedStorage))
 	for i := range files {
-		if !catalog.IsSafeRelSubpath(files[i].Path) {
+		if !storage.IsSafeRelSubpath(files[i].Path) {
 			continue
 		}
 		rel := storage.StripRootPrefix(files[i].Path, rootName)
@@ -1896,17 +1886,7 @@ func torrentFilesFromLive(hash string, t *torrent.Torrent) []store.TorrentFileRe
 	for idx, f := range files {
 		rel := filepath.ToSlash(f.DisplayPath())
 		tf := nyaa.BuildTorrentFile(idx, rel, torrentName, f.Length())
-		recs = append(recs, store.TorrentFileRecord{
-			InfoHash:         hash,
-			FileIndex:        idx,
-			Path:             rel,
-			Size:             f.Length(),
-			ParsedVolume:     tf.Meta.Volume,
-			ParsedChapter:    tf.Meta.Chapter,
-			GroupName:        tf.Meta.Group,
-			NormalizedSeries: tf.Meta.NormalizedTitle,
-			IsArchive:        tf.IsArchive,
-		})
+		recs = append(recs, storage.TorrentFileRecordFromParsed(hash, tf))
 	}
 	return recs
 }

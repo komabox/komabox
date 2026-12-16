@@ -7,7 +7,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -26,35 +25,6 @@ type CacheStats struct {
 	P2PUnpinnedBytes   int64 `json:"p2pUnpinnedBytes"`
 	P2PPinnedCount     int64 `json:"p2pPinnedCount"`
 	P2PPinnedBytes     int64 `json:"p2pPinnedBytes"`
-}
-
-// GetSetting retrieves a single JSON-encoded setting value by key.
-func (s *Store) GetSetting(ctx context.Context, key string) (json.RawMessage, bool, error) {
-	var raw string
-	err := s.db.QueryRowContext(ctx, `SELECT value_json FROM settings WHERE key = ?`, key).Scan(&raw)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, false, nil
-	}
-	if err != nil {
-		return nil, false, err
-	}
-	return json.RawMessage(raw), true, nil
-}
-
-// SetSetting persists a JSON-encoded setting value by key.
-func (s *Store) SetSetting(ctx context.Context, key string, value any) error {
-	encoded, err := json.Marshal(value)
-	if err != nil {
-		return fmt.Errorf("marshal setting %q: %w", key, err)
-	}
-	_, err = s.db.ExecContext(ctx, `
-INSERT INTO settings (key, value_json, updated_at)
-VALUES (?, ?, ?)
-ON CONFLICT(key) DO UPDATE SET
-	value_json = excluded.value_json,
-	updated_at = excluded.updated_at
-`, key, string(encoded), time.Now().UTC().Unix())
-	return err
 }
 
 // SetSettings atomically persists set (JSON-encoded) and removes del within one transaction.
@@ -113,12 +83,6 @@ func (s *Store) GetAllSettings(ctx context.Context) (map[string]json.RawMessage,
 		out[k] = json.RawMessage(v)
 	}
 	return out, rows.Err()
-}
-
-// DeleteSetting removes a setting key.
-func (s *Store) DeleteSetting(ctx context.Context, key string) error {
-	_, err := s.db.ExecContext(ctx, `DELETE FROM settings WHERE key = ?`, key)
-	return err
 }
 
 // GetCacheStats returns aggregate counts and byte totals across caches and P2P storage.

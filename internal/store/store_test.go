@@ -155,19 +155,22 @@ func TestQueryCacheAndSettings(t *testing.T) {
 		t.Fatalf("expected expired cache miss, got %+v err=%v", expired, err)
 	}
 
-	if err := s.SetSetting(ctx, "default_uncached_policy", "debrid"); err != nil {
-		t.Fatalf("SetSetting failed: %v", err)
+	if err := s.SetSettings(ctx, map[string]any{"default_uncached_policy": "debrid"}, nil); err != nil {
+		t.Fatalf("SetSettings failed: %v", err)
 	}
 	all, err := s.GetAllSettings(ctx)
 	if err != nil || string(all["default_uncached_policy"]) != `"debrid"` {
 		t.Fatalf("unexpected settings map: %+v err=%v", all, err)
 	}
-	if err := s.DeleteSetting(ctx, "default_uncached_policy"); err != nil {
-		t.Fatalf("DeleteSetting failed: %v", err)
+	if err := s.SetSettings(ctx, nil, []string{"default_uncached_policy"}); err != nil {
+		t.Fatalf("SetSettings delete failed: %v", err)
 	}
-	_, ok, err := s.GetSetting(ctx, "default_uncached_policy")
-	if err != nil || ok {
-		t.Fatalf("expected deleted setting, ok=%v err=%v", ok, err)
+	all, err = s.GetAllSettings(ctx)
+	if err != nil {
+		t.Fatalf("GetAllSettings after delete failed: %v", err)
+	}
+	if _, ok := all["default_uncached_policy"]; ok {
+		t.Fatalf("expected deleted setting, got %v", all)
 	}
 }
 
@@ -1061,8 +1064,8 @@ func TestSetSettingsAppliesSetAndDeleteAtomically(t *testing.T) {
 	defer s.Close()
 	ctx := context.Background()
 
-	if err := s.SetSetting(ctx, "stale_key", "old"); err != nil {
-		t.Fatalf("SetSetting failed: %v", err)
+	if err := s.SetSettings(ctx, map[string]any{"stale_key": "old"}, nil); err != nil {
+		t.Fatalf("SetSettings seed failed: %v", err)
 	}
 	if err := s.SetSettings(ctx, map[string]any{"a": 1, "b": "two"}, []string{"stale_key", "missing_key"}); err != nil {
 		t.Fatalf("SetSettings failed: %v", err)

@@ -353,26 +353,32 @@ func (r *seriesResolver) matchedSeries(anilistID int, fallbackTitle string, meta
 	return res
 }
 
-func (r *seriesResolver) resolveTitleFromMapping(sm titleSample) (resolvedSeries, resolvedSeries, bool) {
+type titleResolution struct {
+	resolved     resolvedSeries
+	fallback     resolvedSeries
+	pendingMatch bool
+}
+
+func (r *seriesResolver) resolveTitleFromMapping(sm titleSample) titleResolution {
 	mapping := r.mappingForNorm(sm.norm)
 	fallback := r.unmatchedSeries(sm.norm, sm.rawSeriesTitle, sm.rawTorrentTitle, mapping)
 	if mapping != nil {
 		if mapping.AniListID > 0 && (!r.bypass || mapping.ManualOverride || !r.enrich) {
 			if !r.enrich {
-				return r.matchedSeries(mapping.AniListID, fallback.Summary.Title, nil), fallback, true
+				return titleResolution{resolved: r.matchedSeries(mapping.AniListID, fallback.Summary.Title, nil), fallback: fallback}
 			}
 			if meta, err := r.loadMetadata(mapping.AniListID); err == nil {
-				return r.matchedSeries(mapping.AniListID, fallback.Summary.Title, &meta), fallback, true
+				return titleResolution{resolved: r.matchedSeries(mapping.AniListID, fallback.Summary.Title, &meta), fallback: fallback}
 			}
 		}
 		if mapping.ManualOverride || (!r.bypass && mapping.AniListID == 0 && r.now.Unix()-mapping.UpdatedAt < int64(negativeMatchTTL.Seconds())) {
-			return fallback, fallback, true
+			return titleResolution{resolved: fallback, fallback: fallback}
 		}
 	}
 	if !r.enrich || r.svc.enricher == nil || strings.TrimSpace(sm.rawSeriesTitle) == "" {
-		return fallback, fallback, true
+		return titleResolution{resolved: fallback, fallback: fallback}
 	}
-	return resolvedSeries{}, fallback, false
+	return titleResolution{fallback: fallback, pendingMatch: true}
 }
 
 func (r *seriesResolver) applyTitleMatchResult(
@@ -430,11 +436,11 @@ func (r *seriesResolver) resolveTitles(samples []titleSample) map[string]resolve
 	}
 	pending := make([]pendingItem, 0)
 	for _, sm := range samples {
-		res, fallback, done := r.resolveTitleFromMapping(sm)
-		if done {
-			out[sm.norm] = res
+		res := r.resolveTitleFromMapping(sm)
+		if res.pendingMatch {
+			pending = append(pending, pendingItem{sample: sm, fallback: res.fallback})
 		} else {
-			pending = append(pending, pendingItem{sample: sm, fallback: fallback})
+			out[sm.norm] = res.resolved
 		}
 	}
 	if len(pending) == 0 {
@@ -460,19 +466,15 @@ func (r *seriesResolver) resolveTitles(samples []titleSample) map[string]resolve
 }
 
 func (r *seriesResolver) resolveTitle(sm titleSample) resolvedSeries {
-	res, fallback, done := r.resolveTitleFromMapping(sm)
-	if done {
-		return res
+	res := r.resolveTitleFromMapping(sm)
+	if !res.pendingMatch {
+		return res.resolved
 	}
 	matched, score, err := r.svc.enricher.MatchTitle(r.ctx, sm.rawSeriesTitle)
-	return r.applyTitleMatchResult(sm, fallback, matched, score, err)
+	return r.applyTitleMatchResult(sm, res.fallback, matched, score, err)
 }
 
-func (r *seriesResolver) applyTorrentOverride(base resolvedSeries, infoHash, norm, rawSeriesTitle, rawTorrentTitle string) resolvedSeries {
-	override, ok := r.torrentMapping(infoHash)
-	if !ok {
-		return base
-	}
+func (r *seriesResolver) applyTorrentOverride(override store.TorrentMappingRecord, norm, rawSeriesTitle, rawTorrentTitle string) resolvedSeries {
 	fallbackTitle := firstNonEmpty(rawSeriesTitle, rawTorrentTitle, norm)
 	if override.AniListID > 0 {
 		if r.enrich {
@@ -485,9 +487,17 @@ func (r *seriesResolver) applyTorrentOverride(base resolvedSeries, infoHash, nor
 	return r.unmatchedSeries(norm, rawSeriesTitle, rawTorrentTitle, r.mappingForNorm(norm))
 }
 
+func (r *seriesResolver) resolveWithTorrentOverride(base resolvedSeries, infoHash, norm, rawSeriesTitle, rawTorrentTitle string) resolvedSeries {
+	override, ok := r.torrentMapping(infoHash)
+	if !ok {
+		return base
+	}
+	return r.applyTorrentOverride(override, norm, rawSeriesTitle, rawTorrentTitle)
+}
+
 func (r *seriesResolver) resolveTorrent(infoHash, norm, rawSeriesTitle, rawTorrentTitle string) resolvedSeries {
-	if _, ok := r.torrentMapping(infoHash); ok {
-		return r.applyTorrentOverride(resolvedSeries{}, infoHash, norm, rawSeriesTitle, rawTorrentTitle)
+	if override, ok := r.torrentMapping(infoHash); ok {
+		return r.applyTorrentOverride(override, norm, rawSeriesTitle, rawTorrentTitle)
 	}
 	return r.resolveTitle(titleSample{norm: norm, rawSeriesTitle: rawSeriesTitle, rawTorrentTitle: rawTorrentTitle})
 }

@@ -689,58 +689,8 @@ type debridServiceView struct {
 	MaskedCredentials map[string]string `json:"maskedCredentials"`
 }
 
-func buildOrderedServicesConfig(cfg config.Config) []config.DebridServiceConfig {
-	registered := debrid.ListProviders()
-	byID := make(map[string]config.DebridServiceConfig, len(cfg.DebridServices))
-	order := make([]string, 0, len(registered))
-	seen := make(map[string]struct{}, len(registered))
-
-	for _, svc := range cfg.DebridServices {
-		id := strings.ToLower(strings.TrimSpace(svc.ID))
-		if _, ok := debrid.GetProvider(id); !ok {
-			continue
-		}
-		if _, dup := seen[id]; dup {
-			continue
-		}
-		seen[id] = struct{}{}
-		byID[id] = svc
-		order = append(order, id)
-	}
-	for _, meta := range registered {
-		if _, ok := seen[meta.ID]; !ok {
-			seen[meta.ID] = struct{}{}
-			order = append(order, meta.ID)
-		}
-	}
-
-	out := make([]config.DebridServiceConfig, 0, len(order))
-	for _, id := range order {
-		if svc, ok := byID[id]; ok {
-			creds := make(map[string]string, len(svc.Credentials))
-			for k, v := range svc.Credentials {
-				if trimmed := strings.TrimSpace(v); trimmed != "" {
-					creds[k] = trimmed
-				}
-			}
-			out = append(out, config.DebridServiceConfig{
-				ID:          id,
-				Enabled:     svc.Enabled,
-				Credentials: creds,
-			})
-		} else {
-			out = append(out, config.DebridServiceConfig{
-				ID:          id,
-				Enabled:     false,
-				Credentials: map[string]string{},
-			})
-		}
-	}
-	return out
-}
-
 func (s *Server) buildServiceViews(cfg config.Config) []debridServiceView {
-	ordered := buildOrderedServicesConfig(cfg)
+	ordered := debrid.OrderedServices(cfg.DebridServices)
 	views := make([]debridServiceView, 0, len(ordered))
 	for _, svc := range ordered {
 		spec, ok := debrid.GetProvider(svc.ID)
@@ -801,30 +751,14 @@ func (s *Server) handleAdminUpdateService(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	allowedFields := make(map[string]struct{}, len(spec.Metadata.Fields))
-	for _, f := range spec.Metadata.Fields {
-		allowedFields[f.Key] = struct{}{}
-	}
-
-	services := buildOrderedServicesConfig(s.getConfig())
+	services := debrid.OrderedServices(s.getConfig().DebridServices)
 	for i := range services {
 		if services[i].ID != id {
 			continue
 		}
-		if services[i].Credentials == nil {
-			services[i].Credentials = map[string]string{}
-		}
-		for k, v := range body.Credentials {
-			if _, allowed := allowedFields[k]; !allowed {
-				continue
-			}
-			trimmed := strings.TrimSpace(v)
-			if trimmed == "" {
-				delete(services[i].Credentials, k)
-			} else {
-				services[i].Credentials[k] = trimmed
-			}
-		}
+		services[i].Credentials = debrid.UpdateServiceCredentials(
+			services[i].Credentials, body.Credentials, spec.Metadata.Fields, true,
+		)
 		if body.Enabled != nil {
 			services[i].Enabled = *body.Enabled
 		}
@@ -860,31 +794,15 @@ func (s *Server) handleAdminTestService(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 
-	allowedFields := make(map[string]struct{}, len(spec.Metadata.Fields))
-	for _, f := range spec.Metadata.Fields {
-		allowedFields[f.Key] = struct{}{}
-	}
-
 	cfg := s.getConfig()
-	mergedCreds := make(map[string]string)
-	for _, svc := range buildOrderedServicesConfig(cfg) {
+	baseCreds := map[string]string{}
+	for _, svc := range debrid.OrderedServices(cfg.DebridServices) {
 		if svc.ID == id {
-			for k, v := range svc.Credentials {
-				if trimmed := strings.TrimSpace(v); trimmed != "" {
-					mergedCreds[k] = trimmed
-				}
-			}
+			baseCreds = svc.Credentials
 			break
 		}
 	}
-	for k, v := range body.Credentials {
-		if _, allowed := allowedFields[k]; !allowed {
-			continue
-		}
-		if trimmed := strings.TrimSpace(v); trimmed != "" {
-			mergedCreds[k] = trimmed
-		}
-	}
+	mergedCreds := debrid.UpdateServiceCredentials(baseCreds, body.Credentials, spec.Metadata.Fields, false)
 
 	client := spec.Build(cfg, config.DebridServiceConfig{
 		ID:          id,
@@ -933,28 +851,8 @@ func (s *Server) handleAdminReorderServices(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	current := buildOrderedServicesConfig(s.getConfig())
-	byID := make(map[string]config.DebridServiceConfig, len(current))
-	for _, svc := range current {
-		byID[svc.ID] = svc
-	}
-
-	reordered := make([]config.DebridServiceConfig, 0, len(current))
-	seen := make(map[string]struct{}, len(current))
-	for _, rawID := range body.Order {
-		id := strings.ToLower(strings.TrimSpace(rawID))
-		if svc, ok := byID[id]; ok {
-			if _, dup := seen[id]; !dup {
-				seen[id] = struct{}{}
-				reordered = append(reordered, svc)
-			}
-		}
-	}
-	for _, svc := range current {
-		if _, ok := seen[svc.ID]; !ok {
-			reordered = append(reordered, svc)
-		}
-	}
+	current := debrid.OrderedServices(s.getConfig().DebridServices)
+	reordered := debrid.ReorderServices(current, body.Order)
 
 	updatedCfg, err := s.rt.UpdateDebridServices(r.Context(), reordered)
 	if err != nil {

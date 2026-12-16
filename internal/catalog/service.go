@@ -17,6 +17,7 @@ import (
 	"github.com/komabox/komabox/internal/logging"
 	"github.com/komabox/komabox/internal/metadata"
 	"github.com/komabox/komabox/internal/nyaa"
+	"github.com/komabox/komabox/internal/storage"
 	"github.com/komabox/komabox/internal/store"
 )
 
@@ -155,7 +156,7 @@ func (s *Service) groupParsedTorrents(ctx context.Context, window []parsedTorren
 	for _, pt := range window {
 		rec := pt.rec
 		base := resolvedByNorm[pt.norm]
-		res := resolver.applyTorrentOverride(base, rec.InfoHash, pt.norm, pt.rawSeriesTitle, rec.Title)
+		res := resolver.resolveWithTorrentOverride(base, rec.InfoHash, pt.norm, pt.rawSeriesTitle, rec.Title)
 
 		summary, exists := grouped[res.ID]
 		if !exists {
@@ -1199,20 +1200,7 @@ func (s *Service) ensureTorrentFiles(ctx context.Context, t store.TorrentRecord)
 		_ = s.store.SaveTorrentMetainfo(ctx, t.InfoHash, raw)
 	}
 
-	fileRecs := make([]store.TorrentFileRecord, 0, len(mi.Files))
-	for _, f := range mi.Files {
-		fileRecs = append(fileRecs, store.TorrentFileRecord{
-			InfoHash:         t.InfoHash,
-			FileIndex:        f.Index,
-			Path:             f.Path,
-			Size:             f.Size,
-			ParsedVolume:     f.Meta.Volume,
-			ParsedChapter:    f.Meta.Chapter,
-			GroupName:        f.Meta.Group,
-			NormalizedSeries: f.Meta.NormalizedTitle,
-			IsArchive:        f.IsArchive,
-		})
-	}
+	fileRecs := storage.TorrentFileRecordsFromMetainfo(t.InfoHash, mi.Files)
 	if len(fileRecs) > 0 {
 		_ = s.store.ReplaceTorrentFiles(ctx, t.InfoHash, fileRecs)
 	}

@@ -21,6 +21,7 @@ type gatedResolveClient struct {
 	supportsCacheCheck bool
 	cached             map[string]CachedTorrent
 	resolveFn          func(ctx context.Context, magnet, infoHash, filePath string, allowUncached bool) (ResolveResult, error)
+	checkCalls         atomic.Int32
 	resolveCalls       atomic.Int32
 }
 
@@ -28,6 +29,7 @@ func (c *gatedResolveClient) Name() string             { return c.name }
 func (c *gatedResolveClient) Enabled() bool            { return true }
 func (c *gatedResolveClient) SupportsCacheCheck() bool { return c.supportsCacheCheck }
 func (c *gatedResolveClient) CheckCached(_ context.Context, hashes []string) (map[string]CachedTorrent, error) {
+	c.checkCalls.Add(1)
 	out := make(map[string]CachedTorrent)
 	for _, h := range hashes {
 		if item, ok := c.cached[h]; ok {
@@ -190,6 +192,38 @@ func TestManagerResolveTTLCacheAndNegativeSkip(t *testing.T) {
 	fifth := mgr.Resolve(context.Background(), req)
 	if fifth.Err != nil || !fifth.Result.Ready || client.resolveCalls.Load() != 4 {
 		t.Fatalf("expected refresh after TTL expiry, got %+v calls=%d", fifth, client.resolveCalls.Load())
+	}
+}
+
+func TestManagerResolveChecksCacheOncePerProvider(t *testing.T) {
+	hash := "dddddddddddddddddddddddddddddddddddddddd"
+	client := &gatedResolveClient{
+		name:               "stub",
+		supportsCacheCheck: true,
+		cached:             map[string]CachedTorrent{hash: {Hash: hash, Name: "Sample Series"}},
+		resolveFn: func(_ context.Context, _, _, _ string, _ bool) (ResolveResult, error) {
+			return ResolveResult{Provider: "stub", Ready: true, URL: "https://cdn.example.test/v01.cbz", State: "cached", Progress: 1}, nil
+		},
+	}
+
+	st, err := store.Open(filepath.Join(t.TempDir(), "debrid-cache-count.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	mgr := NewManager(client, st)
+	out := mgr.Resolve(config.WithCacheBypass(context.Background()), ResolveRequest{
+		InfoHash:    hash,
+		FilePath:    "v01.cbz",
+		Policy:      config.UncachedPolicyP2P,
+		CoalesceTTL: -1,
+	})
+	if out.Err != nil || !out.Result.Ready {
+		t.Fatalf("expected resolved cached result, got %+v", out)
+	}
+	if got := client.checkCalls.Load(); got != 1 {
+		t.Fatalf("expected one cache check per resolve, got %d", got)
 	}
 }
 

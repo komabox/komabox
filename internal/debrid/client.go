@@ -391,18 +391,39 @@ func (m *Manager) saveProbeCache(ctx context.Context, providerKey, normHash stri
 // ResolveOrQueueFile resolves a direct CDN URL from the highest-priority provider that has the torrent cached,
 // or queues an uncached torrent on the highest-priority provider if allowUncached is true.
 func (m *Manager) ResolveOrQueueFile(ctx context.Context, magnet, infoHash, filePath string, allowUncached bool) (ResolveResult, error) {
-	return m.resolveOrQueueFile(ctx, magnet, infoHash, filePath, allowUncached, false)
+	out := m.resolveOrQueueFile(ctx, magnet, infoHash, filePath, allowUncached, false)
+	return out.result, out.err
 }
 
-func (m *Manager) resolveOrQueueFile(ctx context.Context, magnet, infoHash, filePath string, allowUncached, keepProbe bool) (ResolveResult, error) {
+type resolveFileOutcome struct {
+	result    ResolveResult
+	err       error
+	attempted bool
+}
+
+// resolveOrQueueFile runs the provider priority pipeline once per file: cached/probe providers
+// first, then uncached queuing when allowed. The attempted flag preserves Resolve's
+// "no eligible provider was contacted" outcome for cache-check-only managers.
+func (m *Manager) resolveOrQueueFile(ctx context.Context, magnet, infoHash, filePath string, allowUncached, keepProbe bool) resolveFileOutcome {
 	clients := m.enabledClients()
 	if len(clients) == 0 {
-		return ResolveResult{}, nil
+		return resolveFileOutcome{}
 	}
 
 	normHash := strings.ToLower(strings.TrimSpace(infoHash))
 	var lastErr error
 	var queuedProbeRes *ResolveResult
+
+	// The manager is eligible to attempt a resolve when uncached queuing is allowed or
+	// a probe-on-play provider is active; cache-check-only managers set this below only
+	// when a cache check reports cached.
+	attempted := allowUncached
+	for _, cl := range clients {
+		if !cl.SupportsCacheCheck() {
+			attempted = true
+			break
+		}
+	}
 
 	// Pass 1: try cached / probe-on-play providers in priority order without queuing uncached
 	// (unless keepProbe is set on ctx for on-demand probe providers).
@@ -413,6 +434,7 @@ func (m *Manager) resolveOrQueueFile(ctx context.Context, magnet, infoHash, file
 			if err != nil || !cachedMap[normHash] {
 				continue
 			}
+			attempted = true
 			res, err := cl.ResolveOrQueueFile(ctx, magnet, infoHash, filePath, false)
 			if err != nil {
 				if !errors.Is(err, ErrNotCached) {
@@ -425,7 +447,7 @@ func (m *Manager) resolveOrQueueFile(ctx context.Context, magnet, infoHash, file
 				res.Provider = cl.Name()
 			}
 			m.invalidateUserTorrentsCache()
-			return res, nil
+			return resolveFileOutcome{result: res, attempted: attempted}
 		}
 
 		// Probe-on-play provider (e.g. Real-Debrid, AllDebrid, Debrid-Link).
@@ -440,7 +462,7 @@ func (m *Manager) resolveOrQueueFile(ctx context.Context, magnet, infoHash, file
 			if res.Ready {
 				m.saveProbeCache(ctx, providerKey, normHash, true, debridCacheTTL)
 				m.invalidateUserTorrentsCache()
-				return res, nil
+				return resolveFileOutcome{result: res, attempted: attempted}
 			}
 			if keepProbe && !allowUncached {
 				m.saveProbeCache(ctx, providerKey, normHash, false, probeNegativeCacheTTL)
@@ -452,7 +474,7 @@ func (m *Manager) resolveOrQueueFile(ctx context.Context, magnet, infoHash, file
 				continue
 			}
 			m.invalidateUserTorrentsCache()
-			return res, nil
+			return resolveFileOutcome{result: res, attempted: attempted}
 		}
 		if errors.Is(err, ErrNotCached) {
 			m.saveProbeCache(ctx, providerKey, normHash, false, probeNegativeCacheTTL)
@@ -474,7 +496,7 @@ func (m *Manager) resolveOrQueueFile(ctx context.Context, magnet, infoHash, file
 					m.saveProbeCache(ctx, strings.ToLower(strings.TrimSpace(cl.Name())), normHash, true, debridCacheTTL)
 				}
 				m.invalidateUserTorrentsCache()
-				return res, nil
+				return resolveFileOutcome{result: res, attempted: attempted}
 			}
 			logger.WarnContext(ctx, "uncached queue failed, trying next provider", "provider", cl.Name(), "infoHash", normHash, "err", err)
 			lastErr = err
@@ -482,12 +504,12 @@ func (m *Manager) resolveOrQueueFile(ctx context.Context, magnet, infoHash, file
 	}
 
 	if queuedProbeRes != nil {
-		return *queuedProbeRes, nil
+		return resolveFileOutcome{result: *queuedProbeRes, attempted: attempted}
 	}
 	if lastErr != nil {
-		return ResolveResult{}, lastErr
+		return resolveFileOutcome{err: lastErr, attempted: attempted}
 	}
-	return ResolveResult{}, ErrNotCached
+	return resolveFileOutcome{err: ErrNotCached, attempted: attempted}
 }
 
 // ListUserTorrents aggregates user torrents from all active Debrid providers in priority order,

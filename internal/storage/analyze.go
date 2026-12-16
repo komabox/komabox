@@ -12,7 +12,6 @@ import (
 	"strings"
 
 	"github.com/komabox/komabox/internal/archive"
-	"github.com/komabox/komabox/internal/catalog"
 	"github.com/komabox/komabox/internal/store"
 )
 
@@ -217,7 +216,7 @@ func recordFileCandidate(baseDir string, rec *store.P2PTorrentRecord, files []st
 	}
 	if !info.IsDir() {
 		for _, f := range files {
-			if f.FileIndex == fileIndex && catalog.IsSafeRelSubpath(f.Path) {
+			if f.FileIndex == fileIndex && IsSafeRelSubpath(f.Path) {
 				return filepath.Clean(resolvedStorage), true
 			}
 		}
@@ -226,12 +225,12 @@ func recordFileCandidate(baseDir string, rec *store.P2PTorrentRecord, files []st
 		}
 		return "", false
 	}
-	if !catalog.IsSafeRelSubpath(filePath) {
+	if !IsSafeRelSubpath(filePath) {
 		return "", false
 	}
 	rootName := filepath.Base(filepath.Clean(resolvedStorage))
 	rel := StripRootPrefix(filePath, rootName)
-	if rel == "" || !catalog.IsSafeRelSubpath(rel) {
+	if rel == "" || !IsSafeRelSubpath(rel) {
 		return "", false
 	}
 	candidate := filepath.Clean(filepath.Join(resolvedStorage, filepath.FromSlash(rel)))

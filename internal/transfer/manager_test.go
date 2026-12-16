@@ -251,6 +251,91 @@ func TestStartDebridDownloadSingleAndAdditiveFiles(t *testing.T) {
 	}
 }
 
+func TestPauseWaitsForActiveDebridJob(t *testing.T) {
+	tmp := t.TempDir()
+	st, err := store.Open(filepath.Join(tmp, "pause.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	cfg := config.Load()
+	cfg.TorrentDir = filepath.Join(tmp, "torrents")
+	cfg.DataDir = filepath.Join(tmp, "data")
+	cfg.DefaultUncachedPolicy = config.UncachedPolicyP2P
+
+	storageMgr := storage.NewManager(cfg, st)
+	p2pMgr, err := p2p.NewManager(cfg, st, storageMgr, p2p.Options{DisableNetwork: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p2pMgr.Close()
+
+	ctx := context.Background()
+	hash := "5555555555555555555555555555555555555555"
+	vol := sampleCBZBytes(t, "pause")
+	if err := st.UpsertTorrents(ctx, []store.TorrentRecord{{InfoHash: hash, Title: "Pause Series", Size: int64(len(vol))}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ReplaceTorrentFiles(ctx, hash, []store.TorrentFileRecord{
+		{InfoHash: hash, FileIndex: 0, Path: "Pause Series/v01.cbz", Size: int64(len(vol)), IsArchive: true},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var startOnce, releaseOnce sync.Once
+	closeRelease := func() { releaseOnce.Do(func() { close(release) }) }
+	defer closeRelease()
+	httpClient := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			startOnce.Do(func() { close(started) })
+			<-release
+			return &http.Response{
+				StatusCode:    http.StatusOK,
+				ContentLength: int64(len(vol)),
+				Body:          io.NopCloser(bytes.NewReader(vol)),
+			}, nil
+		}),
+	}
+	debMgr := debrid.NewManager(&stubDebridClient{
+		name:               "torbox",
+		supportsCacheCheck: true,
+		cached:             map[string]debrid.CachedTorrent{hash: {Hash: hash}},
+		urls:               map[string]string{"Pause Series/v01.cbz": "https://cdn.example.test/pause.cbz"},
+	}, st)
+
+	mgr := NewManager(cfg, st, storageMgr, debMgr, p2pMgr, nil, httpClient)
+	storageMgr.SetController(mgr)
+	defer mgr.Close()
+
+	if source, _, err := mgr.Start(ctx, StartRequest{InfoHash: hash, FileIndices: []int{0}, Pinned: true}); err != nil || source != "debrid" {
+		t.Fatalf("Start: source=%q err=%v", source, err)
+	}
+	<-started
+
+	pauseDone := make(chan error, 1)
+	go func() { pauseDone <- mgr.Pause(ctx, hash) }()
+	select {
+	case err := <-pauseDone:
+		t.Fatalf("Pause returned before active Debrid job exited (err=%v)", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	closeRelease()
+	select {
+	case err := <-pauseDone:
+		if err != nil {
+			t.Fatalf("Pause: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for Pause to finish")
+	}
+	if mgr.getDebridJob(hash) != nil {
+		t.Fatal("expected Debrid job to be cleared when Pause returns")
+	}
+}
+
 func TestTransferWriterExclusivityAndPolicyRouting(t *testing.T) {
 	tmp := t.TempDir()
 	st, err := store.Open(filepath.Join(tmp, "policy.db"))

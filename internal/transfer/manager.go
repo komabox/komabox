@@ -168,32 +168,18 @@ func (m *Manager) Start(ctx context.Context, req StartRequest) (string, p2p.Tran
 	cfg := m.getConfig()
 	policy := cfg.EffectiveUncachedPolicy()
 
-	// Follow server policy: use Debrid directly when enabled and cached (or when policy is debrid).
+	// Follow server policy: use Debrid when an active provider can serve under the current
+	// policy (cached, probe-on-play ready, or any file under debrid-only policy).
 	if m.debrid != nil && m.debrid.Enabled() {
-		cachedMap, checkErr := m.debrid.CheckCached(ctx, []string{infoHash})
-		isCached := checkErr == nil && cachedMap[infoHash]
 		allowUncached := policy == config.UncachedPolicyDebrid
-		canUseDebrid := (isCached || allowUncached || m.debrid.HasProbeProvider()) && (len(files) > 0 || len(rawMetainfo) > 0)
-
-		if canUseDebrid && !isCached && !allowUncached && m.debrid.HasProbeProvider() {
-			probePath := selectProbePath(files, req.FileIndices)
-			outcome := m.debrid.Resolve(ctx, debrid.ResolveRequest{
-				Magnet:              magnet,
-				InfoHash:            infoHash,
-				FilePath:            probePath,
-				Policy:              policy,
-				DeleteUncachedProbe: cfg.DeleteUncachedProbe,
-			})
-			if outcome.Err != nil {
-				if !errors.Is(outcome.Err, debrid.ErrNotCached) {
-					logger.WarnContext(ctx, "debrid probe failed before local download", "infoHash", infoHash, "err", outcome.Err)
-				}
-				canUseDebrid = false
-			} else if !outcome.Attempted || !outcome.Result.Ready {
-				canUseDebrid = false
-			}
-		}
-
+		hasMetadata := len(files) > 0 || len(rawMetainfo) > 0
+		canUseDebrid := allowUncached || (hasMetadata && m.debrid.CanServeLocal(ctx, debrid.ResolveRequest{
+			Magnet:              magnet,
+			InfoHash:            infoHash,
+			FilePath:            selectProbePath(files, req.FileIndices),
+			Policy:              policy,
+			DeleteUncachedProbe: cfg.DeleteUncachedProbe,
+		}))
 		if canUseDebrid {
 			st, err := m.startDebridDownload(ctx, debridDownloadParams{
 				InfoHash:         infoHash,
@@ -305,7 +291,7 @@ func (m *Manager) Pause(ctx context.Context, infoHash string) error {
 		return errors.New("p2p engine unavailable")
 	}
 	hash := strings.ToLower(strings.TrimSpace(infoHash))
-	foundDebrid := m.cancelDebridJob(hash, true, false)
+	foundDebrid := m.cancelDebridJobAndWait(hash, true, false)
 	if err := m.p2p.PauseTorrent(ctx, hash); err != nil {
 		if foundDebrid {
 			return nil
@@ -348,6 +334,25 @@ func (m *Manager) StopTransfer(infoHash string) {
 	m.cancelDebridJobAndWait(hash, false, true)
 	if m.p2p != nil {
 		m.p2p.StopLiveTorrent(hash)
+	}
+}
+
+func (m *Manager) torrentDir() string {
+	if m.storage != nil {
+		if dir := m.storage.TorrentDir(); dir != "" {
+			return dir
+		}
+	}
+	dir := strings.TrimSpace(m.getConfig().TorrentDir)
+	if dir == "" {
+		return "./torrents"
+	}
+	return dir
+}
+
+func (m *Manager) invalidateUsageCache() {
+	if m.storage != nil {
+		m.storage.InvalidateUsageCache()
 	}
 }
 
@@ -448,37 +453,34 @@ func (m *Manager) hydrateMetainfo(ctx context.Context, infoHash string) (string,
 	if m.store == nil {
 		return "", nil, nil
 	}
-	if meta, err := m.store.GetTorrentByInfoHash(ctx, infoHash); err == nil && meta != nil {
-		torrentTitle = meta.Title
-		rawMetainfo = meta.RawMetainfo
-		if len(rawMetainfo) == 0 && meta.NyaaID > 0 && m.nyaa != nil {
-			torrentURL := fmt.Sprintf("/download/%d.torrent", meta.NyaaID)
-			if mi, raw, dlErr := m.nyaa.FetchMetainfo(ctx, torrentURL); dlErr == nil && len(raw) > 0 {
-				rawMetainfo = raw
-				_ = m.store.SaveTorrentMetainfo(ctx, infoHash, raw)
-				if mi != nil && len(mi.Files) > 0 {
-					recs := make([]store.TorrentFileRecord, 0, len(mi.Files))
-					for _, f := range mi.Files {
-						recs = append(recs, store.TorrentFileRecord{
-							InfoHash:         infoHash,
-							FileIndex:        f.Index,
-							Path:             f.Path,
-							Size:             f.Size,
-							ParsedVolume:     f.Meta.Volume,
-							ParsedChapter:    f.Meta.Chapter,
-							GroupName:        f.Meta.Group,
-							NormalizedSeries: f.Meta.NormalizedTitle,
-							IsArchive:        f.IsArchive,
-						})
-					}
-					_ = m.store.ReplaceTorrentFiles(ctx, infoHash, recs)
-					files = recs
-				}
+	meta, err := m.store.GetTorrentByInfoHash(ctx, infoHash)
+	if err != nil || meta == nil {
+		return "", nil, nil
+	}
+	torrentTitle = meta.Title
+	rawMetainfo = meta.RawMetainfo
+	if len(rawMetainfo) == 0 && meta.NyaaID > 0 && m.nyaa != nil {
+		torrentURL := fmt.Sprintf("/download/%d.torrent", meta.NyaaID)
+		if mi, raw, dlErr := m.nyaa.FetchMetainfo(ctx, torrentURL); dlErr == nil && len(raw) > 0 {
+			rawMetainfo = raw
+			_ = m.store.SaveTorrentMetainfo(ctx, infoHash, raw)
+			if mi != nil && len(mi.Files) > 0 {
+				files = storage.TorrentFileRecordsFromMetainfo(infoHash, mi.Files)
+				_ = m.store.ReplaceTorrentFiles(ctx, infoHash, files)
 			}
 		}
 	}
 	if len(files) == 0 {
 		files, _ = m.store.GetTorrentFiles(ctx, infoHash)
+	}
+	if len(files) == 0 && len(rawMetainfo) > 0 {
+		if mi, decErr := nyaa.DecodeMetainfo(rawMetainfo); decErr == nil && len(mi.Files) > 0 {
+			files = storage.TorrentFileRecordsFromMetainfo(infoHash, mi.Files)
+			_ = m.store.ReplaceTorrentFiles(ctx, infoHash, files)
+			if strings.TrimSpace(torrentTitle) == "" && strings.TrimSpace(mi.Name) != "" {
+				torrentTitle = mi.Name
+			}
+		}
 	}
 	return torrentTitle, rawMetainfo, files
 }

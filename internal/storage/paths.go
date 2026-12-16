@@ -13,10 +13,30 @@ import (
 	"strings"
 
 	"github.com/komabox/komabox/internal/archive"
-	"github.com/komabox/komabox/internal/catalog"
 	"github.com/komabox/komabox/internal/nyaa"
 	"github.com/komabox/komabox/internal/store"
 )
+
+// IsSafeRelSubpath reports whether raw is a relative subpath free of absolute prefixes,
+// backslashes, null bytes, or parent-directory ("..") traversal segments.
+func IsSafeRelSubpath(raw string) bool {
+	if raw == "" || strings.ContainsRune(raw, '\x00') || strings.ContainsRune(raw, '\\') {
+		return false
+	}
+	if strings.HasPrefix(raw, "/") || (len(raw) >= 2 && raw[1] == ':') {
+		return false
+	}
+	trimmed := strings.Trim(raw, "/")
+	if trimmed == "" {
+		return false
+	}
+	for _, seg := range strings.Split(trimmed, "/") {
+		if seg == "" || seg == "." || seg == ".." {
+			return false
+		}
+	}
+	return true
+}
 
 // RecordTrustsDiskCompletion reports whether a record's files can be trusted as complete
 // based on size alone. Adopted libraries and debrid downloads are written in full,
@@ -162,7 +182,7 @@ func LocalKnownPathExists(baseDir, storagePath string, fileIndex int, dirPrefix 
 		}
 		matched := 0
 		for _, f := range files {
-			if !catalog.IsSafeRelSubpath(f.Path) {
+			if !IsSafeRelSubpath(f.Path) {
 				continue
 			}
 			rel := StripRootPrefix(f.Path, rootName)
@@ -196,7 +216,7 @@ func LocalKnownPathExists(baseDir, storagePath string, fileIndex int, dirPrefix 
 			break
 		}
 	}
-	if target == nil || !catalog.IsSafeRelSubpath(target.Path) {
+	if target == nil || !IsSafeRelSubpath(target.Path) {
 		return false
 	}
 	rel := StripRootPrefix(target.Path, rootName)
@@ -235,7 +255,7 @@ func LocalDirPath(baseDir, storagePath, dirPrefix string) (string, bool) {
 	if dirPrefix == "" || dirPrefix == "." {
 		return resolvedStorage, true
 	}
-	if !catalog.IsSafeRelSubpath(dirPrefix) {
+	if !IsSafeRelSubpath(dirPrefix) {
 		return "", false
 	}
 	rootName := filepath.Base(filepath.Clean(resolvedStorage))
@@ -243,7 +263,7 @@ func LocalDirPath(baseDir, storagePath, dirPrefix string) (string, bool) {
 	if normDir == "" || normDir == "." {
 		return resolvedStorage, true
 	}
-	if !catalog.IsSafeRelSubpath(normDir) {
+	if !IsSafeRelSubpath(normDir) {
 		return "", false
 	}
 	candidate := filepath.Join(resolvedStorage, filepath.FromSlash(normDir))
@@ -330,7 +350,7 @@ func OpenFromKnownPath(baseDir, storagePath string, fileIndex int, dirPrefix str
 	}
 	files, err := st.GetTorrentFiles(ctx, hash)
 	if err == nil && fileIndex >= 0 && fileIndex < len(files) {
-		if !catalog.IsSafeRelSubpath(files[fileIndex].Path) {
+		if !IsSafeRelSubpath(files[fileIndex].Path) {
 			return nil, false
 		}
 		rootName := filepath.Base(filepath.Clean(resolvedStorage))

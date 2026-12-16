@@ -149,20 +149,7 @@ func (m *Manager) ScanStorage(ctx context.Context) (ScanResult, error) {
 			PublishedAt: pubAt,
 			UpdatedAt:   now,
 		}})
-		var fileRecs []store.TorrentFileRecord
-		for _, f := range mi.Files {
-			fileRecs = append(fileRecs, store.TorrentFileRecord{
-				InfoHash:         mi.InfoHash,
-				FileIndex:        f.Index,
-				Path:             f.Path,
-				Size:             f.Size,
-				ParsedVolume:     f.Meta.Volume,
-				ParsedChapter:    f.Meta.Chapter,
-				GroupName:        f.Meta.Group,
-				NormalizedSeries: f.Meta.NormalizedTitle,
-				IsArchive:        f.IsArchive,
-			})
-		}
+		fileRecs := TorrentFileRecordsFromMetainfo(mi.InfoHash, mi.Files)
 		if len(fileRecs) > 0 {
 			_ = m.store.ReplaceTorrentFiles(ctx, mi.InfoHash, fileRecs)
 		}
@@ -354,17 +341,7 @@ func scanLocalEntryFiles(infoHash, fullPath string, isDir bool) ([]store.Torrent
 			return nil, 0
 		}
 		f := nyaa.BuildTorrentFile(0, filepath.Base(fullPath), filepath.Base(fullPath), st.Size())
-		return []store.TorrentFileRecord{{
-			InfoHash:         infoHash,
-			FileIndex:        0,
-			Path:             f.Path,
-			Size:             f.Size,
-			ParsedVolume:     f.Meta.Volume,
-			ParsedChapter:    f.Meta.Chapter,
-			GroupName:        f.Meta.Group,
-			NormalizedSeries: f.Meta.NormalizedTitle,
-			IsArchive:        f.IsArchive,
-		}}, st.Size()
+		return []store.TorrentFileRecord{TorrentFileRecordFromParsed(infoHash, f)}, st.Size()
 	}
 
 	rootName := filepath.Base(fullPath)
@@ -389,17 +366,7 @@ func scanLocalEntryFiles(infoHash, fullPath string, isDir bool) ([]store.Torrent
 			return nil
 		}
 		total += f.Size
-		recs = append(recs, store.TorrentFileRecord{
-			InfoHash:         infoHash,
-			FileIndex:        idx,
-			Path:             slashRel,
-			Size:             f.Size,
-			ParsedVolume:     f.Meta.Volume,
-			ParsedChapter:    f.Meta.Chapter,
-			GroupName:        f.Meta.Group,
-			NormalizedSeries: f.Meta.NormalizedTitle,
-			IsArchive:        f.IsArchive,
-		})
+		recs = append(recs, TorrentFileRecordFromParsed(infoHash, f))
 		idx++
 		return nil
 	})

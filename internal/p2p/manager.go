@@ -1,7 +1,8 @@
 // Copyright 2026 The Komabox Authors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-// Package p2p manages BitTorrent downloads, selective file/piece streaming, external library adoption, and storage-limit LRU eviction.
+// Package p2p manages the embedded BitTorrent swarm, selective per-file piece priorities,
+// piece-prioritized streaming, and seeding policy enforcement.
 package p2p
 
 import (
@@ -19,7 +20,7 @@ import (
 	g "github.com/anacrolix/generics"
 	"github.com/anacrolix/torrent"
 	"github.com/anacrolix/torrent/metainfo"
-	"github.com/anacrolix/torrent/storage"
+	tstorage "github.com/anacrolix/torrent/storage"
 	"golang.org/x/time/rate"
 
 	"github.com/komabox/komabox/internal/archive"
@@ -27,6 +28,7 @@ import (
 	"github.com/komabox/komabox/internal/config"
 	"github.com/komabox/komabox/internal/logging"
 	"github.com/komabox/komabox/internal/nyaa"
+	"github.com/komabox/komabox/internal/storage"
 	"github.com/komabox/komabox/internal/store"
 )
 
@@ -82,13 +84,15 @@ type pendingSelection struct {
 	pinned    bool
 }
 
-// Manager wraps an anacrolix/torrent Client with unified storage, selective priorities, and quota enforcement.
+// Manager wraps an anacrolix/torrent Client with selective piece priorities, streaming readers,
+// and seeding policy enforcement backed by Local Torrent Storage.
 type Manager struct {
 	cfg             config.Config
 	store           *store.Store
+	storage         *storage.Manager
 	client          *torrent.Client
-	torrentStorage  storage.ClientImplCloser
-	pieceCompletion storage.PieceCompletion
+	torrentStorage  tstorage.ClientImplCloser
+	pieceCompletion tstorage.PieceCompletion
 	upLimiter       *rate.Limiter
 	downLimiter     *rate.Limiter
 
@@ -98,10 +102,6 @@ type Manager struct {
 	infoWaiters map[string]bool
 	readers     map[string]int
 	wakeCh      chan struct{}
-
-	usageMu     sync.Mutex
-	cachedUsage StorageUsage
-	usageAt     time.Time
 }
 
 // UpdateConfig updates runtime quota, seeding, and bandwidth limit settings safely.
@@ -161,30 +161,11 @@ func (m *Manager) SetSelectedFiles(ctx context.Context, infoHash string, selecte
 	return nil
 }
 
-// PurgeCacheTorrents evicts all unpinned torrents and removes their files.
-// Pinned torrents and torrents with active readers are never touched.
-func (m *Manager) PurgeCacheTorrents(ctx context.Context) (int, error) {
-	evictable, err := m.store.ListEvictableTorrents(ctx)
-	if err != nil {
-		return 0, err
+// NewManager initializes the embedded BitTorrent client backed by Local Torrent Storage.
+func NewManager(cfg config.Config, st *store.Store, storageMgr *storage.Manager, opts Options) (*Manager, error) {
+	if storageMgr == nil {
+		storageMgr = storage.NewManager(cfg, st)
 	}
-	removed := 0
-	for _, r := range evictable {
-		if m.readerCount(r.InfoHash) > 0 {
-			continue
-		}
-		if err := m.RemoveTorrent(ctx, r.InfoHash, true); err == nil {
-			removed++
-		}
-	}
-	if removed > 0 {
-		logger.InfoContext(ctx, "p2p torrents purged", "removed", removed)
-	}
-	return removed, nil
-}
-
-// NewManager initializes the embedded BitTorrent client and unified storage backend.
-func NewManager(cfg config.Config, st *store.Store, opts Options) (*Manager, error) {
 	if err := os.MkdirAll(cfg.TorrentDir, 0o755); err != nil {
 		return nil, fmt.Errorf("create torrent dir: %w", err)
 	}
@@ -192,13 +173,13 @@ func NewManager(cfg config.Config, st *store.Store, opts Options) (*Manager, err
 	if pcDir == "" {
 		pcDir = cfg.TorrentDir
 	}
-	var pc storage.PieceCompletion
+	var pc tstorage.PieceCompletion
 	if err := os.MkdirAll(pcDir, 0o755); err == nil {
-		if boltPC, boltErr := storage.NewBoltPieceCompletion(pcDir); boltErr == nil {
+		if boltPC, boltErr := tstorage.NewBoltPieceCompletion(pcDir); boltErr == nil {
 			pc = boltPC
 		}
 	}
-	torrentStore := storage.NewFileOpts(storage.NewFileClientOpts{
+	torrentStore := tstorage.NewFileOpts(tstorage.NewFileClientOpts{
 		ClientBaseDir:   cfg.TorrentDir,
 		PieceCompletion: pc,
 		DisableMmap:     true,
@@ -245,6 +226,7 @@ func NewManager(cfg config.Config, st *store.Store, opts Options) (*Manager, err
 	return &Manager{
 		cfg:             cfg,
 		store:           st,
+		storage:         storageMgr,
 		client:          cl,
 		torrentStorage:  torrentStore,
 		pieceCompletion: pc,
@@ -345,7 +327,7 @@ func (m *Manager) TryOpenLocalRelease(
 	if err != nil || rec == nil || rec.StoragePath == "" {
 		return nil, false
 	}
-	arc, ok := openFromKnownPath(m.torrentDir(), rec.StoragePath, fileIndex, dirPrefix, m.store, dbCtx, hash)
+	arc, ok := storage.OpenFromKnownPath(m.torrentDir(), rec.StoragePath, fileIndex, dirPrefix, m.store, dbCtx, hash)
 	if !ok || arc == nil {
 		return nil, false
 	}
@@ -384,7 +366,7 @@ func (m *Manager) openRelease(
 	// Fast path: check if an already-adopted local path exists on disk, or prune if it disappeared.
 	if rec, err := m.store.GetP2PTorrent(dbCtx, hash); err == nil && rec != nil && rec.StoragePath != "" {
 		if m.knownPathComplete(rec, fileIndex, dirPrefix) {
-			if arc, ok := openFromKnownPath(m.torrentDir(), rec.StoragePath, fileIndex, dirPrefix, m.store, dbCtx, hash); ok {
+			if arc, ok := storage.OpenFromKnownPath(m.torrentDir(), rec.StoragePath, fileIndex, dirPrefix, m.store, dbCtx, hash); ok {
 				_ = m.touchAccess(dbCtx, rec)
 				return arc, TransferStatus{
 					InfoHash:      hash,
@@ -398,9 +380,9 @@ func (m *Manager) openRelease(
 				}, nil
 			}
 		}
-		if m.shouldPruneMissingRecord(dbCtx, rec) {
-			synthetic := isSyntheticExternalHash(dbCtx, m.store, hash)
-			m.pruneMissingTorrent(dbCtx, hash, rec)
+		if m.storage != nil && m.storage.ShouldPruneMissingRecord(dbCtx, rec) {
+			synthetic := storage.IsSyntheticExternalHash(dbCtx, m.store, hash)
+			m.storage.PruneMissingRecord(dbCtx, hash, rec)
 			if synthetic {
 				return nil, TransferStatus{InfoHash: hash, State: "missing"}, os.ErrNotExist
 			}
@@ -446,11 +428,11 @@ func (m *Manager) openRelease(
 	rec := m.recordSelectedFiles(dbCtx, t, hash, torrentRoot, fileIndex)
 
 	fullPath := filepath.Join(baseDir, filepath.FromSlash(targetFile.Path()))
-	safeFullPath, fullPathContained := resolveContainedPath(baseDir, fullPath, false)
+	safeFullPath, fullPathContained := storage.ResolveContainedPath(baseDir, fullPath, false)
 	ext := strings.ToLower(filepath.Ext(targetFile.Path()))
 
 	// If file is already completely on disk, open directly with os.File / rardecode.
-	if targetFile.BytesCompleted() >= targetFile.Length() && fullPathContained && fileExists(safeFullPath) {
+	if targetFile.BytesCompleted() >= targetFile.Length() && fullPathContained && storage.FileExists(safeFullPath) {
 		switch ext {
 		case ".cbz", ".zip":
 			arc, openErr := archive.OpenLocalZIP(safeFullPath)
@@ -463,7 +445,7 @@ func (m *Manager) openRelease(
 				return arc, m.snapshotForFiles(dbCtx, t, targetFile), nil
 			}
 		}
-	} else if targetFile.BytesCompleted() >= targetFile.Length() && (!fullPathContained || !fileExists(safeFullPath)) {
+	} else if targetFile.BytesCompleted() >= targetFile.Length() && (!fullPathContained || !storage.FileExists(safeFullPath)) {
 		// Piece DB thinks file is complete, but it was deleted from disk: re-verify pieces.
 		_ = t.VerifyDataContext(dbCtx)
 	}
@@ -537,7 +519,7 @@ func (m *Manager) openLooseDirFromTorrent(
 		baseDir := m.torrentDir()
 		dirOnDisk := filepath.Join(baseDir, filepath.FromSlash(selected[0].Path()))
 		dirOnDisk = filepath.Dir(dirOnDisk)
-		if safeDir, ok := resolveContainedPath(baseDir, dirOnDisk, false); ok && targetFilesExistOnDisk(baseDir, selected) {
+		if safeDir, ok := storage.ResolveContainedPath(baseDir, dirOnDisk, false); ok && targetFilesExistOnDisk(baseDir, selected) {
 			if arc, err := archive.OpenDir(safeDir); err == nil {
 				return arc, m.snapshotForFiles(dbCtx, t, selected...), nil
 			}
@@ -859,6 +841,12 @@ func (m *Manager) InvalidateUsageCache() {
 	m.invalidateUsageCache()
 }
 
+func (m *Manager) invalidateUsageCache() {
+	if m != nil && m.storage != nil {
+		m.storage.InvalidateUsageCache()
+	}
+}
+
 // HasActiveReaders reports whether any streaming reader holds a lease for infoHash.
 func (m *Manager) HasActiveReaders(infoHash string) bool {
 	if m == nil {
@@ -867,10 +855,96 @@ func (m *Manager) HasActiveReaders(infoHash string) bool {
 	return m.readerCount(strings.ToLower(strings.TrimSpace(infoHash))) > 0
 }
 
-func (m *Manager) torrentDir() string {
+// LiveTorrentName returns the live BitTorrent torrent name if currently loaded in the client.
+func (m *Manager) LiveTorrentName(infoHash string) string {
+	if m == nil || m.client == nil {
+		return ""
+	}
+	hash := strings.ToLower(strings.TrimSpace(infoHash))
+	for _, t := range m.client.Torrents() {
+		if strings.EqualFold(t.InfoHash().HexString(), hash) {
+			return t.Name()
+		}
+	}
+	return ""
+}
+
+// LiveFileProgress reports live BitTorrent piece completion bytes for fileIndex if metadata is loaded.
+func (m *Manager) LiveFileProgress(infoHash string, fileIndex int) (completed, total int64, ok bool) {
+	if m == nil || m.client == nil {
+		return 0, 0, false
+	}
+	hash := strings.ToLower(strings.TrimSpace(infoHash))
+	for _, t := range m.client.Torrents() {
+		if !strings.EqualFold(t.InfoHash().HexString(), hash) {
+			continue
+		}
+		select {
+		case <-t.GotInfo():
+			files := t.Files()
+			if fileIndex < 0 || fileIndex >= len(files) {
+				return 0, 0, false
+			}
+			tf := files[fileIndex]
+			return tf.BytesCompleted(), tf.Length(), true
+		default:
+			return 0, 0, false
+		}
+	}
+	return 0, 0, false
+}
+
+// SyncSelectedFiles updates piece priorities on a live torrent handle if metadata is loaded.
+func (m *Manager) SyncSelectedFiles(infoHash string, selectedFiles []int) {
+	if m == nil || m.client == nil {
+		return
+	}
+	hash := strings.ToLower(strings.TrimSpace(infoHash))
+	for _, t := range m.client.Torrents() {
+		if !strings.EqualFold(t.InfoHash().HexString(), hash) {
+			continue
+		}
+		select {
+		case <-t.GotInfo():
+			applySelectedFiles(t, selectedFiles)
+		default:
+		}
+		return
+	}
+}
+
+// VerifyAdoptedTorrent attaches an adopted .torrent to the live BitTorrent client and verifies
+// existing bytes on disk.
+func (m *Manager) VerifyAdoptedTorrent(ctx context.Context, infoHash string, rawMetainfo []byte) (int64, bool) {
+	if m == nil || m.client == nil {
+		return 0, false
+	}
+	t, err := m.addOrGetTorrent(ctx, infoHash, "", rawMetainfo)
+	if err != nil || t == nil {
+		return 0, false
+	}
+	select {
+	case <-t.GotInfo():
+		_ = t.VerifyDataContext(ctx)
+		return t.BytesCompleted(), true
+	default:
+		return 0, false
+	}
+}
+
+// NotifyMaintenance wakes the event-driven seeding/maintenance loop.
+func (m *Manager) NotifyMaintenance() {
+	m.notifyMaintenance()
+}
+
+func (m *Manager) getConfig() config.Config {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.cfg.TorrentDir
+	return m.cfg
+}
+
+func (m *Manager) torrentDir() string {
+	return m.getConfig().TorrentDir
 }
 
 func (m *Manager) recordSelectedFiles(ctx context.Context, t *torrent.Torrent, hash, storagePath string, indices ...int) *store.P2PTorrentRecord {
@@ -940,34 +1014,17 @@ func (m *Manager) touchAccess(ctx context.Context, rec *store.P2PTorrentRecord) 
 
 // TouchRelease records a real access so LRU eviction prefers idle torrents.
 func (m *Manager) TouchRelease(ctx context.Context, infoHash string) {
-	if m == nil || m.store == nil {
-		return
+	if m != nil && m.storage != nil {
+		m.storage.TouchRelease(ctx, infoHash)
 	}
-	hash := strings.ToLower(strings.TrimSpace(infoHash))
-	if hash == "" {
-		return
-	}
-	rec, err := m.store.GetP2PTorrent(ctx, hash)
-	if err != nil || rec == nil {
-		return
-	}
-	_ = m.touchAccess(ctx, rec)
 }
 
 // StorageRootMissing reports whether a tracked torrent's storage path no longer exists.
 func (m *Manager) StorageRootMissing(ctx context.Context, infoHash string) bool {
-	if m == nil || m.store == nil {
-		return false
+	if m != nil && m.storage != nil {
+		return m.storage.StorageRootMissing(ctx, infoHash)
 	}
-	hash := strings.ToLower(strings.TrimSpace(infoHash))
-	if hash == "" {
-		return false
-	}
-	rec, err := m.store.GetP2PTorrent(ctx, hash)
-	if err != nil || rec == nil || strings.TrimSpace(rec.StoragePath) == "" {
-		return false
-	}
-	return !torrentRootExistsOnDisk(rec.StoragePath)
+	return false
 }
 
 type trackedArchive struct {
@@ -1027,16 +1084,6 @@ func (m *Manager) notifyMaintenance() {
 	}
 }
 
-// NotifyDebridCacheWrite invalidates the usage cache and enforces DebridCacheLimitBytes
-// immediately after a new internal Debrid cache file is written.
-func (m *Manager) NotifyDebridCacheWrite() {
-	if m == nil {
-		return
-	}
-	m.invalidateUsageCache()
-	_ = m.EnforceDebridCacheLimit(context.Background())
-}
-
 // RunMaintenance reacts to active P2P transfers and policy changes, scheduling
 // checks only while torrents are downloading or subject to seeding limits.
 // When idle (no active downloads or pending seeding limits), no timer runs.
@@ -1084,11 +1131,12 @@ func (m *Manager) RunMaintenance(ctx context.Context) {
 	}
 }
 
-// SyncAndEnforcePolicies updates active P2P metrics in SQLite, enforces seeding limits, and enforces storage/debrid quotas.
+// SyncAndEnforcePolicies updates active P2P metrics in SQLite, enforces seeding limits, and enforces storage quotas.
 func (m *Manager) SyncAndEnforcePolicies(ctx context.Context) {
 	_, _ = m.syncActiveTorrents(ctx)
-	_ = m.EnforceStorageLimit(ctx)
-	_ = m.EnforceDebridCacheLimit(ctx)
+	if m.storage != nil {
+		_ = m.storage.EnforceStorageLimit(ctx)
+	}
 }
 
 // syncActiveTorrents reconciles loaded torrents with SQLite and seeding policies,
@@ -1220,266 +1268,11 @@ func (m *Manager) syncActiveTorrents(ctx context.Context) (time.Duration, bool) 
 
 	if storageGrew {
 		m.invalidateUsageCache()
-		_ = m.EnforceStorageLimit(ctx)
+		if m.storage != nil {
+			_ = m.storage.EnforceStorageLimit(ctx)
+		}
 	}
 	return nextDelay, hasNext
-}
-
-// StorageUsage reports actual on-disk usage for the managed torrent library and Debrid cache.
-type StorageUsage struct {
-	TotalBytes     int64 `json:"totalBytes"`
-	UnpinnedBytes  int64 `json:"unpinnedBytes"`
-	PinnedBytes    int64 `json:"pinnedBytes"`
-	UntrackedBytes int64 `json:"untrackedBytes"`
-	DebridBytes    int64 `json:"debridBytes"`
-}
-
-// StorageUsage measures tracked torrent roots and the internal Debrid cache, cached briefly.
-func (m *Manager) StorageUsage(ctx context.Context) (StorageUsage, error) {
-	if m == nil {
-		return StorageUsage{}, nil
-	}
-	m.usageMu.Lock()
-	cached, at := m.cachedUsage, m.usageAt
-	m.usageMu.Unlock()
-	if !at.IsZero() && time.Since(at) < 30*time.Second {
-		return cached, nil
-	}
-	return m.computeStorageUsage(ctx)
-}
-
-func (m *Manager) invalidateUsageCache() {
-	if m == nil {
-		return
-	}
-	m.usageMu.Lock()
-	m.usageAt = time.Time{}
-	m.usageMu.Unlock()
-}
-
-func (m *Manager) computeStorageUsage(ctx context.Context) (StorageUsage, error) {
-	var usage StorageUsage
-	if m == nil || m.store == nil {
-		return usage, nil
-	}
-	recs, err := m.store.ListP2PTorrents(ctx)
-	if err != nil {
-		return usage, err
-	}
-	root := filepath.Clean(m.torrentDir())
-	tracked := make(map[string]bool, len(recs))
-	for _, r := range recs {
-		sp := strings.TrimSpace(r.StoragePath)
-		if sp == "" {
-			continue
-		}
-		clean := filepath.Clean(sp)
-		tracked[clean] = true
-		var size int64
-		if clean != root {
-			size = recordStorageSize(sp)
-		}
-		usage.TotalBytes += size
-		if r.Pinned {
-			usage.PinnedBytes += size
-		} else {
-			usage.UnpinnedBytes += size
-		}
-	}
-	usage.UntrackedBytes = untrackedUsage(root, tracked)
-	usage.DebridBytes = pathSize(m.cfg.DebridCacheDir())
-	m.usageMu.Lock()
-	m.cachedUsage = usage
-	m.usageAt = time.Now()
-	m.usageMu.Unlock()
-	return usage, nil
-}
-
-// EnforceStorageLimit evicts least-recently-accessed unpinned torrents when actual on-disk
-// usage exceeds StorageLimitBytes. Pinned torrents and torrents with active readers are never touched.
-func (m *Manager) EnforceStorageLimit(ctx context.Context) error {
-	limit := m.cfg.StorageLimitBytes
-	if limit <= 0 {
-		return nil
-	}
-	all, err := m.store.ListP2PTorrents(ctx)
-	if err != nil {
-		return err
-	}
-	usage := make(map[string]int64, len(all))
-	var used int64
-	for _, r := range all {
-		if r.Pinned {
-			continue
-		}
-		size := recordStorageSize(r.StoragePath)
-		usage[r.InfoHash] = size
-		used += size
-	}
-	if used <= limit {
-		return nil
-	}
-
-	evictable, err := m.store.ListEvictableTorrents(ctx)
-	if err != nil {
-		return err
-	}
-	evicted := false
-	for _, r := range evictable {
-		if used <= limit {
-			break
-		}
-		if m.readerCount(r.InfoHash) > 0 {
-			continue
-		}
-		if err := m.RemoveTorrent(ctx, r.InfoHash, true); err == nil {
-			freed := usage[r.InfoHash]
-			used -= freed
-			evicted = true
-			logger.InfoContext(ctx, "p2p storage limit eviction", "infoHash", r.InfoHash, "freedBytes", freed, "limitBytes", limit)
-		}
-	}
-	if evicted {
-		_, _ = m.computeStorageUsage(ctx)
-	}
-	return nil
-}
-
-// EnforceDebridCacheLimit evicts the oldest internal Debrid cache files when they exceed DebridCacheLimitBytes.
-// The newest file and any file modified within the last ten minutes are kept.
-func (m *Manager) EnforceDebridCacheLimit(_ context.Context) error {
-	limit := m.cfg.DebridCacheLimitBytes
-	if limit <= 0 {
-		return nil
-	}
-	type cacheFile struct {
-		path string
-		size int64
-		mod  time.Time
-	}
-	var files []cacheFile
-	var total int64
-	_ = filepath.WalkDir(m.cfg.DebridCacheDir(), func(p string, d os.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return nil
-		}
-		info, statErr := d.Info()
-		if statErr != nil {
-			return nil
-		}
-		files = append(files, cacheFile{path: p, size: info.Size(), mod: info.ModTime()})
-		total += info.Size()
-		return nil
-	})
-	if total <= limit {
-		return nil
-	}
-	sort.Slice(files, func(i, j int) bool { return files[i].mod.Before(files[j].mod) })
-	now := time.Now()
-	for i := 0; i < len(files)-1 && total > limit; i++ {
-		f := files[i]
-		if now.Sub(f.mod) < 10*time.Minute {
-			continue
-		}
-		if err := os.Remove(f.path); err == nil {
-			total -= f.size
-			logger.Info("debrid cache limit eviction", "path", f.path, "freedBytes", f.size, "limitBytes", limit)
-		}
-	}
-	return nil
-}
-
-// PurgeDebridCache removes all internal Debrid RAR cache files.
-func (m *Manager) PurgeDebridCache() error {
-	if m == nil {
-		return nil
-	}
-	dir := m.cfg.DebridCacheDir()
-	if strings.TrimSpace(dir) == "" {
-		return nil
-	}
-	if err := os.RemoveAll(dir); err != nil {
-		return err
-	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
-	m.invalidateUsageCache()
-	return nil
-}
-
-func pathSize(p string) int64 {
-	p = strings.TrimSpace(p)
-	if p == "" {
-		return 0
-	}
-	info, err := os.Stat(p)
-	if err != nil {
-		return 0
-	}
-	if !info.IsDir() {
-		return info.Size()
-	}
-	var total int64
-	_ = filepath.WalkDir(p, func(_ string, d os.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return nil
-		}
-		if info, statErr := d.Info(); statErr == nil {
-			total += info.Size()
-		}
-		return nil
-	})
-	return total
-}
-
-// recordStorageSize measures a tracked torrent root, falling back to its .part sidecar
-// when a single-file torrent is still downloading.
-func recordStorageSize(storagePath string) int64 {
-	if strings.TrimSpace(storagePath) == "" {
-		return 0
-	}
-	if _, err := os.Stat(storagePath); err == nil {
-		return pathSize(storagePath)
-	}
-	return pathSize(storagePath + ".part")
-}
-
-func untrackedUsage(root string, tracked map[string]bool) int64 {
-	entries, err := os.ReadDir(root)
-	if err != nil {
-		return 0
-	}
-	cleanRoot := filepath.Clean(root)
-	var total int64
-	for _, ent := range entries {
-		name := ent.Name()
-		if strings.HasPrefix(name, ".") || name == "debrid" {
-			continue
-		}
-		full := filepath.Join(root, name)
-		clean := filepath.Clean(full)
-		claimed := tracked[clean]
-		if !claimed && strings.HasSuffix(name, ".part") {
-			claimed = tracked[filepath.Clean(filepath.Join(root, strings.TrimSuffix(name, ".part")))]
-		}
-		if !claimed {
-			for t := range tracked {
-				if t == cleanRoot {
-					continue
-				}
-				if strings.HasPrefix(t, clean+string(filepath.Separator)) {
-					claimed = true
-					break
-				}
-			}
-		}
-		if claimed {
-			continue
-		}
-		total += pathSize(full)
-	}
-	return total
 }
 
 // CheckReleaseAvailability inspects live P2P and stored state on disk for an individual file or loose-image folder.
@@ -1497,8 +1290,8 @@ func (m *Manager) CheckReleaseAvailability(ctx context.Context, infoHash string,
 	if m.store != nil {
 		rec, _ = m.store.GetP2PTorrent(ctx, hash)
 	}
-	if rec != nil && m.shouldPruneMissingRecord(ctx, rec) {
-		m.pruneMissingTorrent(ctx, hash, rec)
+	if rec != nil && m.storage != nil && m.storage.ShouldPruneMissingRecord(ctx, rec) {
+		m.storage.PruneMissingRecord(ctx, hash, rec)
 		return catalog.LocalReleaseState{}
 	}
 
@@ -1511,7 +1304,7 @@ func (m *Manager) CheckReleaseAvailability(ctx context.Context, infoHash string,
 			select {
 			case <-t.GotInfo():
 			default:
-				if rec != nil && recordTrustsDiskCompletion(rec) && isStoredReleaseLocal(ctx, m.store, baseDir, rec, fileIndex, dirPrefix) {
+				if rec != nil && storage.RecordTrustsDiskCompletion(rec) && storage.IsStoredReleaseLocal(ctx, m.store, baseDir, rec, fileIndex, dirPrefix) {
 					return catalog.LocalReleaseState{
 						Availability: catalog.AvailLocal,
 						Progress:     1,
@@ -1562,7 +1355,7 @@ func (m *Manager) CheckReleaseAvailability(ctx context.Context, infoHash string,
 			}
 			// Adopted and debrid-managed files are written atomically and can be trusted
 			// by size, unlike P2P files whose storage preallocates full-length zeroes.
-			if rec != nil && recordTrustsDiskCompletion(rec) && isStoredReleaseLocal(ctx, m.store, baseDir, rec, fileIndex, dirPrefix) {
+			if rec != nil && storage.RecordTrustsDiskCompletion(rec) && storage.IsStoredReleaseLocal(ctx, m.store, baseDir, rec, fileIndex, dirPrefix) {
 				return catalog.LocalReleaseState{
 					Availability: catalog.AvailLocal,
 					Progress:     1,
@@ -1573,7 +1366,7 @@ func (m *Manager) CheckReleaseAvailability(ctx context.Context, infoHash string,
 	}
 
 	if rec != nil && rec.StoragePath != "" {
-		if isStoredReleaseLocal(ctx, m.store, baseDir, rec, fileIndex, dirPrefix) {
+		if storage.IsStoredReleaseLocal(ctx, m.store, baseDir, rec, fileIndex, dirPrefix) {
 			return catalog.LocalReleaseState{
 				Availability: catalog.AvailLocal,
 				Progress:     1,
@@ -1583,20 +1376,10 @@ func (m *Manager) CheckReleaseAvailability(ctx context.Context, infoHash string,
 	return catalog.LocalReleaseState{}
 }
 
-// recordTrustsDiskCompletion reports whether a record's on-disk files can be trusted
-// based on size alone. Adopted libraries and debrid downloads are written in full,
-// while P2P storage preallocates full-length files before pieces are downloaded.
-func recordTrustsDiskCompletion(rec *store.P2PTorrentRecord) bool {
-	if rec == nil {
-		return false
-	}
-	return rec.External || strings.EqualFold(strings.TrimSpace(rec.Source), "debrid")
-}
-
 // knownPathComplete reports whether a stored release path may be opened through the
 // local fast path. For live P2P torrents, piece completion state is authoritative.
 func (m *Manager) knownPathComplete(rec *store.P2PTorrentRecord, fileIndex int, dirPrefix string) bool {
-	if recordTrustsDiskCompletion(rec) {
+	if storage.RecordTrustsDiskCompletion(rec) {
 		return true
 	}
 	complete, known := m.liveTorrentFileComplete(rec.InfoHash, fileIndex, dirPrefix)
@@ -1640,18 +1423,6 @@ func (m *Manager) liveTorrentFileComplete(hash string, fileIndex int, dirPrefix 
 	return false, false
 }
 
-func isStoredReleaseLocal(ctx context.Context, st *store.Store, baseDir string, rec *store.P2PTorrentRecord, fileIndex int, dirPrefix string) bool {
-	if rec == nil || strings.TrimSpace(rec.StoragePath) == "" {
-		return false
-	}
-	if _, err := os.Stat(rec.StoragePath); err != nil {
-		return false
-	}
-	// Promote completed ".part" leftovers unless this process is still writing them.
-	recoverPartials := !strings.EqualFold(strings.TrimSpace(rec.State), "downloading")
-	return localKnownPathExists(baseDir, rec.StoragePath, fileIndex, dirPrefix, st, ctx, rec.InfoHash, recoverPartials)
-}
-
 func targetFilesExistOnDisk(baseDir string, files []*torrent.File) bool {
 	if len(files) == 0 {
 		return false
@@ -1661,296 +1432,11 @@ func targetFilesExistOnDisk(baseDir string, files []*torrent.File) bool {
 			continue
 		}
 		fullPath := filepath.Join(baseDir, filepath.FromSlash(f.Path()))
-		if !fileMatchesSize(fullPath, f.Length()) {
+		if !storage.FileMatchesSize(fullPath, f.Length()) {
 			return false
 		}
 	}
 	return true
-}
-
-func (m *Manager) shouldPruneMissingRecord(ctx context.Context, rec *store.P2PTorrentRecord) bool {
-	if rec == nil {
-		return false
-	}
-	baseDir := m.torrentDir()
-	if baseDir == "" || !dirExists(baseDir) {
-		return false
-	}
-	sp := strings.TrimSpace(rec.StoragePath)
-	if sp == "" || filepath.Clean(sp) == filepath.Clean(baseDir) {
-		return false
-	}
-	if !rec.External && rec.State != "seeding" && rec.State != "completed" && rec.BytesDone <= 0 {
-		return false
-	}
-	if torrentRootExistsOnDisk(sp) {
-		return false
-	}
-	// Keep pinned records that can be re-downloaded; prune unrecoverable synthetic entries.
-	if rec.Pinned && !isSyntheticExternalHash(ctx, m.store, rec.InfoHash) {
-		return false
-	}
-	return true
-}
-
-func (m *Manager) pruneMissingTorrent(ctx context.Context, hash string, rec *store.P2PTorrentRecord) {
-	if m.client != nil {
-		for _, t := range m.client.Torrents() {
-			if strings.EqualFold(t.InfoHash().HexString(), hash) {
-				t.Drop()
-				break
-			}
-		}
-	}
-	m.mu.Lock()
-	if m.samples != nil {
-		delete(m.samples, hash)
-	}
-	m.mu.Unlock()
-
-	if m.store != nil {
-		_ = m.store.DeleteP2PTorrent(ctx, hash)
-		if rec != nil && rec.External && isSyntheticExternalHash(ctx, m.store, hash) {
-			_ = m.store.DeleteTorrent(ctx, hash)
-		}
-	}
-	logger.InfoContext(ctx, "pruned missing p2p torrent from tracking", "infoHash", hash)
-}
-
-func isSyntheticExternalHash(ctx context.Context, st *store.Store, hash string) bool {
-	if st == nil {
-		return false
-	}
-	meta, err := st.GetTorrentByInfoHash(ctx, hash)
-	if err != nil || meta == nil {
-		return false
-	}
-	return meta.NyaaID == 0 && len(meta.RawMetainfo) == 0
-}
-
-func torrentRootExistsOnDisk(storagePath string) bool {
-	if _, err := os.Stat(storagePath); err == nil {
-		return true
-	}
-	if _, err := os.Stat(storagePath + ".part"); err == nil {
-		return true
-	}
-	return false
-}
-
-func dirExists(p string) bool {
-	st, err := os.Stat(p)
-	return err == nil && st.IsDir()
-}
-
-func resolveContainedPath(baseDir, target string, allowEqual bool) (string, bool) {
-	if strings.TrimSpace(baseDir) == "" || strings.TrimSpace(target) == "" {
-		return "", false
-	}
-	absBase, err := filepath.Abs(baseDir)
-	if err != nil {
-		return "", false
-	}
-	absTarget, err := filepath.Abs(target)
-	if err != nil {
-		return "", false
-	}
-	if evalBase, evalErr := filepath.EvalSymlinks(absBase); evalErr == nil {
-		absBase = evalBase
-	}
-	evalTarget, err := filepath.EvalSymlinks(absTarget)
-	if err != nil {
-		return "", false
-	}
-	rel, err := filepath.Rel(absBase, evalTarget)
-	if err != nil {
-		return "", false
-	}
-	if rel == "." {
-		return evalTarget, allowEqual
-	}
-	if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
-		return "", false
-	}
-	return evalTarget, true
-}
-
-func localKnownPathExists(baseDir, storagePath string, fileIndex int, dirPrefix string, st *store.Store, ctx context.Context, hash string, recoverPartials bool) bool {
-	resolvedStorage, ok := resolveContainedPath(baseDir, storagePath, false)
-	if !ok {
-		return false
-	}
-	info, err := os.Stat(resolvedStorage)
-	if err != nil {
-		return false
-	}
-	var files []store.TorrentFileRecord
-	if st != nil {
-		files, _ = st.GetTorrentFiles(ctx, hash)
-	}
-	if !info.IsDir() {
-		if len(files) > 0 && fileIndex >= 0 {
-			for _, f := range files {
-				if f.FileIndex == fileIndex {
-					return fileMatchesSize(resolvedStorage, f.Size)
-				}
-			}
-		}
-		return info.Size() > 0 && fileIndex <= 0
-	}
-	rootName := filepath.Base(filepath.Clean(resolvedStorage))
-	if dirPrefix != "" {
-		candidate, dirOK := localDirPath(baseDir, resolvedStorage, dirPrefix)
-		if !dirOK || !dirExists(candidate) {
-			return false
-		}
-		normDir := stripRootPrefix(dirPrefix, rootName)
-		if len(files) == 0 {
-			return true
-		}
-		matched := 0
-		for _, f := range files {
-			if !catalog.IsSafeRelSubpath(f.Path) {
-				continue
-			}
-			rel := stripRootPrefix(f.Path, rootName)
-			if !nyaa.IsImagePath(rel) || !pathWithinDir(rel, normDir) {
-				continue
-			}
-			matched++
-			if recoverPartials {
-				recoverCompletedPartialInRoot(resolvedStorage, rel, f.Size)
-			}
-			targetFile, fileOK := resolveContainedPath(resolvedStorage, filepath.Join(resolvedStorage, filepath.FromSlash(rel)), false)
-			if !fileOK {
-				return false
-			}
-			if !fileMatchesSize(targetFile, f.Size) {
-				return false
-			}
-		}
-		return matched > 0 || dirExists(candidate)
-	}
-	if st == nil || fileIndex < 0 {
-		return true
-	}
-	if len(files) == 0 {
-		return true
-	}
-	var target *store.TorrentFileRecord
-	for i := range files {
-		if files[i].FileIndex == fileIndex {
-			target = &files[i]
-			break
-		}
-	}
-	if target == nil || !catalog.IsSafeRelSubpath(target.Path) {
-		return false
-	}
-	rel := stripRootPrefix(target.Path, rootName)
-	if recoverPartials {
-		recoverCompletedPartialInRoot(resolvedStorage, rel, target.Size)
-	}
-	targetPath, fileOK := resolveContainedPath(resolvedStorage, filepath.Join(resolvedStorage, filepath.FromSlash(rel)), false)
-	if !fileOK {
-		return false
-	}
-	return fileMatchesSize(targetPath, target.Size)
-}
-
-func stripRootPrefix(rel, rootName string) string {
-	rel = strings.Trim(filepath.ToSlash(rel), "/")
-	rootName = strings.Trim(filepath.ToSlash(rootName), "/")
-	if rootName == "" || rootName == "." {
-		return rel
-	}
-	if rel == rootName {
-		return ""
-	}
-	if strings.HasPrefix(rel, rootName+"/") {
-		return strings.TrimPrefix(rel, rootName+"/")
-	}
-	return rel
-}
-
-func localDirPath(baseDir, storagePath, dirPrefix string) (string, bool) {
-	resolvedStorage, ok := resolveContainedPath(baseDir, storagePath, false)
-	if !ok {
-		return "", false
-	}
-	if dirPrefix == "" || dirPrefix == "." {
-		return resolvedStorage, true
-	}
-	if !catalog.IsSafeRelSubpath(dirPrefix) {
-		return "", false
-	}
-	rootName := filepath.Base(filepath.Clean(resolvedStorage))
-	normDir := stripRootPrefix(dirPrefix, rootName)
-	if normDir == "" || normDir == "." {
-		return resolvedStorage, true
-	}
-	if !catalog.IsSafeRelSubpath(normDir) {
-		return "", false
-	}
-	candidate := filepath.Join(resolvedStorage, filepath.FromSlash(normDir))
-	return resolveContainedPath(resolvedStorage, candidate, true)
-}
-
-func pathWithinDir(rel, dirPrefix string) bool {
-	prefix := strings.Trim(filepath.ToSlash(dirPrefix), "/")
-	if prefix == "" || prefix == "." {
-		return true
-	}
-	rel = strings.Trim(filepath.ToSlash(rel), "/")
-	return rel == prefix || strings.HasPrefix(rel, prefix+"/")
-}
-
-func fileMatchesSize(p string, expected int64) bool {
-	st, err := os.Stat(p)
-	if err != nil || st.IsDir() {
-		return false
-	}
-	if expected <= 0 {
-		return st.Size() > 0
-	}
-	return st.Size() == expected
-}
-
-// recoverCompletedPartialInRoot promotes a leftover "<root>/<rel>.part" to
-// "<root>/<rel>" when the partial already holds the complete file. Interrupted
-// debrid downloads leave these behind: every byte was written, but the process
-// exited before the final rename.
-func recoverCompletedPartialInRoot(root, rel string, expected int64) {
-	if root == "" || rel == "" || rel == "." || expected <= 0 {
-		return
-	}
-	final := filepath.Join(root, filepath.FromSlash(rel))
-	if _, err := os.Stat(final); err == nil {
-		return
-	}
-	parent, ok := resolveContainedPath(root, filepath.Dir(final), true)
-	if !ok {
-		return
-	}
-	final = filepath.Join(parent, filepath.Base(final))
-	part := final + ".part"
-	st, err := os.Stat(part)
-	if err != nil || st.IsDir() || st.Size() != expected {
-		return
-	}
-	_ = os.Rename(part, final)
-}
-
-func storageMissing(storagePath, state string, pinned bool) bool {
-	if !pinned || strings.TrimSpace(storagePath) == "" {
-		return false
-	}
-	switch state {
-	case "completed", "seeding", "missing":
-	default:
-		return false
-	}
-	return !torrentRootExistsOnDisk(storagePath)
 }
 
 func matchingLooseDirFiles(t *torrent.Torrent, dirPrefix string) ([]*torrent.File, []int) {
@@ -1988,7 +1474,7 @@ func isReleaseActive(files []*torrent.File, fileIndex int, rec *store.P2PTorrent
 
 // ListStatus returns TransferStatus for all tracked torrents.
 func (m *Manager) ListStatus(ctx context.Context) ([]TransferStatus, error) {
-	recs, err := m.store.ListP2PTorrents(ctx)
+	recs, err := m.store.ListP2PTorrentsWithMeta(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -1998,16 +1484,14 @@ func (m *Manager) ListStatus(ctx context.Context) ([]TransferStatus, error) {
 	}
 
 	out := make([]TransferStatus, 0, len(recs))
-	for _, r := range recs {
+	for _, item := range recs {
+		r := item.P2PTorrentRecord
 		if t, ok := live[r.InfoHash]; ok {
 			st := m.snapshotForTorrentWithRecord(ctx, t, &r)
 			out = append(out, st)
 			continue
 		}
-		var totalBytes int64
-		if meta, getErr := m.store.GetTorrentByInfoHash(ctx, r.InfoHash); getErr == nil && meta != nil {
-			totalBytes = meta.Size
-		}
+		totalBytes := item.TotalSize
 		var prog float64
 		if r.State == "completed" || r.State == "seeding" {
 			prog = 1
@@ -2031,7 +1515,7 @@ func (m *Manager) ListStatus(ctx context.Context) ([]TransferStatus, error) {
 			StoragePath:    r.StoragePath,
 			External:       r.External,
 			Pinned:         r.Pinned,
-			Missing:        storageMissing(r.StoragePath, r.State, r.Pinned),
+			Missing:        storage.StorageMissing(r.StoragePath, r.State, r.Pinned),
 			SelectedFiles:  r.SelectedFiles,
 			Progress:       prog,
 			BytesDone:      r.BytesDone,
@@ -2080,7 +1564,7 @@ func (m *Manager) ListTorrentFiles(ctx context.Context, infoHash string) []store
 }
 
 func populateLocalModTimes(baseDir, storagePath string, files []store.TorrentFileRecord) {
-	resolvedStorage, ok := resolveContainedPath(baseDir, storagePath, false)
+	resolvedStorage, ok := storage.ResolveContainedPath(baseDir, storagePath, false)
 	if !ok {
 		return
 	}
@@ -2100,28 +1584,13 @@ func populateLocalModTimes(baseDir, storagePath string, files []store.TorrentFil
 		if !catalog.IsSafeRelSubpath(files[i].Path) {
 			continue
 		}
-		rel := stripRootPrefix(files[i].Path, rootName)
-		if target, contained := resolveContainedPath(resolvedStorage, filepath.Join(resolvedStorage, filepath.FromSlash(rel)), false); contained {
+		rel := storage.StripRootPrefix(files[i].Path, rootName)
+		if target, contained := storage.ResolveContainedPath(resolvedStorage, filepath.Join(resolvedStorage, filepath.FromSlash(rel)), false); contained {
 			if fi, statErr := os.Stat(target); statErr == nil {
 				files[i].ModTime = fi.ModTime().Unix()
 			}
 		}
 	}
-}
-
-// SetPinned toggles the retention flag that exempts a torrent from storage-limit eviction.
-func (m *Manager) SetPinned(ctx context.Context, infoHash string, pinned bool) error {
-	rec, err := m.store.GetP2PTorrent(ctx, infoHash)
-	if err != nil || rec == nil {
-		return fmt.Errorf("torrent %s not found", infoHash)
-	}
-	rec.Pinned = pinned
-	if err := m.store.UpsertP2PTorrent(ctx, *rec); err != nil {
-		return err
-	}
-	m.invalidateUsageCache()
-	m.notifyMaintenance()
-	return nil
 }
 
 // PauseTorrent halts data transfers for infoHash in the active BitTorrent client.
@@ -2171,7 +1640,7 @@ func (m *Manager) ResumeTorrent(ctx context.Context, infoHash string) error {
 			}
 			t.AllowDataDownload()
 			t.AllowDataUpload()
-			if rec != nil && rec.StoragePath != "" && !torrentRootExistsOnDisk(rec.StoragePath) {
+			if rec != nil && rec.StoragePath != "" && !storage.TorrentRootExistsOnDisk(rec.StoragePath) {
 				// Re-verify pieces so a missing pinned/downloaded root is re-downloaded on resume.
 				go func(tor *torrent.Torrent) {
 					_ = tor.VerifyDataContext(context.Background())
@@ -2198,7 +1667,7 @@ func (m *Manager) ResumeTorrent(ctx context.Context, infoHash string) error {
 		liveTorrent = t
 		t.AllowDataDownload()
 		t.AllowDataUpload()
-		if rec.StoragePath != "" && !torrentRootExistsOnDisk(rec.StoragePath) {
+		if rec.StoragePath != "" && !storage.TorrentRootExistsOnDisk(rec.StoragePath) {
 			go func(tor *torrent.Torrent) {
 				select {
 				case <-tor.GotInfo():
@@ -2210,7 +1679,7 @@ func (m *Manager) ResumeTorrent(ctx context.Context, infoHash string) error {
 	}
 	rec.State = "downloading"
 	rec.LastAccessed = time.Now().UTC().Unix()
-	if liveTorrent != nil && torrentRootExistsOnDisk(rec.StoragePath) && selectedFilesComplete(liveTorrent, rec.SelectedFiles) {
+	if liveTorrent != nil && storage.TorrentRootExistsOnDisk(rec.StoragePath) && selectedFilesComplete(liveTorrent, rec.SelectedFiles) {
 		rec.State = "seeding"
 	}
 	err = m.store.UpsertP2PTorrent(ctx, *rec)
@@ -2218,43 +1687,6 @@ func (m *Manager) ResumeTorrent(ctx context.Context, infoHash string) error {
 		m.notifyMaintenance()
 	}
 	return err
-}
-
-// RemoveTorrent drops a torrent from the BitTorrent client and store. When deleteFiles is set,
-// the tracked files are deleted as long as they live inside TorrentDir, regardless of pin status.
-func (m *Manager) RemoveTorrent(ctx context.Context, infoHash string, deleteFiles bool) error {
-	hash := strings.ToLower(strings.TrimSpace(infoHash))
-	var liveName string
-	for _, t := range m.client.Torrents() {
-		if strings.EqualFold(t.InfoHash().HexString(), hash) {
-			liveName = t.Name()
-			t.Drop()
-			break
-		}
-	}
-	m.mu.Lock()
-	delete(m.samples, hash)
-	delete(m.readers, hash)
-	m.mu.Unlock()
-
-	rec, _ := m.store.GetP2PTorrent(ctx, hash)
-	if deleteFiles && rec != nil {
-		targetPath := rec.StoragePath
-		if (targetPath == "" || filepath.Clean(targetPath) == filepath.Clean(m.cfg.TorrentDir)) && liveName != "" {
-			targetPath = filepath.Join(m.cfg.TorrentDir, liveName)
-		}
-		if targetPath != "" {
-			// Guard against deleting anything outside the managed torrent directory.
-			cleanPath := filepath.Clean(targetPath)
-			cleanRoot := filepath.Clean(m.cfg.TorrentDir)
-			if cleanPath != cleanRoot && strings.HasPrefix(cleanPath, cleanRoot+string(filepath.Separator)) {
-				_ = os.RemoveAll(cleanPath)
-				_ = os.Remove(cleanPath + ".part")
-			}
-		}
-	}
-	m.invalidateUsageCache()
-	return m.store.DeleteP2PTorrent(ctx, hash)
 }
 
 func (m *Manager) snapshotForFiles(ctx context.Context, t *torrent.Torrent, files ...*torrent.File) TransferStatus {
@@ -2363,7 +1795,7 @@ func (m *Manager) snapshotForTorrentWithRecord(ctx context.Context, t *torrent.T
 		State:           state,
 		Source:          "p2p",
 		StoragePath:     storagePath,
-		Missing:         storageMissing(storagePath, state, rec != nil && rec.Pinned),
+		Missing:         storage.StorageMissing(storagePath, state, rec != nil && rec.Pinned),
 		SelectedFiles:   selected,
 		Progress:        prog,
 		BytesDone:       done,
@@ -2495,76 +1927,6 @@ func waitForFileComplete(ctx context.Context, f *torrent.File) error {
 			}
 		}
 	}
-}
-
-func openFromKnownPath(baseDir, storagePath string, fileIndex int, dirPrefix string, st *store.Store, ctx context.Context, hash string) (archive.PageArchive, bool) {
-	if !localKnownPathExists(baseDir, storagePath, fileIndex, dirPrefix, st, ctx, hash, false) {
-		return nil, false
-	}
-	resolvedStorage, ok := resolveContainedPath(baseDir, storagePath, false)
-	if !ok {
-		return nil, false
-	}
-	info, err := os.Stat(resolvedStorage)
-	if err != nil {
-		return nil, false
-	}
-	if !info.IsDir() {
-		arc, ok := openArchiveByExt(resolvedStorage)
-		return arc, ok
-	}
-	if dirPrefix != "" {
-		candidate, dirOK := localDirPath(baseDir, resolvedStorage, dirPrefix)
-		if !dirOK {
-			return nil, false
-		}
-		if arc, err := archive.OpenDir(candidate); err == nil {
-			return arc, true
-		}
-		return nil, false
-	}
-	if st == nil {
-		return nil, false
-	}
-	files, err := st.GetTorrentFiles(ctx, hash)
-	if err == nil && fileIndex >= 0 && fileIndex < len(files) {
-		if !catalog.IsSafeRelSubpath(files[fileIndex].Path) {
-			return nil, false
-		}
-		rootName := filepath.Base(filepath.Clean(resolvedStorage))
-		rel := stripRootPrefix(files[fileIndex].Path, rootName)
-		target, fileOK := resolveContainedPath(resolvedStorage, filepath.Join(resolvedStorage, filepath.FromSlash(rel)), false)
-		if fileOK {
-			if arc, ok := openArchiveByExt(target); ok {
-				return arc, true
-			}
-		}
-	}
-	if dirPrefix == "" && len(files) > 0 && fileIndex >= 0 {
-		return nil, false
-	}
-	if arc, err := archive.OpenDir(resolvedStorage); err == nil {
-		return arc, true
-	}
-	return nil, false
-}
-
-func openArchiveByExt(p string) (archive.PageArchive, bool) {
-	switch strings.ToLower(filepath.Ext(p)) {
-	case ".cbz", ".zip":
-		arc, err := archive.OpenLocalZIP(p)
-		return arc, err == nil
-	case ".cbr", ".rar":
-		arc, err := archive.OpenRAR(p)
-		return arc, err == nil
-	default:
-		return nil, false
-	}
-}
-
-func fileExists(p string) bool {
-	st, err := os.Stat(p)
-	return err == nil && !st.IsDir()
 }
 
 func lastAccessedOrZero(rec *store.P2PTorrentRecord) int64 {

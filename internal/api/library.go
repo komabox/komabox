@@ -11,8 +11,8 @@ import (
 	"time"
 
 	"github.com/komabox/komabox/internal/catalog"
-	"github.com/komabox/komabox/internal/p2p"
 	"github.com/komabox/komabox/internal/store"
+	"github.com/komabox/komabox/internal/transfer"
 )
 
 func normalizeLibraryKeys(raw []string) []string {
@@ -30,42 +30,28 @@ func normalizeLibraryKeys(raw []string) []string {
 }
 
 func (s *Server) buildLibraryEntries(ctx context.Context) ([]catalog.LibraryEntry, error) {
-	recs, err := s.store.ListP2PTorrents(ctx)
+	recs, err := s.store.ListP2PTorrentsWithMeta(ctx)
 	if err != nil {
 		return nil, err
 	}
-	statusByHash := map[string]p2p.TransferStatus{}
+	statusByHash := map[string]transfer.Status{}
 	if s.transfers != nil {
 		if statuses, err := s.transfers.ListStatus(ctx); err == nil {
 			for _, st := range statuses {
 				statusByHash[strings.ToLower(strings.TrimSpace(st.InfoHash))] = st
 			}
 		}
-	} else if s.p2p != nil {
-		if statuses, err := s.p2p.ListStatus(ctx); err == nil {
-			for _, st := range statuses {
-				statusByHash[strings.ToLower(strings.TrimSpace(st.InfoHash))] = st
-			}
-		}
 	}
 	entries := make([]catalog.LibraryEntry, 0, len(recs))
-	for _, rec := range recs {
+	for _, item := range recs {
+		rec := item.P2PTorrentRecord
 		hash := strings.ToLower(strings.TrimSpace(rec.InfoHash))
 		if hash == "" {
 			continue
 		}
-		tRec, err := s.store.GetTorrentByInfoHash(ctx, hash)
-		if err != nil {
-			return nil, err
-		}
-		title := ""
-		category := ""
-		var size int64
-		if tRec != nil {
-			title = tRec.Title
-			category = tRec.Category
-			size = tRec.Size
-		}
+		title := item.Title
+		category := item.Category
+		size := item.TotalSize
 		status, hasStatus := statusByHash[hash]
 		if title == "" && hasStatus && strings.TrimSpace(status.Name) != "" {
 			title = status.Name

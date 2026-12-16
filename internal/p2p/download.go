@@ -14,6 +14,7 @@ import (
 	"github.com/anacrolix/torrent"
 
 	"github.com/komabox/komabox/internal/nyaa"
+	"github.com/komabox/komabox/internal/storage"
 	"github.com/komabox/komabox/internal/store"
 )
 
@@ -43,7 +44,7 @@ func (m *Manager) StartP2PDownload(ctx context.Context, req P2PDownloadRequest) 
 	if m.store != nil {
 		prevRec, _ = m.store.GetP2PTorrent(ctx, hash)
 	}
-	needsVerify := prevRec != nil && (prevRec.Source == "debrid" || (prevRec.StoragePath != "" && torrentRootExistsOnDisk(prevRec.StoragePath)))
+	needsVerify := prevRec != nil && (prevRec.Source == "debrid" || (prevRec.StoragePath != "" && storage.TorrentRootExistsOnDisk(prevRec.StoragePath)))
 
 	t, err := m.addOrGetTorrent(ctx, hash, req.Magnet, req.RawMetainfo)
 	if err != nil {

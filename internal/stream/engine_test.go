@@ -28,6 +28,7 @@ import (
 	"github.com/komabox/komabox/internal/config"
 	"github.com/komabox/komabox/internal/debrid"
 	"github.com/komabox/komabox/internal/p2p"
+	"github.com/komabox/komabox/internal/storage"
 	"github.com/komabox/komabox/internal/store"
 )
 
@@ -362,7 +363,7 @@ func TestStreamEngineFallsBackToP2PWhenDebridArchiveIsUnreadable(t *testing.T) {
 		cdnURL: "https://cdn.example.test/bundle.zip",
 	}
 
-	p2pMgr, err := p2p.NewManager(cfg, st, p2p.Options{DisableNetwork: true})
+	p2pMgr, err := p2p.NewManager(cfg, st, storage.NewManager(cfg, st), p2p.Options{DisableNetwork: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -461,7 +462,7 @@ func TestStreamEngineDebridRangeAndP2PPlaceholder(t *testing.T) {
 
 	tb := debrid.NewTorBoxClient("https://api.example.test", "test-key", "komabox-test/0.1", httpClient)
 	debMgr := debrid.NewManager(tb, st)
-	p2pMgr, err := p2p.NewManager(cfg, st, p2p.Options{DisableNetwork: true})
+	p2pMgr, err := p2p.NewManager(cfg, st, storage.NewManager(cfg, st), p2p.Options{DisableNetwork: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -764,7 +765,7 @@ func newDebridRAREngine(t *testing.T, rarBytes []byte, hash string, httpClient *
 		cached: map[string]debrid.CachedTorrent{hash: {Hash: hash, Name: "Sample Series v01.rar"}},
 		cdnURL: "https://cdn.example.test/archive.rar",
 	}
-	p2pMgr, err := p2p.NewManager(cfg, st, p2p.Options{DisableNetwork: true})
+	p2pMgr, err := p2p.NewManager(cfg, st, storage.NewManager(cfg, st), p2p.Options{DisableNetwork: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1168,7 +1169,7 @@ func TestBatchTorrentLocalV1DoesNotTriggerP2PForDebridV2(t *testing.T) {
 	cfg.DataDir = tmp
 	cfg.TorrentDir = filepath.Join(tmp, "torrents")
 
-	p2pMgr, err := p2p.NewManager(cfg, st, p2p.Options{DisableNetwork: true})
+	p2pMgr, err := p2p.NewManager(cfg, st, storage.NewManager(cfg, st), p2p.Options{DisableNetwork: true})
 	if err != nil {
 		t.Fatalf("NewManager failed: %v", err)
 	}

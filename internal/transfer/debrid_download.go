@@ -21,6 +21,7 @@ import (
 	"github.com/komabox/komabox/internal/debrid"
 	"github.com/komabox/komabox/internal/nyaa"
 	"github.com/komabox/komabox/internal/p2p"
+	"github.com/komabox/komabox/internal/storage"
 	"github.com/komabox/komabox/internal/store"
 )
 
@@ -195,7 +196,7 @@ func (m *Manager) startDebridDownload(ctx context.Context, req debridDownloadPar
 	for _, idx := range targetIndices {
 		f := filesByIndex[idx]
 		dst, pathErr := resolveDebridDestPath(baseDir, storagePath, rootName, singleFile, f.Path)
-		if pathErr != nil || !fileMatchesSize(dst, f.Size) {
+		if pathErr != nil || !storage.FileMatchesSize(dst, f.Size) {
 			allAlreadyLocal = false
 			break
 		}
@@ -317,8 +318,8 @@ func (m *Manager) startDebridDownload(ctx context.Context, req debridDownloadPar
 }
 
 func (m *Manager) torrentDir() string {
-	if m.p2p != nil {
-		if dir := m.p2p.TorrentDir(); dir != "" {
+	if m.storage != nil {
+		if dir := m.storage.TorrentDir(); dir != "" {
 			return dir
 		}
 	}
@@ -330,8 +331,8 @@ func (m *Manager) torrentDir() string {
 }
 
 func (m *Manager) invalidateUsageCache() {
-	if m.p2p != nil {
-		m.p2p.InvalidateUsageCache()
+	if m.storage != nil {
+		m.storage.InvalidateUsageCache()
 	}
 }
 
@@ -367,7 +368,7 @@ func (m *Manager) runDebridDownloadJob(ctx context.Context, job *debridDownloadJ
 			continue
 		}
 
-		if fileMatchesSize(dst, f.Size) {
+		if storage.FileMatchesSize(dst, f.Size) {
 			job.mu.Lock()
 			job.completedSet[idx] = true
 			job.fileBytesDone[idx] = f.Size
@@ -637,13 +638,13 @@ func (j *debridDownloadJob) fileAvailability(fileIndex int, dirPrefix, rootName 
 	defer j.mu.Unlock()
 
 	if dirPrefix != "" {
-		normDir := stripRootPrefix(dirPrefix, rootName)
+		normDir := storage.StripRootPrefix(dirPrefix, rootName)
 		var matched int
 		var doneB, totalB int64
 		allDone := true
 		for idx, f := range j.filesByIndex {
-			rel := stripRootPrefix(f.Path, rootName)
-			if !nyaa.IsImagePath(rel) || !pathWithinDir(rel, normDir) {
+			rel := storage.StripRootPrefix(f.Path, rootName)
+			if !nyaa.IsImagePath(rel) || !storage.PathWithinDir(rel, normDir) {
 				continue
 			}
 			if !j.queuedSet[idx] && !j.completedSet[idx] {
@@ -746,11 +747,11 @@ func resolveTargetIndices(files []store.TorrentFileRecord, rootName string, expl
 		return out
 	}
 	if strings.TrimSpace(dirPrefix) != "" {
-		normDir := stripRootPrefix(dirPrefix, rootName)
+		normDir := storage.StripRootPrefix(dirPrefix, rootName)
 		var out []int
 		for _, f := range files {
-			rel := stripRootPrefix(f.Path, rootName)
-			if nyaa.IsImagePath(rel) && pathWithinDir(rel, normDir) {
+			rel := storage.StripRootPrefix(f.Path, rootName)
+			if nyaa.IsImagePath(rel) && storage.PathWithinDir(rel, normDir) {
 				out = append(out, f.FileIndex)
 			}
 		}
@@ -829,7 +830,7 @@ func isSingleFileLayout(files []store.TorrentFileRecord, rootName string) bool {
 	if !strings.Contains(p, "/") {
 		return true
 	}
-	return stripRootPrefix(p, rootName) == ""
+	return storage.StripRootPrefix(p, rootName) == ""
 }
 
 func resolveDebridDestPath(baseDir, storagePath, rootName string, singleFile bool, filePath string) (string, error) {
@@ -838,7 +839,7 @@ func resolveDebridDestPath(baseDir, storagePath, rootName string, singleFile boo
 	if singleFile {
 		dst = filepath.Clean(storagePath)
 	} else {
-		rel := stripRootPrefix(filePath, rootName)
+		rel := storage.StripRootPrefix(filePath, rootName)
 		if rel == "" {
 			rel = filepath.Base(filepath.FromSlash(filePath))
 		}
@@ -866,39 +867,4 @@ func sumExistingBytes(baseDir, storagePath, rootName string, singleFile bool, fi
 		}
 	}
 	return total
-}
-
-func stripRootPrefix(rel, rootName string) string {
-	rel = strings.Trim(filepath.ToSlash(rel), "/")
-	rootName = strings.Trim(filepath.ToSlash(rootName), "/")
-	if rootName == "" || rootName == "." {
-		return rel
-	}
-	if rel == rootName {
-		return ""
-	}
-	if strings.HasPrefix(rel, rootName+"/") {
-		return strings.TrimPrefix(rel, rootName+"/")
-	}
-	return rel
-}
-
-func pathWithinDir(rel, dirPrefix string) bool {
-	prefix := strings.Trim(filepath.ToSlash(dirPrefix), "/")
-	if prefix == "" || prefix == "." {
-		return true
-	}
-	rel = strings.Trim(filepath.ToSlash(rel), "/")
-	return rel == prefix || strings.HasPrefix(rel, prefix+"/")
-}
-
-func fileMatchesSize(p string, expected int64) bool {
-	st, err := os.Stat(p)
-	if err != nil || st.IsDir() {
-		return false
-	}
-	if expected <= 0 {
-		return st.Size() > 0
-	}
-	return st.Size() == expected
 }

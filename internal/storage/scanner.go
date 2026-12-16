@@ -1,7 +1,7 @@
 // Copyright 2026 The Komabox Authors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-package p2p
+package storage
 
 import (
 	"context"
@@ -35,8 +35,8 @@ func (m *Manager) PruneMissing(ctx context.Context) (int, error) {
 	}
 	pruned := 0
 	for _, r := range recs {
-		if m.shouldPruneMissingRecord(ctx, &r) {
-			m.pruneMissingTorrent(ctx, r.InfoHash, &r)
+		if m.ShouldPruneMissingRecord(ctx, &r) {
+			m.PruneMissingRecord(ctx, r.InfoHash, &r)
 			pruned++
 		}
 	}
@@ -44,10 +44,10 @@ func (m *Manager) PruneMissing(ctx context.Context) (int, error) {
 }
 
 // ScanStorage scans TorrentDir for external .torrent files and folders/archives,
-// adopting new entries (and verifying existing data) while pruning deleted entries.
+// adopting new entries (and verifying existing data when a controller is wired) while pruning deleted entries.
 func (m *Manager) ScanStorage(ctx context.Context) (ScanResult, error) {
 	var res ScanResult
-	root := strings.TrimSpace(m.torrentDir())
+	root := strings.TrimSpace(m.TorrentDir())
 	if root == "" {
 		return res, nil
 	}
@@ -78,6 +78,7 @@ func (m *Manager) ScanStorage(ctx context.Context) (ScanResult, error) {
 	}
 
 	now := time.Now().UTC().Unix()
+	ctrl := m.controller()
 
 	// First pass: adopt external .torrent files in TorrentDir so Komabox verifies, seeds, and tracks exact infohashes.
 	for _, ent := range entries {
@@ -98,7 +99,7 @@ func (m *Manager) ScanStorage(ctx context.Context) (ScanResult, error) {
 			if tRec, _ := m.store.GetTorrentByInfoHash(ctx, mi.InfoHash); tRec != nil && tRec.PublishedAt <= 0 {
 				var pubAt int64
 				if mi.Name != "" {
-					if payloadPath, ok := resolveContainedPath(root, filepath.Join(root, mi.Name), false); ok {
+					if payloadPath, ok := ResolveContainedPath(root, filepath.Join(root, mi.Name), false); ok {
 						if pInfo, statErr := os.Stat(payloadPath); statErr == nil {
 							pubAt = pInfo.ModTime().Unix()
 						}
@@ -125,7 +126,7 @@ func (m *Manager) ScanStorage(ctx context.Context) (ScanResult, error) {
 		var payloadPath string
 		var payloadContained bool
 		if mi.Name != "" {
-			payloadPath, payloadContained = resolveContainedPath(root, filepath.Join(root, mi.Name), false)
+			payloadPath, payloadContained = ResolveContainedPath(root, filepath.Join(root, mi.Name), false)
 		}
 		var pubAt int64
 		if existing, _ := m.store.GetTorrentByInfoHash(ctx, mi.InfoHash); existing == nil || existing.PublishedAt <= 0 {
@@ -167,7 +168,7 @@ func (m *Manager) ScanStorage(ctx context.Context) (ScanResult, error) {
 		}
 
 		// Attach to BitTorrent client for verification & seeding if its payload exists under root.
-		if payloadContained && torrentRootExistsOnDisk(payloadPath) {
+		if payloadContained && TorrentRootExistsOnDisk(payloadPath) {
 			allIndices := make([]int, len(mi.Files))
 			for i := range mi.Files {
 				allIndices[i] = i
@@ -183,11 +184,8 @@ func (m *Manager) ScanStorage(ctx context.Context) (ScanResult, error) {
 				LastAccessed:  now,
 			}
 			_ = m.store.UpsertP2PTorrent(ctx, rec)
-			if t, addErr := m.addOrGetTorrent(ctx, mi.InfoHash, "", raw); addErr == nil && t != nil {
-				select {
-				case <-t.GotInfo():
-					_ = t.VerifyDataContext(ctx)
-					bytesDone := t.BytesCompleted()
+			if ctrl != nil {
+				if bytesDone, ok := ctrl.VerifyAdoptedTorrent(ctx, mi.InfoHash, raw); ok {
 					state := "downloading"
 					completedAt := int64(0)
 					if mi.TotalSize > 0 && bytesDone >= mi.TotalSize {
@@ -198,7 +196,6 @@ func (m *Manager) ScanStorage(ctx context.Context) (ScanResult, error) {
 					rec.BytesDone = bytesDone
 					rec.CompletedAt = completedAt
 					_ = m.store.UpsertP2PTorrent(ctx, rec)
-				default:
 				}
 			}
 			trackedHashes[mi.InfoHash] = rec
@@ -286,7 +283,7 @@ func (m *Manager) ScanStorage(ctx context.Context) (ScanResult, error) {
 		}
 
 		// No Nyaa record matched yet: adopt as a local external entry keyed deterministically by path.
-		syntheticHash := syntheticInfoHash(fullPath)
+		syntheticHash := SyntheticInfoHash(fullPath)
 		if cur, _ := m.store.GetP2PTorrent(ctx, syntheticHash); cur != nil {
 			if tRec, _ := m.store.GetTorrentByInfoHash(ctx, syntheticHash); tRec != nil && tRec.PublishedAt <= 0 && modTime > 0 {
 				tRec.PublishedAt = modTime
@@ -323,9 +320,9 @@ func (m *Manager) ScanStorage(ctx context.Context) (ScanResult, error) {
 		res.AdoptedEntries++
 	}
 
-	m.invalidateUsageCache()
-	if res.AdoptedEntries > 0 {
-		m.notifyMaintenance()
+	m.InvalidateUsageCache()
+	if res.AdoptedEntries > 0 && ctrl != nil {
+		ctrl.NotifyMaintenance()
 	}
 	return res, nil
 }
@@ -344,7 +341,8 @@ func matchExistingTorrent(entryName string, byNorm map[string]store.TorrentRecor
 	return store.TorrentRecord{}, false
 }
 
-func syntheticInfoHash(fullPath string) string {
+// SyntheticInfoHash computes the deterministic 40-char hex hash used for adopted local entries.
+func SyntheticInfoHash(fullPath string) string {
 	sum := sha1.Sum([]byte("komabox-external:" + filepath.Clean(fullPath)))
 	return hex.EncodeToString(sum[:])
 }

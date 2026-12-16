@@ -22,13 +22,13 @@ import (
 	"github.com/komabox/komabox/internal/debrid"
 	"github.com/komabox/komabox/internal/logging"
 	"github.com/komabox/komabox/internal/nyaa"
-	"github.com/komabox/komabox/internal/p2p"
+	"github.com/komabox/komabox/internal/storage"
 	"github.com/komabox/komabox/internal/store"
 	"github.com/komabox/komabox/internal/transfer"
 )
 
 type downloadView struct {
-	p2p.TransferStatus
+	transfer.Status
 	SeriesID      string                    `json:"seriesId,omitempty"`
 	SelectedFiles []int                     `json:"selectedFiles"`
 	Files         []store.TorrentFileRecord `json:"files,omitempty"`
@@ -46,11 +46,18 @@ func (s *Server) handleAdminOverview(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	usage := p2p.StorageUsage{}
-	if s.p2p != nil {
-		if measured, usageErr := s.p2p.StorageUsage(r.Context()); usageErr == nil {
-			usage = measured
+	type overviewStorageUsage struct {
+		storage.StorageUsage
+		DebridBytes int64 `json:"debridBytes"`
+	}
+	usage := overviewStorageUsage{}
+	if s.storage != nil {
+		if measured, usageErr := s.storage.StorageUsage(r.Context()); usageErr == nil {
+			usage.StorageUsage = measured
 		}
+	}
+	if s.stream != nil {
+		usage.DebridBytes = s.stream.DebridCacheBytes()
 	}
 	baseURL := s.resolveBaseURL(r)
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -132,10 +139,10 @@ func (s *Server) handleAdminDownloads(w http.ResponseWriter, r *http.Request) {
 					seriesID = s.catalog.ResolveSeriesForTorrent(ctx, st.InfoHash, st.Name)
 				}
 				views = append(views, downloadView{
-					TransferStatus: st,
-					SeriesID:       seriesID,
-					SelectedFiles:  st.SelectedFiles,
-					Files:          files,
+					Status:        st,
+					SeriesID:      seriesID,
+					SelectedFiles: st.SelectedFiles,
+					Files:         files,
 				})
 			}
 			p2pViews = views
@@ -296,8 +303,8 @@ func (s *Server) handleAdminResume(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleAdminPin(w http.ResponseWriter, r *http.Request) {
-	if s.p2p == nil {
-		writeError(w, http.StatusServiceUnavailable, "p2p engine unavailable")
+	if s.storage == nil {
+		writeError(w, http.StatusServiceUnavailable, "storage manager unavailable")
 		return
 	}
 	var body struct {
@@ -307,14 +314,14 @@ func (s *Server) handleAdminPin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid json body")
 		return
 	}
-	if err := s.p2p.SetPinned(r.Context(), r.PathValue("infoHash"), body.Pinned); err != nil {
+	if err := s.storage.SetPinned(r.Context(), r.PathValue("infoHash"), body.Pinned); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	if !body.Pinned {
 		bg := context.WithoutCancel(r.Context())
 		go func() {
-			if err := s.p2p.EnforceStorageLimit(bg); err != nil {
+			if err := s.storage.EnforceStorageLimit(bg); err != nil {
 				adminLogger.WarnContext(bg, "failed to enforce storage limit after unpin", "err", err)
 			}
 		}()
@@ -381,11 +388,11 @@ func (s *Server) handleAdminRemoveDebrid(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *Server) handleAdminStorageScan(w http.ResponseWriter, r *http.Request) {
-	if s.p2p == nil {
-		writeError(w, http.StatusServiceUnavailable, "p2p engine unavailable")
+	if s.storage == nil {
+		writeError(w, http.StatusServiceUnavailable, "storage manager unavailable")
 		return
 	}
-	res, err := s.p2p.ScanStorage(r.Context())
+	res, err := s.storage.ScanStorage(r.Context())
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -395,11 +402,11 @@ func (s *Server) handleAdminStorageScan(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *Server) handleAdminStorageAnalyze(w http.ResponseWriter, r *http.Request) {
-	if s.p2p == nil {
-		writeError(w, http.StatusServiceUnavailable, "p2p engine unavailable")
+	if s.storage == nil {
+		writeError(w, http.StatusServiceUnavailable, "storage manager unavailable")
 		return
 	}
-	analysis, err := s.p2p.AnalyzeStorage(r.Context())
+	analysis, err := s.storage.AnalyzeStorage(r.Context())
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -417,8 +424,8 @@ func (s *Server) handleAdminStorageAnalyze(w http.ResponseWriter, r *http.Reques
 }
 
 func (s *Server) handleAdminStorageCleanup(w http.ResponseWriter, r *http.Request) {
-	if s.p2p == nil {
-		writeError(w, http.StatusServiceUnavailable, "p2p engine unavailable")
+	if s.storage == nil {
+		writeError(w, http.StatusServiceUnavailable, "storage manager unavailable")
 		return
 	}
 	var body struct {
@@ -433,10 +440,10 @@ func (s *Server) handleAdminStorageCleanup(w http.ResponseWriter, r *http.Reques
 	}
 	single := strings.TrimSpace(body.InfoHash) != "" && body.FileIndex != nil
 	allowedKinds := map[string]bool{
-		p2p.StorageIssueIncomplete:   true,
-		p2p.StorageIssueUnreadable:   true,
-		p2p.StorageIssueMissing:      true,
-		p2p.StorageIssueSizeMismatch: true,
+		storage.StorageIssueIncomplete:   true,
+		storage.StorageIssueUnreadable:   true,
+		storage.StorageIssueMissing:      true,
+		storage.StorageIssueSizeMismatch: true,
 	}
 	selectedKinds := make(map[string]bool, len(body.Kinds))
 	if !single {
@@ -457,12 +464,12 @@ func (s *Server) handleAdminStorageCleanup(w http.ResponseWriter, r *http.Reques
 		}
 	}
 
-	analysis, err := s.p2p.AnalyzeStorage(r.Context())
+	analysis, err := s.storage.AnalyzeStorage(r.Context())
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	var targets []p2p.StorageIssue
+	var targets []storage.StorageIssue
 	for _, issue := range analysis.Issues {
 		if single {
 			if strings.EqualFold(issue.InfoHash, body.InfoHash) && issue.FileIndex == *body.FileIndex {
@@ -474,7 +481,7 @@ func (s *Server) handleAdminStorageCleanup(w http.ResponseWriter, r *http.Reques
 			targets = append(targets, issue)
 		}
 	}
-	result, err := s.p2p.CleanupStorageIssues(r.Context(), targets, body.IncludeProtected)
+	result, err := s.storage.CleanupStorageIssues(r.Context(), targets, body.IncludeProtected)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -512,8 +519,8 @@ func (s *Server) handleAdminCachePurge(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if scope == "p2p_cache" || scope == "all" {
-		if s.p2p != nil {
-			if _, err := s.p2p.PurgeCacheTorrents(r.Context()); err != nil {
+		if s.storage != nil {
+			if _, err := s.storage.PurgeCacheTorrents(r.Context()); err != nil {
 				writeError(w, http.StatusInternalServerError, err.Error())
 				return
 			}
@@ -523,8 +530,8 @@ func (s *Server) handleAdminCachePurge(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if (scope == "debrid" || scope == "all") && s.p2p != nil {
-		if err := s.p2p.PurgeDebridCache(); err != nil {
+	if (scope == "debrid" || scope == "all") && s.stream != nil {
+		if err := s.stream.PurgeDebridCache(); err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
@@ -857,22 +864,26 @@ func (s *Server) handleAdminUpdateSettings(w http.ResponseWriter, r *http.Reques
 	}
 	if s.transfers != nil {
 		s.transfers.UpdateConfig(updatedCfg)
-	} else if s.p2p != nil {
-		s.p2p.UpdateConfig(updatedCfg)
-	}
-	if s.p2p != nil {
-		bg := context.WithoutCancel(ctx)
-		go func() {
-			if err := s.p2p.EnforceStorageLimit(bg); err != nil {
-				adminLogger.WarnContext(bg, "failed to enforce storage limit after settings update", "err", err)
-			}
-			if err := s.p2p.EnforceDebridCacheLimit(bg); err != nil {
-				adminLogger.WarnContext(bg, "failed to enforce debrid cache limit after settings update", "err", err)
-			}
-		}()
+	} else if s.storage != nil {
+		s.storage.UpdateConfig(updatedCfg)
 	}
 	if s.stream != nil {
 		s.stream.UpdateConfig(updatedCfg)
+	}
+	if s.storage != nil || s.stream != nil {
+		bg := context.WithoutCancel(ctx)
+		go func() {
+			if s.storage != nil {
+				if err := s.storage.EnforceStorageLimit(bg); err != nil {
+					adminLogger.WarnContext(bg, "failed to enforce storage limit after settings update", "err", err)
+				}
+			}
+			if s.stream != nil {
+				if err := s.stream.EnforceDebridCacheLimit(bg); err != nil {
+					adminLogger.WarnContext(bg, "failed to enforce debrid cache limit after settings update", "err", err)
+				}
+			}
+		}()
 	}
 
 	adminLogger.InfoContext(ctx, "admin updated runtime settings",

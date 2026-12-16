@@ -19,6 +19,7 @@ import (
 	"github.com/komabox/komabox/internal/config"
 	"github.com/komabox/komabox/internal/debrid"
 	"github.com/komabox/komabox/internal/p2p"
+	"github.com/komabox/komabox/internal/storage"
 	"github.com/komabox/komabox/internal/store"
 	"github.com/komabox/komabox/internal/transfer"
 )
@@ -96,7 +97,8 @@ func TestAdminStartDownloadFollowsServerPolicy(t *testing.T) {
 	cfg.DataDir = filepath.Join(tmp, "data")
 	cfg.DefaultUncachedPolicy = config.UncachedPolicyP2P
 
-	p2pMgr, err := p2p.NewManager(cfg, st, p2p.Options{DisableNetwork: true})
+	storageMgr := storage.NewManager(cfg, st)
+	p2pMgr, err := p2p.NewManager(cfg, st, storageMgr, p2p.Options{DisableNetwork: true})
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}
@@ -141,12 +143,13 @@ func TestAdminStartDownloadFollowsServerPolicy(t *testing.T) {
 	}
 
 	cfg.AdminKey = testAdminKey
-	transferMgr := transfer.NewManager(cfg, st, debMgr, p2pMgr, nil, httpClient)
+	transferMgr := transfer.NewManager(cfg, st, storageMgr, debMgr, p2pMgr, nil, httpClient)
+	storageMgr.SetController(transferMgr)
 	defer transferMgr.Close()
 	router := withTestAdmin(NewRouterWithDeps(Dependencies{
 		Config:     cfg,
 		Store:      st,
-		P2P:        p2pMgr,
+		Storage:    storageMgr,
 		Transfers:  transferMgr,
 		Debrid:     debMgr,
 		HTTPClient: httpClient,
@@ -212,12 +215,12 @@ func TestAdminStartDownloadFollowsServerPolicy(t *testing.T) {
 	// 3. Uncached on Debrid with policy=hide -> rejected with 400.
 	cfgHide := cfg
 	cfgHide.DefaultUncachedPolicy = config.UncachedPolicyHide
-	transferHide := transfer.NewManager(cfgHide, st, debMgr, p2pMgr, nil, httpClient)
+	transferHide := transfer.NewManager(cfgHide, st, storageMgr, debMgr, p2pMgr, nil, httpClient)
 	defer transferHide.Close()
 	routerHide := withTestAdmin(NewRouterWithDeps(Dependencies{
 		Config:     cfgHide,
 		Store:      st,
-		P2P:        p2pMgr,
+		Storage:    storageMgr,
 		Transfers:  transferHide,
 		Debrid:     debMgr,
 		HTTPClient: httpClient,

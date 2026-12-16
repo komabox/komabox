@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/komabox/komabox/internal/config"
+	"github.com/komabox/komabox/internal/storage"
 	"github.com/komabox/komabox/internal/store"
 )
 
@@ -24,7 +25,7 @@ func TestStartP2PDownloadPinsAndPersists(t *testing.T) {
 	cfg.TorrentDir = filepath.Join(tmp, "torrents")
 	cfg.DataDir = filepath.Join(tmp, "data")
 
-	mgr, err := NewManager(cfg, st, Options{DisableNetwork: true})
+	mgr, err := NewManager(cfg, st, storage.NewManager(cfg, st), Options{DisableNetwork: true})
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}

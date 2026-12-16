@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
 	"path"
 	"path/filepath"
 	"strings"
@@ -78,6 +77,10 @@ type Engine struct {
 
 	downloadsMu  sync.Mutex
 	rarDownloads map[string]*rarCacheDownload
+
+	rarUsageMu    sync.Mutex
+	rarUsageBytes int64
+	rarUsageAt    time.Time
 }
 
 type rarCacheDownload struct {
@@ -531,89 +534,6 @@ func (e *Engine) resolveArchive(ctx context.Context, releaseToken, uncachedOverr
 	}
 	logger.WarnContext(ctx, "p2p stream resolution failed", "title", displayTitle, "infoHash", payload.InfoHash, "fileIndex", payload.FileIndex, "err", err)
 	return resolvedArchive{}, err
-}
-
-// startDebridRARDownload starts (or joins) a background RAR/CBR cache download.
-// A nil progress result means the archive is already cached on disk.
-func (e *Engine) startDebridRARDownload(providerName, infoHash, dst, cdnURL string, maxBytes int64) (*rarDownloadProgress, error) {
-	now := time.Now()
-	e.downloadsMu.Lock()
-	if _, err := os.Stat(dst); err == nil {
-		e.downloadsMu.Unlock()
-		return nil, nil
-	}
-	if existing := e.rarDownloads[dst]; existing != nil {
-		if !existing.finished {
-			snap := rarProgressSnapshot(existing)
-			e.downloadsMu.Unlock()
-			return snap, nil
-		}
-		if existing.err != nil && now.Sub(existing.finishedAt) < rarDownloadRetryDelay {
-			err := existing.err
-			e.downloadsMu.Unlock()
-			return nil, rarCacheError{err: err}
-		}
-		delete(e.rarDownloads, dst)
-	}
-	if e.rarDownloads == nil {
-		e.rarDownloads = make(map[string]*rarCacheDownload)
-	}
-	entry := &rarCacheDownload{
-		lastProgressAt: now,
-		total:          -1,
-	}
-	e.rarDownloads[dst] = entry
-	snap := rarProgressSnapshot(entry)
-	e.downloadsMu.Unlock()
-
-	go e.runRARDownload(providerName, infoHash, dst, cdnURL, maxBytes, entry)
-	return snap, nil
-}
-
-func (e *Engine) runRARDownload(providerName, infoHash, dst, cdnURL string, maxBytes int64, entry *rarCacheDownload) {
-	err := archive.DownloadToFileWithLimitProgress(context.Background(), e.downloadHTTP, cdnURL, dst, maxBytes, func(written, total int64) {
-		e.updateRARProgress(entry, written, total)
-	})
-	if err == nil && e.p2p != nil {
-		e.p2p.NotifyDebridCacheWrite()
-	}
-
-	e.downloadsMu.Lock()
-	entry.finished = true
-	entry.finishedAt = time.Now()
-	entry.err = err
-	if err == nil {
-		delete(e.rarDownloads, dst)
-	}
-	e.downloadsMu.Unlock()
-
-	if err != nil {
-		logger.Warn("debrid rar cache download failed", "infoHash", infoHash, "provider", providerName, "err", err)
-	}
-}
-
-func (e *Engine) updateRARProgress(entry *rarCacheDownload, written, total int64) {
-	now := time.Now()
-	e.downloadsMu.Lock()
-	entry.written = written
-	entry.total = total
-	if elapsed := now.Sub(entry.lastProgressAt); elapsed >= rarProgressMinInterval {
-		delta := written - entry.lastProgressBytes
-		if delta >= 0 {
-			entry.speedBps = int64(float64(delta) / elapsed.Seconds())
-		}
-		entry.lastProgressAt = now
-		entry.lastProgressBytes = written
-	}
-	e.downloadsMu.Unlock()
-}
-
-func rarProgressSnapshot(entry *rarCacheDownload) *rarDownloadProgress {
-	progress := 0.0
-	if entry.total > 0 {
-		progress = min(0.99, float64(entry.written)/float64(entry.total))
-	}
-	return &rarDownloadProgress{Progress: progress, SpeedBps: entry.speedBps}
 }
 
 func (e *Engine) openDebridURL(providerName, infoHash, filePath, cdnURL string) (archive.PageArchive, *rarDownloadProgress, error) {

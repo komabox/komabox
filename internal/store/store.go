@@ -84,6 +84,14 @@ type P2PTorrentRecord struct {
 	CompletedAt   int64  `json:"completedAt"`
 }
 
+// P2PTorrentWithMeta pairs a tracked local torrent row with its joined catalog metadata.
+type P2PTorrentWithMeta struct {
+	P2PTorrentRecord
+	Title     string
+	Category  string
+	TotalSize int64
+}
+
 // MetadataRecord stores cached canonical AniList manga metadata.
 type MetadataRecord struct {
 	AniListID   int      `json:"anilistId"`
@@ -1270,6 +1278,48 @@ SELECT info_hash, state, source, provider, storage_path, external, selected_file
 FROM p2p_torrents
 ORDER BY last_accessed_at DESC
 `)
+}
+
+// ListP2PTorrentsWithMeta returns all tracked local torrents joined with torrent title, category,
+// and total size in a single query (avoiding per-row GetTorrentByInfoHash lookups).
+func (s *Store) ListP2PTorrentsWithMeta(ctx context.Context) ([]P2PTorrentWithMeta, error) {
+	rows, err := s.db.QueryContext(ctx, `
+SELECT p.info_hash, p.state, p.source, p.provider, p.storage_path, p.external, p.selected_files_json,
+       p.bytes_done, p.bytes_uploaded, p.pinned, p.added_at, p.last_accessed_at, p.completed_at,
+       COALESCE(t.title, ''), COALESCE(t.category, ''), COALESCE(t.size, 0)
+FROM p2p_torrents p
+LEFT JOIN torrents t ON t.info_hash = p.info_hash
+ORDER BY p.last_accessed_at DESC
+`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []P2PTorrentWithMeta
+	for rows.Next() {
+		var (
+			item         P2PTorrentWithMeta
+			externalInt  int
+			pinnedInt    int
+			selectedJSON string
+		)
+		if err := rows.Scan(
+			&item.InfoHash, &item.State, &item.Source, &item.Provider, &item.StoragePath,
+			&externalInt, &selectedJSON, &item.BytesDone, &item.BytesUploaded, &pinnedInt,
+			&item.AddedAt, &item.LastAccessed, &item.CompletedAt,
+			&item.Title, &item.Category, &item.TotalSize,
+		); err != nil {
+			return nil, err
+		}
+		item.External = externalInt != 0
+		item.Pinned = pinnedInt != 0
+		if selectedJSON != "" {
+			_ = json.Unmarshal([]byte(selectedJSON), &item.SelectedFiles)
+		}
+		out = append(out, item)
+	}
+	return out, rows.Err()
 }
 
 // ListEvictableTorrents returns unpinned torrents ordered oldest-accessed first for LRU eviction.

@@ -21,6 +21,7 @@ import (
 	"github.com/komabox/komabox/internal/logging"
 	"github.com/komabox/komabox/internal/nyaa"
 	"github.com/komabox/komabox/internal/p2p"
+	"github.com/komabox/komabox/internal/storage"
 	"github.com/komabox/komabox/internal/store"
 )
 
@@ -49,6 +50,7 @@ type Manager struct {
 	cfg   config.Config
 
 	store        *store.Store
+	storage      *storage.Manager
 	debrid       *debrid.Manager
 	p2p          *p2p.Manager
 	nyaa         *nyaa.Client
@@ -63,11 +65,15 @@ type Manager struct {
 func NewManager(
 	cfg config.Config,
 	st *store.Store,
+	storageMgr *storage.Manager,
 	deb *debrid.Manager,
 	p2pMgr *p2p.Manager,
 	nyaaClient *nyaa.Client,
 	httpClient *http.Client,
 ) *Manager {
+	if storageMgr == nil {
+		storageMgr = storage.NewManager(cfg, st)
+	}
 	downloadHTTP := &http.Client{Timeout: 0}
 	if httpClient != nil {
 		// Full file downloads must not inherit short API request timeouts.
@@ -80,6 +86,7 @@ func NewManager(
 	return &Manager{
 		cfg:          cfg,
 		store:        st,
+		storage:      storageMgr,
 		debrid:       deb,
 		p2p:          p2pMgr,
 		nyaa:         nyaaClient,
@@ -89,7 +96,7 @@ func NewManager(
 	}
 }
 
-// UpdateConfig refreshes the transfer manager's runtime config and propagates it to P2P.
+// UpdateConfig refreshes the transfer manager's runtime config and propagates it to storage and P2P.
 func (m *Manager) UpdateConfig(cfg config.Config) {
 	if m == nil {
 		return
@@ -97,6 +104,9 @@ func (m *Manager) UpdateConfig(cfg config.Config) {
 	m.cfgMu.Lock()
 	m.cfg = cfg
 	m.cfgMu.Unlock()
+	if m.storage != nil {
+		m.storage.UpdateConfig(cfg)
+	}
 	if m.p2p != nil {
 		m.p2p.UpdateConfig(cfg)
 	}
@@ -308,12 +318,16 @@ func (m *Manager) Pause(ctx context.Context, infoHash string) error {
 // Remove stops any active Debrid HTTPS download or P2P swarm handle and deletes the tracked record
 // (and files inside TorrentDir when deleteFiles is true).
 func (m *Manager) Remove(ctx context.Context, infoHash string, deleteFiles bool) error {
-	if m == nil || m.p2p == nil {
-		return errors.New("p2p engine unavailable")
+	if m == nil || m.storage == nil {
+		return errors.New("storage manager unavailable")
 	}
 	hash := strings.ToLower(strings.TrimSpace(infoHash))
-	m.cancelDebridJobAndWait(hash, false, true)
-	return m.p2p.RemoveTorrent(ctx, hash, deleteFiles)
+	var liveName string
+	if m.p2p != nil {
+		liveName = m.p2p.LiveTorrentName(hash)
+	}
+	m.StopTransfer(hash)
+	return m.storage.RemoveTorrentWithFallbackName(ctx, hash, deleteFiles, liveName)
 }
 
 // StopDebridJob cancels and waits for any active Debrid HTTPS download for infoHash.
@@ -343,6 +357,38 @@ func (m *Manager) HasActiveReaders(infoHash string) bool {
 		return false
 	}
 	return m.p2p.HasActiveReaders(infoHash)
+}
+
+// LiveFileProgress implements storage.TransferController for P2P swarm piece completion inspection.
+func (m *Manager) LiveFileProgress(infoHash string, fileIndex int) (int64, int64, bool) {
+	if m == nil || m.p2p == nil {
+		return 0, 0, false
+	}
+	return m.p2p.LiveFileProgress(infoHash, fileIndex)
+}
+
+// SyncSelectedFiles implements storage.TransferController to align live P2P priorities after cleanup.
+func (m *Manager) SyncSelectedFiles(infoHash string, selectedFiles []int) {
+	if m == nil || m.p2p == nil {
+		return
+	}
+	m.p2p.SyncSelectedFiles(infoHash, selectedFiles)
+}
+
+// VerifyAdoptedTorrent implements storage.TransferController to verify adopted .torrent payloads.
+func (m *Manager) VerifyAdoptedTorrent(ctx context.Context, infoHash string, rawMetainfo []byte) (int64, bool) {
+	if m == nil || m.p2p == nil {
+		return 0, false
+	}
+	return m.p2p.VerifyAdoptedTorrent(ctx, infoHash, rawMetainfo)
+}
+
+// NotifyMaintenance implements storage.TransferController to wake the P2P maintenance loop.
+func (m *Manager) NotifyMaintenance() {
+	if m == nil || m.p2p == nil {
+		return
+	}
+	m.p2p.NotifyMaintenance()
 }
 
 // ListStatus returns TransferStatus for all tracked torrents, overlaying live Debrid HTTPS job progress.

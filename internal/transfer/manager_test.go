@@ -19,6 +19,7 @@ import (
 	"github.com/komabox/komabox/internal/config"
 	"github.com/komabox/komabox/internal/debrid"
 	"github.com/komabox/komabox/internal/p2p"
+	"github.com/komabox/komabox/internal/storage"
 	"github.com/komabox/komabox/internal/store"
 )
 
@@ -105,7 +106,8 @@ func TestStartDebridDownloadSingleAndAdditiveFiles(t *testing.T) {
 	cfg.DataDir = filepath.Join(tmp, "data")
 	cfg.DefaultUncachedPolicy = config.UncachedPolicyP2P
 
-	p2pMgr, err := p2p.NewManager(cfg, st, p2p.Options{DisableNetwork: true})
+	storageMgr := storage.NewManager(cfg, st)
+	p2pMgr, err := p2p.NewManager(cfg, st, storageMgr, p2p.Options{DisableNetwork: true})
 	if err != nil {
 		t.Fatalf("NewManager: %v", err)
 	}
@@ -169,7 +171,8 @@ func TestStartDebridDownloadSingleAndAdditiveFiles(t *testing.T) {
 	}
 	debMgr := debrid.NewManager(debClient, st)
 
-	mgr := NewManager(cfg, st, debMgr, p2pMgr, nil, httpClient)
+	mgr := NewManager(cfg, st, storageMgr, debMgr, p2pMgr, nil, httpClient)
+	storageMgr.SetController(mgr)
 	defer mgr.Close()
 
 	// 1. Download only file 0.
@@ -261,7 +264,8 @@ func TestTransferWriterExclusivityAndPolicyRouting(t *testing.T) {
 	cfg.DataDir = filepath.Join(tmp, "data")
 	cfg.DefaultUncachedPolicy = config.UncachedPolicyP2P
 
-	p2pMgr, err := p2p.NewManager(cfg, st, p2p.Options{DisableNetwork: true})
+	storageMgr := storage.NewManager(cfg, st)
+	p2pMgr, err := p2p.NewManager(cfg, st, storageMgr, p2p.Options{DisableNetwork: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -305,7 +309,8 @@ func TestTransferWriterExclusivityAndPolicyRouting(t *testing.T) {
 	}
 	debMgr := debrid.NewManager(debClient, st)
 
-	mgr := NewManager(cfg, st, debMgr, p2pMgr, nil, httpClient)
+	mgr := NewManager(cfg, st, storageMgr, debMgr, p2pMgr, nil, httpClient)
+	storageMgr.SetController(mgr)
 	defer mgr.Close()
 
 	source, _, err := mgr.Start(ctx, StartRequest{InfoHash: hash, FileIndices: []int{0}, Pinned: true})

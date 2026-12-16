@@ -23,7 +23,7 @@ import (
 	"github.com/komabox/komabox/internal/logging"
 	"github.com/komabox/komabox/internal/metadata"
 	"github.com/komabox/komabox/internal/nyaa"
-	"github.com/komabox/komabox/internal/p2p"
+	"github.com/komabox/komabox/internal/storage"
 	"github.com/komabox/komabox/internal/store"
 	"github.com/komabox/komabox/internal/stream"
 	"github.com/komabox/komabox/internal/transfer"
@@ -49,7 +49,7 @@ type Dependencies struct {
 	Nyaa       *nyaa.Client
 	Metadata   metadata.MetadataEnricher
 	Debrid     *debrid.Manager
-	P2P        *p2p.Manager
+	Storage    *storage.Manager
 	Transfers  *transfer.Manager
 	Logs       *logging.Manager
 	HTTPClient *http.Client
@@ -66,7 +66,7 @@ type Server struct {
 	nyaa      *nyaa.Client
 	metadata  metadata.MetadataEnricher
 	debrid    *debrid.Manager
-	p2p       *p2p.Manager
+	storage   *storage.Manager
 	transfers *transfer.Manager
 	logs      *logging.Manager
 	http      *http.Client
@@ -96,7 +96,7 @@ func NewRouterWithDeps(deps Dependencies) http.Handler {
 		nyaa:      deps.Nyaa,
 		metadata:  deps.Metadata,
 		debrid:    deps.Debrid,
-		p2p:       deps.P2P,
+		storage:   deps.Storage,
 		transfers: deps.Transfers,
 		logs:      deps.Logs,
 		http:      deps.HTTPClient,

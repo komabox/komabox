@@ -24,6 +24,7 @@ import (
 	"github.com/komabox/komabox/internal/debrid"
 	"github.com/komabox/komabox/internal/nyaa"
 	"github.com/komabox/komabox/internal/p2p"
+	"github.com/komabox/komabox/internal/storage"
 	"github.com/komabox/komabox/internal/store"
 	"github.com/komabox/komabox/internal/stream"
 )
@@ -82,12 +83,13 @@ func newDownscaleStreamRouter(t *testing.T, pageBytes []byte) (http.Handler, str
 	cfg.TorrentDir = torrentDir
 	cfg.DataDir = filepath.Join(tmp, "data")
 
-	p2pMgr, err := p2p.NewManager(cfg, st, p2p.Options{DisableNetwork: true})
+	storageMgr := storage.NewManager(cfg, st)
+	p2pMgr, err := p2p.NewManager(cfg, st, storageMgr, p2p.Options{DisableNetwork: true})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = p2pMgr.Close() })
-	if _, err := p2pMgr.ScanStorage(context.Background()); err != nil {
+	if _, err := storageMgr.ScanStorage(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	statuses, err := p2pMgr.ListStatus(context.Background())

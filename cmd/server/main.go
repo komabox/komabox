@@ -21,6 +21,7 @@ import (
 	"github.com/komabox/komabox/internal/metadata"
 	"github.com/komabox/komabox/internal/nyaa"
 	"github.com/komabox/komabox/internal/p2p"
+	"github.com/komabox/komabox/internal/storage"
 	"github.com/komabox/komabox/internal/store"
 	"github.com/komabox/komabox/internal/stream"
 	"github.com/komabox/komabox/internal/transfer"
@@ -115,7 +116,9 @@ func main() {
 
 	debridMgr := debrid.NewMultiManager(debrid.BuildClients(cfg, httpClient), st)
 
-	p2pMgr, err := p2p.NewManager(cfg, st, p2p.Options{DisableNetwork: cfg.P2PDisabled})
+	storageMgr := storage.NewManager(cfg, st)
+
+	p2pMgr, err := p2p.NewManager(cfg, st, storageMgr, p2p.Options{DisableNetwork: cfg.P2PDisabled})
 	if err != nil {
 		logging.Fatal(ctx, logger, "failed to initialize p2p manager", "err", err)
 		os.Exit(1)
@@ -126,7 +129,15 @@ func main() {
 		}
 	}()
 
-	pruneRes, pruneErr := p2pMgr.PruneMissing(ctx)
+	transferMgr := transfer.NewManager(cfg, st, storageMgr, debridMgr, p2pMgr, nyaaClient, httpClient)
+	storageMgr.SetController(transferMgr)
+	defer func() {
+		if err := transferMgr.Close(); err != nil {
+			logger.Error("failed to close transfer manager", "err", err)
+		}
+	}()
+
+	pruneRes, pruneErr := storageMgr.PruneMissing(ctx)
 	if pruneErr != nil {
 		logger.Warn("startup storage prune failed", "err", pruneErr)
 	} else if pruneRes > 0 {
@@ -135,20 +146,10 @@ func main() {
 	if restoreErr := p2pMgr.RestoreTorrents(ctx); restoreErr != nil {
 		logger.Warn("failed to restore persisted p2p torrents", "err", restoreErr)
 	}
-	if err := p2pMgr.EnforceStorageLimit(ctx); err != nil {
+	if err := storageMgr.EnforceStorageLimit(ctx); err != nil {
 		logger.Warn("startup storage limit enforcement failed", "err", err)
 	}
-	if err := p2pMgr.EnforceDebridCacheLimit(ctx); err != nil {
-		logger.Warn("startup debrid cache limit enforcement failed", "err", err)
-	}
 	go p2pMgr.RunMaintenance(ctx)
-
-	transferMgr := transfer.NewManager(cfg, st, debridMgr, p2pMgr, nyaaClient, httpClient)
-	defer func() {
-		if err := transferMgr.Close(); err != nil {
-			logger.Error("failed to close transfer manager", "err", err)
-		}
-	}()
 
 	catalogSvc := catalog.NewService(st, nyaaClient, anilistClient)
 	catalogSvc.SetDebridChecker(debridMgr)
@@ -158,6 +159,9 @@ func main() {
 	streamEng.SetBeforeP2P(func(hash string) {
 		transferMgr.StopDebridJob(hash)
 	})
+	if err := streamEng.EnforceDebridCacheLimit(ctx); err != nil {
+		logger.Warn("startup debrid cache limit enforcement failed", "err", err)
+	}
 	defer streamEng.Close()
 
 	handler := api.NewRouterWithDeps(api.Dependencies{
@@ -168,7 +172,7 @@ func main() {
 		Nyaa:       nyaaClient,
 		Metadata:   anilistClient,
 		Debrid:     debridMgr,
-		P2P:        p2pMgr,
+		Storage:    storageMgr,
 		Transfers:  transferMgr,
 		Logs:       logMgr,
 		HTTPClient: httpClient,

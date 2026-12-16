@@ -14,7 +14,7 @@ import (
 	"testing"
 
 	"github.com/komabox/komabox/internal/config"
-	"github.com/komabox/komabox/internal/p2p"
+	"github.com/komabox/komabox/internal/storage"
 	"github.com/komabox/komabox/internal/store"
 )
 
@@ -30,11 +30,7 @@ func TestAdminStorageAnalyzeAndCleanup(t *testing.T) {
 	cfg.TorrentDir = filepath.Join(tmp, "torrents")
 	cfg.DataDir = filepath.Join(tmp, "data")
 	cfg.AdminKey = testAdminKey
-	mgr, err := p2p.NewManager(cfg, st, p2p.Options{DisableNetwork: true})
-	if err != nil {
-		t.Fatalf("NewManager: %v", err)
-	}
-	defer mgr.Close()
+	storageMgr := storage.NewManager(cfg, st)
 
 	externalDir := filepath.Join(cfg.TorrentDir, "Sample External")
 	if err := os.MkdirAll(externalDir, 0o755); err != nil {
@@ -55,14 +51,14 @@ func TestAdminStorageAnalyzeAndCleanup(t *testing.T) {
 		InfoHash: hash, State: "completed", StoragePath: externalDir, External: true, Pinned: true, SelectedFiles: []int{0},
 	})
 
-	router := withTestAdmin(NewRouterWithDeps(Dependencies{Config: cfg, Store: st, P2P: mgr}))
+	router := withTestAdmin(NewRouterWithDeps(Dependencies{Config: cfg, Store: st, Storage: storageMgr}))
 
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/admin/api/storage/analyze", nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200 analyze, got %d: %s", rec.Code, rec.Body.String())
 	}
-	var analysis p2p.StorageAnalysis
+	var analysis storage.StorageAnalysis
 	if err := json.Unmarshal(rec.Body.Bytes(), &analysis); err != nil {
 		t.Fatalf("decode analysis: %v", err)
 	}
@@ -76,7 +72,7 @@ func TestAdminStorageAnalyzeAndCleanup(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200 cleanup, got %d: %s", rec.Code, rec.Body.String())
 	}
-	var cleanup p2p.StorageCleanupResult
+	var cleanup storage.StorageCleanupResult
 	if err := json.Unmarshal(rec.Body.Bytes(), &cleanup); err != nil {
 		t.Fatalf("decode cleanup: %v", err)
 	}
@@ -92,7 +88,7 @@ func TestAdminStorageAnalyzeAndCleanup(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200 analyze after cleanup, got %d: %s", rec.Code, rec.Body.String())
 	}
-	analysis = p2p.StorageAnalysis{}
+	analysis = storage.StorageAnalysis{}
 	if err := json.Unmarshal(rec.Body.Bytes(), &analysis); err != nil {
 		t.Fatalf("decode analysis after cleanup: %v", err)
 	}

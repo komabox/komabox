@@ -1,7 +1,7 @@
 // Copyright 2026 The Komabox Authors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-package p2p
+package storage
 
 import (
 	"context"
@@ -10,8 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-
-	"github.com/anacrolix/torrent"
 
 	"github.com/komabox/komabox/internal/archive"
 	"github.com/komabox/komabox/internal/catalog"
@@ -66,27 +64,28 @@ func (m *Manager) AnalyzeStorage(ctx context.Context) (StorageAnalysis, error) {
 	if m == nil || m.store == nil {
 		return analysis, nil
 	}
-	recs, err := m.store.ListP2PTorrents(ctx)
+	recs, err := m.store.ListP2PTorrentsWithMeta(ctx)
 	if err != nil {
 		return analysis, err
 	}
-	baseDir := m.torrentDir()
+	baseDir := m.TorrentDir()
+	ctrl := m.controller()
 
-	for _, rec := range recs {
+	for _, item := range recs {
+		rec := item.P2PTorrentRecord
 		analysis.ScannedTorrents++
 		files, err := m.store.GetTorrentFiles(ctx, rec.InfoHash)
 		if err != nil || len(files) == 0 {
 			continue
 		}
-		title := filepath.Base(rec.StoragePath)
-		if torrentRec, getErr := m.store.GetTorrentByInfoHash(ctx, rec.InfoHash); getErr == nil && torrentRec != nil && strings.TrimSpace(torrentRec.Title) != "" {
-			title = torrentRec.Title
+		title := strings.TrimSpace(item.Title)
+		if title == "" {
+			title = filepath.Base(rec.StoragePath)
 		}
 		selected := make(map[int]bool, len(rec.SelectedFiles))
 		for _, idx := range rec.SelectedFiles {
 			selected[idx] = true
 		}
-		live, liveReady := m.liveTorrentForHash(rec.InfoHash)
 
 		for _, f := range files {
 			target, ok := recordFileCandidate(baseDir, &rec, files, f.FileIndex, f.Path)
@@ -144,7 +143,7 @@ func (m *Manager) AnalyzeStorage(ctx context.Context) (StorageAnalysis, error) {
 					Pinned:    rec.Pinned,
 					External:  rec.External,
 				}
-				if recordTrustsDiskCompletion(&rec) {
+				if RecordTrustsDiskCompletion(&rec) {
 					issue.Kind = StorageIssueUnreadable
 				} else {
 					// P2P-managed files are recoverable: an unreadable local cache
@@ -157,24 +156,20 @@ func (m *Manager) AnalyzeStorage(ctx context.Context) (StorageAnalysis, error) {
 				continue
 			}
 
-			if !recordTrustsDiskCompletion(&rec) && liveReady && live != nil {
-				if liveFiles := live.Files(); f.FileIndex >= 0 && f.FileIndex < len(liveFiles) {
-					tf := liveFiles[f.FileIndex]
-					done := tf.BytesCompleted()
-					if done < tf.Length() {
-						analysis.addIssue(StorageIssue{
-							InfoHash:       rec.InfoHash,
-							Title:          title,
-							FileIndex:      f.FileIndex,
-							Path:           f.Path,
-							Kind:           StorageIssueIncomplete,
-							SizeBytes:      info.Size(),
-							CompletedBytes: done,
-							Detail:         fmt.Sprintf("P2P pieces incomplete (%d/%d bytes)", done, tf.Length()),
-							Pinned:         rec.Pinned,
-							External:       rec.External,
-						}, info.Size())
-					}
+			if !RecordTrustsDiskCompletion(&rec) && ctrl != nil {
+				if done, total, ok := ctrl.LiveFileProgress(rec.InfoHash, f.FileIndex); ok && done < total {
+					analysis.addIssue(StorageIssue{
+						InfoHash:       rec.InfoHash,
+						Title:          title,
+						FileIndex:      f.FileIndex,
+						Path:           f.Path,
+						Kind:           StorageIssueIncomplete,
+						SizeBytes:      info.Size(),
+						CompletedBytes: done,
+						Detail:         fmt.Sprintf("P2P pieces incomplete (%d/%d bytes)", done, total),
+						Pinned:         rec.Pinned,
+						External:       rec.External,
+					}, info.Size())
 				}
 			}
 		}
@@ -208,29 +203,11 @@ func (a *StorageAnalysis) addIssue(issue StorageIssue, reclaimable int64) {
 	}
 }
 
-func (m *Manager) liveTorrentForHash(hash string) (*torrent.Torrent, bool) {
-	if m == nil || m.client == nil {
-		return nil, false
-	}
-	for _, t := range m.client.Torrents() {
-		if !strings.EqualFold(t.InfoHash().HexString(), hash) {
-			continue
-		}
-		select {
-		case <-t.GotInfo():
-			return t, true
-		default:
-			return t, false
-		}
-	}
-	return nil, false
-}
-
 func recordFileCandidate(baseDir string, rec *store.P2PTorrentRecord, files []store.TorrentFileRecord, fileIndex int, filePath string) (string, bool) {
 	if rec == nil || strings.TrimSpace(rec.StoragePath) == "" {
 		return "", false
 	}
-	resolvedStorage, ok := resolveContainedPath(baseDir, rec.StoragePath, false)
+	resolvedStorage, ok := ResolveContainedPath(baseDir, rec.StoragePath, false)
 	if !ok {
 		return "", false
 	}
@@ -253,7 +230,7 @@ func recordFileCandidate(baseDir string, rec *store.P2PTorrentRecord, files []st
 		return "", false
 	}
 	rootName := filepath.Base(filepath.Clean(resolvedStorage))
-	rel := stripRootPrefix(filePath, rootName)
+	rel := StripRootPrefix(filePath, rootName)
 	if rel == "" || !catalog.IsSafeRelSubpath(rel) {
 		return "", false
 	}
@@ -266,13 +243,15 @@ func recordFileCandidate(baseDir string, rec *store.P2PTorrentRecord, files []st
 }
 
 // CleanupStorageIssues deletes issue files (or deselects missing selected files).
-// Pinned and adopted issues are skipped unless includeProtected is true.
+// Pinned, adopted, and active-reader issues are skipped unless includeProtected is true
+// (active readers are always protected).
 func (m *Manager) CleanupStorageIssues(ctx context.Context, issues []StorageIssue, includeProtected bool) (StorageCleanupResult, error) {
 	var result StorageCleanupResult
 	if m == nil || m.store == nil {
 		return result, nil
 	}
-	baseDir := m.torrentDir()
+	baseDir := m.TorrentDir()
+	ctrl := m.controller()
 	seen := make(map[string]bool)
 	touched := make(map[string]map[int]bool)
 
@@ -291,6 +270,10 @@ func (m *Manager) CleanupStorageIssues(ctx context.Context, issues []StorageIssu
 		if err != nil || rec == nil {
 			continue
 		}
+		if ctrl != nil && ctrl.HasActiveReaders(hash) {
+			result.SkippedProtected++
+			continue
+		}
 		if (rec.Pinned || rec.External) && !includeProtected {
 			result.SkippedProtected++
 			continue
@@ -304,7 +287,7 @@ func (m *Manager) CleanupStorageIssues(ctx context.Context, issues []StorageIssu
 			if info.IsDir() {
 				continue
 			}
-			resolvedTarget, contained := resolveContainedPath(baseDir, target, false)
+			resolvedTarget, contained := ResolveContainedPath(baseDir, target, false)
 			if !contained {
 				return result, errors.New("storage issue path is outside torrent directory")
 			}
@@ -342,13 +325,15 @@ func (m *Manager) CleanupStorageIssues(ctx context.Context, issues []StorageIssu
 			rec.SelectedFiles = filtered
 			_ = m.store.UpsertP2PTorrent(ctx, *rec)
 		}
-		if live, ready := m.liveTorrentForHash(hash); live != nil && ready {
-			applySelectedFiles(live, rec.SelectedFiles)
+		if ctrl != nil {
+			ctrl.SyncSelectedFiles(hash, rec.SelectedFiles)
 		}
 	}
 	if result.CleanedIssues > 0 {
-		m.invalidateUsageCache()
-		m.notifyMaintenance()
+		m.InvalidateUsageCache()
+		if ctrl != nil {
+			ctrl.NotifyMaintenance()
+		}
 	}
 	return result, nil
 }

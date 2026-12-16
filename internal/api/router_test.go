@@ -23,6 +23,7 @@ import (
 	"github.com/komabox/komabox/internal/metadata"
 	"github.com/komabox/komabox/internal/nyaa"
 	"github.com/komabox/komabox/internal/p2p"
+	"github.com/komabox/komabox/internal/storage"
 	"github.com/komabox/komabox/internal/store"
 	"github.com/komabox/komabox/internal/stream"
 	"github.com/komabox/komabox/internal/transfer"
@@ -373,13 +374,14 @@ func TestStreamRoutesWithAdoptedStorage(t *testing.T) {
 	cfg.TorrentDir = torrentDir
 	cfg.DataDir = filepath.Join(tmp, "data")
 
-	p2pMgr, err := p2p.NewManager(cfg, st, p2p.Options{DisableNetwork: true})
+	storageMgr := storage.NewManager(cfg, st)
+	p2pMgr, err := p2p.NewManager(cfg, st, storageMgr, p2p.Options{DisableNetwork: true})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer p2pMgr.Close()
 
-	if _, err := p2pMgr.ScanStorage(context.Background()); err != nil {
+	if _, err := storageMgr.ScanStorage(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	statuses, err := p2pMgr.ListStatus(context.Background())
@@ -462,7 +464,8 @@ func TestAdminAPIRepoHostAndWebUI(t *testing.T) {
 	cfg.RepoDir = filepath.Join(tmp, "repo")
 	cfg.AdminKey = testAdminKey
 
-	p2pMgr, err := p2p.NewManager(cfg, st, p2p.Options{DisableNetwork: true})
+	storageMgr := storage.NewManager(cfg, st)
+	p2pMgr, err := p2p.NewManager(cfg, st, storageMgr, p2p.Options{DisableNetwork: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -473,7 +476,8 @@ func TestAdminAPIRepoHostAndWebUI(t *testing.T) {
 	eng := stream.NewEngine(cfg, st, debMgr, p2pMgr, nil)
 	defer eng.Close()
 
-	transferMgr := transfer.NewManager(cfg, st, debMgr, p2pMgr, nyaaClient, nil)
+	transferMgr := transfer.NewManager(cfg, st, storageMgr, debMgr, p2pMgr, nyaaClient, nil)
+	storageMgr.SetController(transferMgr)
 	defer transferMgr.Close()
 	router := withTestAdmin(NewRouterWithDeps(Dependencies{
 		Config:     cfg,
@@ -483,7 +487,7 @@ func TestAdminAPIRepoHostAndWebUI(t *testing.T) {
 		Nyaa:       nyaaClient,
 		Metadata:   stubEnricher{},
 		Debrid:     debMgr,
-		P2P:        p2pMgr,
+		Storage:    storageMgr,
 		Transfers:  transferMgr,
 		WebHandler: web.Handler(),
 	}))
@@ -1594,12 +1598,13 @@ func TestSecurityPathTraversalAndSymlinks(t *testing.T) {
 	cfg.AdminKey = "admin-secret-value-at-least-32-chars"
 	cfg.APIToken = "client-token-value-at-least-32-chars"
 
-	p2pMgr, err := p2p.NewManager(cfg, st, p2p.Options{DisableNetwork: true})
+	storageMgr := storage.NewManager(cfg, st)
+	p2pMgr, err := p2p.NewManager(cfg, st, storageMgr, p2p.Options{DisableNetwork: true})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer p2pMgr.Close()
-	if _, err := p2pMgr.ScanStorage(context.Background()); err != nil {
+	if _, err := storageMgr.ScanStorage(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	statuses, _ := p2pMgr.ListStatus(context.Background())
@@ -2050,7 +2055,8 @@ func TestP2PDisabledBlocksUncachedFallbackAndAdminDownload(t *testing.T) {
 	cfg.AdminKey = testAdminKey
 	cfg.P2PDisabled = true
 
-	p2pMgr, err := p2p.NewManager(cfg, st, p2p.Options{DisableNetwork: true})
+	storageMgr := storage.NewManager(cfg, st)
+	p2pMgr, err := p2p.NewManager(cfg, st, storageMgr, p2p.Options{DisableNetwork: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2060,7 +2066,8 @@ func TestP2PDisabledBlocksUncachedFallbackAndAdminDownload(t *testing.T) {
 	defer eng.Close()
 
 	debDisabled := debrid.NewManager(nil, st)
-	transferDisabled := transfer.NewManager(cfg, st, debDisabled, p2pMgr, nil, nil)
+	transferDisabled := transfer.NewManager(cfg, st, storageMgr, debDisabled, p2pMgr, nil, nil)
+	storageMgr.SetController(transferDisabled)
 	defer transferDisabled.Close()
 	router := withTestAdmin(NewRouterWithDeps(Dependencies{
 		Config:    cfg,
@@ -2068,7 +2075,7 @@ func TestP2PDisabledBlocksUncachedFallbackAndAdminDownload(t *testing.T) {
 		Catalog:   catalog.NewService(st, nyaa.NewClient("https://mirror.example.test", "test/1", nil), nil),
 		Stream:    eng,
 		Debrid:    debDisabled,
-		P2P:       p2pMgr,
+		Storage:   storageMgr,
 		Transfers: transferDisabled,
 	}))
 

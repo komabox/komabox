@@ -1,9 +1,9 @@
 // Copyright 2026 The Komabox Authors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { Eye, FolderTree, List, RefreshCw } from "lucide-react";
-import { fetchHealthz } from "../lib/api";
+import { useApp } from "../context/AppContext";
 import { fmtCategory } from "../lib/format";
 import type { ReleaseItem } from "../types/api";
 import {
@@ -94,8 +94,9 @@ export function SeriesTorrentsCard({
   renderFileActions,
   extraControls,
 }: SeriesTorrentsCardProps) {
-  const [nyaaBaseUrl, setNyaaBaseUrl] = useState("");
-  const [defaultCategory, setDefaultCategory] = useState("");
+  const { capabilities } = useApp();
+  const nyaaBaseUrl = (capabilities?.nyaaUrl || "").replace(/\/+$/, "");
+  const defaultCategory = capabilities?.defaultCategory || "";
   const internalView = useSeriesViewMode();
   const viewMode = controlledViewMode ?? internalView.viewMode;
   const handleViewModeChange = onViewModeChange ?? internalView.setViewMode;
@@ -106,22 +107,6 @@ export function SeriesTorrentsCard({
     () => releases ?? groups.flatMap((g) => g.items),
     [releases, groups],
   );
-
-  useEffect(() => {
-    let cancelled = false;
-    void fetchHealthz().then((h) => {
-      if (cancelled || !h) return;
-      if (h.nyaaUrl) {
-        setNyaaBaseUrl(h.nyaaUrl.replace(/\/+$/, ""));
-      }
-      if (h.defaultCategory) {
-        setDefaultCategory(h.defaultCategory);
-      }
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
 
   const defaultCategoryLabel = defaultCategory ? fmtCategory(defaultCategory) : "";
 

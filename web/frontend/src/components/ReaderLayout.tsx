@@ -5,7 +5,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { Check, Download, LogOut, MoreVertical, Search, Shield, Smartphone } from "lucide-react";
 import { useReaderAuth } from "../context/ReaderAuthContext";
-import { shouldShowIndexerSetupGate } from "../lib/readerIndexerGate";
+import { shouldShowIndexerSetupGate } from "../lib/session";
 import { usePwaInstall } from "../lib/usePwaInstall";
 import { useWebReaderDownscale } from "../lib/useWebReaderPrefs";
 import { GetKomaboxDialog } from "./GetKomaboxDialog";

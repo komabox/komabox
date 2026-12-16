@@ -7,14 +7,14 @@ import { ChevronLeft, ChevronRight, RefreshCw, Search } from "lucide-react";
 import { ReaderProgressCard } from "../components/ReaderProgressCard";
 import { ReaderSeriesCard } from "../components/ReaderSeriesCard";
 import { useReaderAuth } from "../context/ReaderAuthContext";
-import { apiJSON, DEFAULT_PAGE_CACHE_TTL_MS, fetchHealthz } from "../lib/api";
+import { apiJSON, DEFAULT_PAGE_CACHE_TTL_MS } from "../lib/api";
 import { useDocumentTitle } from "../lib/documentTitle";
 import { fmtCategory } from "../lib/format";
 import { listReadingProgress } from "../lib/readingProgress";
-import type { BrowseResult, HealthzResponse } from "../types/api";
+import type { BrowseResult } from "../types/api";
 
 export function ReaderBrowsePage() {
-  const { accessToken, gateOpen } = useReaderAuth();
+  const { accessToken, gateOpen, capabilities } = useReaderAuth();
   const [searchParams, setSearchParams] = useSearchParams();
 
   const view = searchParams.get("view") || "";
@@ -32,7 +32,6 @@ export function ReaderBrowsePage() {
   const [loading, setLoading] = useState(!isContinue);
   const [error, setError] = useState<string | null>(null);
   const [retryNonce, setRetryNonce] = useState(0);
-  const [healthz, setHealthz] = useState<HealthzResponse | null>(null);
   const progressEntries = useMemo(() => (isContinue ? listReadingProgress() : []), [isContinue]);
 
   useEffect(() => {
@@ -46,17 +45,6 @@ export function ReaderBrowsePage() {
   useEffect(() => {
     setSortInput(sort);
   }, [sort]);
-
-  useEffect(() => {
-    if (gateOpen) return;
-    let cancelled = false;
-    void fetchHealthz({ accessTokenOnly: true }).then((h) => {
-      if (!cancelled && h) setHealthz(h);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [accessToken, gateOpen]);
 
   const apiEndpoint = useMemo(() => {
     const params = new URLSearchParams({ page: String(page) });
@@ -108,17 +96,17 @@ export function ReaderBrowsePage() {
     setSearchParams(next);
   };
 
-  const defaultCategoryLabel = healthz?.defaultCategory
-    ? fmtCategory(healthz.defaultCategory)
+  const defaultCategoryLabel = capabilities?.defaultCategory
+    ? fmtCategory(capabilities.defaultCategory)
     : "";
   const defaultSortLabel =
-    healthz?.defaultSort === "id"
+    capabilities?.defaultSort === "id"
       ? "Latest"
-      : healthz?.defaultSort === "leechers"
+      : capabilities?.defaultSort === "leechers"
         ? "Leechers"
-        : healthz?.defaultSort === "downloads"
+        : capabilities?.defaultSort === "downloads"
           ? "Downloads"
-          : healthz?.defaultSort === "seeders"
+          : capabilities?.defaultSort === "seeders"
             ? "Seeders"
             : "";
 

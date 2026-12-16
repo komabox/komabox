@@ -4,7 +4,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ChapterRef, ReaderChapter, ReaderSource } from "komabox-reader";
 import { createKomaboxSource } from "komabox-reader/komabox";
-import { apiJSON, DEFAULT_PAGE_CACHE_TTL_MS, notifyClientUnauthorized } from "./api";
+import { apiJSON, DEFAULT_PAGE_CACHE_TTL_MS } from "./api";
+import { reportUnauthorizedResponse } from "./session";
 import { fmtReleaseChapterLabel } from "./format";
 import { useWebReaderDownscale } from "./useWebReaderPrefs";
 import { withDownscaleParam } from "./webReaderPrefs";
@@ -50,7 +51,11 @@ export interface ReaderExperienceResult {
 
 const authAwareFetch: typeof fetch = async (input, init) => {
   const resp = await fetch(input, init);
-  if (resp.status === 401) notifyClientUnauthorized();
+  if (resp.status === 401) {
+    const path =
+      typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+    await reportUnauthorizedResponse(resp, path);
+  }
   return resp;
 };
 

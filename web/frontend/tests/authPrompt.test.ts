@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { isPublicAdminPath, shouldPromptClientAccessToken } from "../src/lib/authPrompt.ts";
+import { isPublicAdminPath, shouldPromptClientAccessToken } from "../src/lib/session.ts";
 
 test("isPublicAdminPath matches series and reader admin views only", () => {
   assert.equal(isPublicAdminPath("/admin/series/al:1"), true);

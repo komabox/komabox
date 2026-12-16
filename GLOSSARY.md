@@ -22,6 +22,7 @@ Shared domain terms used across Komabox's backend modules, web admin/reader UI, 
 - **Local Torrent Storage**: The on-disk inventory and filesystem invariant owner (`internal/storage`) for `TorrentDir` — handling path confinement, `.part` file promotion, completion verification, explicit adoption (`Scan`), startup pruning (`PruneMissing`), integrity analysis/cleanup, pin-based retention, and real-disk LRU eviction.
 - **Debrid RAR Cache**: The bounded internal disk cache (`DataDir/debrid`) owned by `internal/stream` for full `.cbr`/`.rar` archives fetched from Debrid Providers (which cannot be streamed over HTTP Range requests), including background download progress, LRU eviction, and manual purge.
 - **Reader Host**: The frontend integration layer (`web/frontend`) that translates Komabox `/api/v1` releases and routes for the external `komabox-reader` package.
+- **Session & Server Capabilities**: The pure-TypeScript `web/frontend/src/lib/session.ts` owner of admin/access token state, token verification and error copy, typed unauthorized events (including backend 401 `code`), the single cached/deduped `/healthz` capabilities snapshot, and reader token/indexer gates.
 
 ## Configuration
 

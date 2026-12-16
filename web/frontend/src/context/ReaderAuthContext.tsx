@@ -8,25 +8,23 @@ import {
   useEffect,
   useMemo,
   useState,
+  useSyncExternalStore,
   type ReactNode,
 } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { Loader2 } from "lucide-react";
+import { TokenDialog } from "../components/TokenDialog";
 import {
-  fetchHealthz,
-  getStoredAccessToken,
-  setClientUnauthorizedHandler,
-  setStoredAccessToken,
-  verifyAccessToken,
+  ACCESS_TOKEN_REQUIRED_MESSAGE,
+  bootstrapReaderSession,
+  clearReaderAccessToken,
+  getSessionState,
+  saveReaderAccessToken,
+  subscribeSession,
+  tokenErrorMessage,
   type TokenCheckResult,
-} from "../lib/api";
-import { ReaderTokenGate } from "../components/ReaderTokenGate";
-import { indexerConfiguredFromHealthz } from "../lib/readerIndexerGate";
-
-const REQUIRED_MESSAGE = "Enter the Komabox access token to continue.";
-const INVALID_MESSAGE = "Invalid access token. Check the token and try again.";
-const VERIFY_ERROR_MESSAGE =
-  "Could not verify the access token. Check your connection and try again.";
+} from "../lib/session";
+import type { HealthzResponse } from "../types/api";
 
 export interface ReaderAuthValue {
   accessToken: string;
@@ -34,6 +32,7 @@ export interface ReaderAuthValue {
   authReady: boolean;
   indexerConfigured: boolean;
   adminEnabled: boolean;
+  capabilities: HealthzResponse | null;
   gateOpen: boolean;
   gateMessage: string;
   saveToken: (next: string) => Promise<TokenCheckResult>;
@@ -55,26 +54,49 @@ function readUrlToken(): string {
   }
 }
 
+function ReaderTokenGateDialog() {
+  const { gateMessage, saveToken } = useReaderAuth();
+  const [draft, setDraft] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const trimmed = draft.trim();
+
+  const handleSubmit = async () => {
+    setBusy(true);
+    setError(null);
+    const result = await saveToken(trimmed);
+    if (result === "valid") return;
+    setError(tokenErrorMessage("access", result));
+    setBusy(false);
+  };
+
+  return (
+    <TokenDialog
+      title="Access Token Required"
+      description={gateMessage || ACCESS_TOKEN_REQUIRED_MESSAGE}
+      placeholder="Client access token..."
+      value={draft}
+      onChange={(next) => {
+        setDraft(next);
+        setError(null);
+      }}
+      onSubmit={handleSubmit}
+      submitLabel="Unlock"
+      submitDisabled={!trimmed}
+      busy={busy}
+      error={error}
+    />
+  );
+}
+
 export function ReaderAuthProvider({ children }: { children: ReactNode }) {
   const navigate = useNavigate();
   const location = useLocation();
+  const session = useSyncExternalStore(subscribeSession, getSessionState, getSessionState);
+  const { accessToken, capabilities, reader } = session;
+  const { tokenRequired, authReady, indexerConfigured, adminEnabled, gateOpen, gateMessage } =
+    reader;
   const [urlToken] = useState(() => readUrlToken());
-  const [accessToken, setAccessToken] = useState<string>(() => getStoredAccessToken());
-  const [tokenRequired, setTokenRequired] = useState(false);
-  const [indexerConfigured, setIndexerConfigured] = useState(true);
-  const [adminEnabled, setAdminEnabled] = useState(false);
-  const [authReady, setAuthReady] = useState(false);
-  const [gateOpen, setGateOpen] = useState(false);
-  const [gateMessage, setGateMessage] = useState("");
-
-  useEffect(() => {
-    setClientUnauthorizedHandler(() => {
-      if (!tokenRequired || !getStoredAccessToken()) return;
-      setGateMessage(INVALID_MESSAGE);
-      setGateOpen(true);
-    });
-    return () => setClientUnauthorizedHandler(null);
-  }, [tokenRequired]);
 
   useEffect(() => {
     if (!urlToken) return;
@@ -97,68 +119,19 @@ export function ReaderAuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    let cancelled = false;
-    const run = async () => {
-      const h = await fetchHealthz({ accessTokenOnly: true });
-      if (cancelled) return;
-      const required = Boolean(h?.accessTokenRequired);
-      setTokenRequired(required);
-      setIndexerConfigured(indexerConfiguredFromHealthz(h));
-      setAdminEnabled(Boolean(h?.adminEnabled));
-      if (required) {
-        const candidate = urlToken || getStoredAccessToken();
-        if (!candidate) {
-          setGateMessage(REQUIRED_MESSAGE);
-          setGateOpen(true);
-        } else {
-          const result = await verifyAccessToken(candidate);
-          if (cancelled) return;
-          if (result === "valid") {
-            if (candidate !== getStoredAccessToken()) setStoredAccessToken(candidate);
-            setAccessToken(candidate);
-            setGateOpen(false);
-          } else if (result === "invalid") {
-            setGateMessage(INVALID_MESSAGE);
-            setGateOpen(true);
-          } else {
-            setGateMessage(VERIFY_ERROR_MESSAGE);
-            setGateOpen(true);
-          }
-        }
-      }
-      setAuthReady(true);
-    };
-    void run();
-    return () => {
-      cancelled = true;
-    };
+    void bootstrapReaderSession(urlToken);
     // Only the initial token decides whether the first gate appears; later saves
     // or clears update the gate state directly.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const saveToken = useCallback(async (next: string): Promise<TokenCheckResult> => {
-    const trimmed = next.trim();
-    const result = await verifyAccessToken(trimmed);
-    if (result !== "valid") return result;
-    setStoredAccessToken(trimmed);
-    setAccessToken(trimmed);
-    setGateOpen(false);
-    setGateMessage("");
-    return "valid";
+  const saveToken = useCallback((next: string): Promise<TokenCheckResult> => {
+    return saveReaderAccessToken(next);
   }, []);
 
   const clearToken = useCallback(() => {
-    setStoredAccessToken("");
-    setAccessToken("");
-    if (tokenRequired) {
-      setGateMessage(REQUIRED_MESSAGE);
-      setGateOpen(true);
-    } else {
-      setGateOpen(false);
-      setGateMessage("");
-    }
-  }, [tokenRequired]);
+    clearReaderAccessToken();
+  }, []);
 
   const value = useMemo<ReaderAuthValue>(
     () => ({
@@ -167,6 +140,7 @@ export function ReaderAuthProvider({ children }: { children: ReactNode }) {
       authReady,
       indexerConfigured,
       adminEnabled,
+      capabilities,
       gateOpen,
       gateMessage,
       saveToken,
@@ -178,6 +152,7 @@ export function ReaderAuthProvider({ children }: { children: ReactNode }) {
       authReady,
       indexerConfigured,
       adminEnabled,
+      capabilities,
       gateOpen,
       gateMessage,
       saveToken,
@@ -197,7 +172,7 @@ export function ReaderAuthProvider({ children }: { children: ReactNode }) {
     content = (
       <>
         {children}
-        {gateOpen && <ReaderTokenGate />}
+        {gateOpen && <ReaderTokenGateDialog />}
       </>
     );
   }

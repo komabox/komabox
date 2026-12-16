@@ -2,12 +2,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { Link, Navigate, useParams, useSearchParams } from "react-router-dom";
 import { ArrowLeft, BookOpen, Eye, RefreshCw, Shield } from "lucide-react";
 import { SeriesDetailCard } from "../components/SeriesDetailCard";
 import { ReleaseFilesList } from "../components/TorrentGroupsList";
 import { useReaderAuth } from "../context/ReaderAuthContext";
-import { apiJSON, DEFAULT_PAGE_CACHE_TTL_MS, fetchHealthz } from "../lib/api";
+import { apiJSON, DEFAULT_PAGE_CACHE_TTL_MS } from "../lib/api";
 import { useDocumentTitle } from "../lib/documentTitle";
 import { buildReadPath } from "../lib/readerPaths";
 import { getReadingProgress } from "../lib/readingProgress";
@@ -17,10 +17,12 @@ import type { ReleaseItem, ReleasesResponse, SeriesDetail } from "../types/api";
 export function ReaderSeriesPage() {
   const { seriesId = "" } = useParams();
   const decodedId = decodeURIComponent(seriesId);
-  const navigate = useNavigate();
   const goBack = useBackNavigation("/browse");
   const [searchParams, setSearchParams] = useSearchParams();
-  const { accessToken, gateOpen } = useReaderAuth();
+  const { accessToken, gateOpen, capabilities } = useReaderAuth();
+  const seriesAdminMode = capabilities?.seriesAdminMode || "show";
+  const redirectToAdmin = seriesAdminMode === "admin";
+  const showAdminLink = seriesAdminMode === "show" && Boolean(capabilities?.adminEnabled);
 
   const highlightedRelease = searchParams.get("release")?.trim() || "";
   const uncached = searchParams.get("uncached") || "";
@@ -36,7 +38,6 @@ export function ReaderSeriesPage() {
   const [error, setError] = useState<string | null>(null);
   const [releasesError, setReleasesError] = useState<string | null>(null);
   const [reloadNonce, setReloadNonce] = useState(0);
-  const [showAdminLink, setShowAdminLink] = useState(false);
   const progress = getReadingProgress(decodedId);
 
   const detailEndpoint = useMemo(
@@ -54,24 +55,7 @@ export function ReaderSeriesPage() {
   }, [decodedId, showAll, uncached, category]);
 
   useEffect(() => {
-    if (gateOpen) return;
-    let cancelled = false;
-    void fetchHealthz({ accessTokenOnly: true }).then((h) => {
-      if (cancelled || !h) return;
-      const mode = h.seriesAdminMode || "show";
-      if (mode === "admin") {
-        navigate(`/admin/series/${encodeURIComponent(decodedId)}`, { replace: true });
-        return;
-      }
-      setShowAdminLink(mode === "show" && Boolean(h.adminEnabled));
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [accessToken, decodedId, gateOpen, navigate]);
-
-  useEffect(() => {
-    if (gateOpen) return;
+    if (gateOpen || redirectToAdmin) return;
     let cancelled = false;
     setLoadingDetail(true);
     setError(null);
@@ -94,11 +78,11 @@ export function ReaderSeriesPage() {
     return () => {
       cancelled = true;
     };
-  }, [detailEndpoint, reloadNonce, accessToken, gateOpen]);
+  }, [detailEndpoint, reloadNonce, accessToken, gateOpen, redirectToAdmin]);
 
   const fetchReleases = useCallback(
     async (silent: boolean) => {
-      if (gateOpen) return;
+      if (gateOpen || redirectToAdmin) return;
       if (!silent) {
         setLoadingReleases(true);
         setReleasesError(null);
@@ -119,7 +103,7 @@ export function ReaderSeriesPage() {
         if (!silent) setLoadingReleases(false);
       }
     },
-    [releasesEndpoint, reloadNonce, accessToken, gateOpen],
+    [releasesEndpoint, reloadNonce, accessToken, gateOpen, redirectToAdmin],
   );
 
   useEffect(() => {
@@ -148,6 +132,10 @@ export function ReaderSeriesPage() {
     else next.set("view", "all");
     setSearchParams(next, { replace: true });
   };
+
+  if (redirectToAdmin) {
+    return <Navigate to={`/admin/series/${encodeURIComponent(decodedId)}`} replace />;
+  }
 
   return (
     <div className="space-y-5">

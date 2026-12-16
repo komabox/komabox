@@ -5,7 +5,7 @@ import {
   isReaderCatalogRoute,
   readerIndexerGateMode,
   shouldShowIndexerSetupGate,
-} from "../src/lib/readerIndexerGate.ts";
+} from "../src/lib/session.ts";
 
 test("isReaderCatalogRoute matches home and browse only", () => {
   assert.equal(isReaderCatalogRoute("/"), true);

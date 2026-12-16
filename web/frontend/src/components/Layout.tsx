@@ -19,7 +19,7 @@ import {
   X,
 } from "lucide-react";
 import { useApp } from "../context/AppContext";
-import { apiJSON, fetchHealthz } from "../lib/api";
+import { apiJSON } from "../lib/api";
 import { useDocumentTitle } from "../lib/documentTitle";
 import { fmtDuration, fmtProviderName } from "../lib/format";
 import type { UpdateCheckResponse } from "../types/api";
@@ -81,10 +81,9 @@ function AdminDisabledScreen() {
 }
 
 export function Layout() {
-  const { overview, overviewUpdatedAt, overviewError, authRequired, adminDisabled, authRevision } = useApp();
+  const { overview, overviewUpdatedAt, overviewError, authRequired, adminDisabled, authRevision, capabilities } = useApp();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
-  const [buildInfo, setBuildInfo] = useState<{ version?: string } | null>(null);
   const [updateInfo, setUpdateInfo] = useState<UpdateCheckResponse | null>(null);
   const location = useLocation();
   const isReaderRoute = location.pathname.startsWith("/admin/reader/");
@@ -101,25 +100,22 @@ export function Layout() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [mobileOpen]);
 
+  const appVersion = capabilities?.version;
   useEffect(() => {
     let cancelled = false;
     setUpdateInfo(null);
-    void fetchHealthz().then((h) => {
-      if (cancelled || !h) return;
-      setBuildInfo({ version: h.version });
-      if (!h.version || h.version === "dev") return;
-      void apiJSON<UpdateCheckResponse>("/admin/api/update")
-        .then((u) => {
-          if (!cancelled && u.updateAvailable && u.releaseUrl) setUpdateInfo(u);
-        })
-        .catch(() => {
-          // Update checks fail silently.
-        });
-    });
+    if (!appVersion || appVersion === "dev") return;
+    void apiJSON<UpdateCheckResponse>("/admin/api/update")
+      .then((u) => {
+        if (!cancelled && u.updateAvailable && u.releaseUrl) setUpdateInfo(u);
+      })
+      .catch(() => {
+        // Update checks fail silently.
+      });
     return () => {
       cancelled = true;
     };
-  }, [authRevision]);
+  }, [authRevision, appVersion]);
 
   useEffect(() => {
     if (!overview || overviewError) return;
@@ -224,12 +220,12 @@ export function Layout() {
                   : "—"}
               </span>
             </div>
-            {buildInfo?.version && (
+            {appVersion && (
               <div className="flex items-center justify-between">
                 <span>Version</span>
                 <span className="flex items-center gap-1.5 pl-2">
                   <span className="truncate text-neutral-300">
-                    {buildInfo.version === "dev" ? "dev" : `v${buildInfo.version}`}
+                    {appVersion === "dev" ? "dev" : `v${appVersion}`}
                   </span>
                   {updateInfo?.updateAvailable && updateInfo.releaseUrl && (
                     <a

@@ -3,7 +3,7 @@
 
 import { Link } from "react-router-dom";
 import { AlertTriangle, ArrowRight, Globe } from "lucide-react";
-import { readerIndexerGateMode } from "../lib/readerIndexerGate";
+import { readerIndexerGateMode } from "../lib/session";
 
 export function ReaderIndexerSetupGate({ adminEnabled }: { adminEnabled: boolean }) {
   const mode = readerIndexerGateMode(adminEnabled);

@@ -20,18 +20,17 @@ import {
   Square,
 } from "lucide-react";
 import { useApp } from "../context/AppContext";
-import { apiJSON, DEFAULT_PAGE_CACHE_TTL_MS, fetchHealthz, peekCachedJSON } from "../lib/api";
+import { apiJSON, DEFAULT_PAGE_CACHE_TTL_MS, peekCachedJSON } from "../lib/api";
 import { useDocumentTitle } from "../lib/documentTitle";
 import { ANILIST_LOGO_URL, fmtBytes, fmtCatalogSource, fmtCategory, fmtDate, fmtReleaseChapterLabel, isSafeHttpUrl } from "../lib/format";
 import type {
-  HealthzResponse,
   IndexerImportResult,
   IndexerSearchResult,
   IndexerTorrentItem,
 } from "../types/api";
 
 export function IndexerPage() {
-  const { notify } = useApp();
+  const { notify, capabilities } = useApp();
   useDocumentTitle("Indexer Search", "Komabox Admin");
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -49,7 +48,6 @@ export function IndexerPage() {
   const [checkDebridInput, setCheckDebridInput] = useState(checkDebrid);
   const [pageJumpInput, setPageJumpInput] = useState(String(page));
   const [hideDisregarded, setHideDisregarded] = useState(false);
-  const [healthz, setHealthz] = useState<HealthzResponse | null>(null);
   const [result, setResult] = useState<IndexerSearchResult | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -89,19 +87,9 @@ export function IndexerPage() {
     setPageJumpInput(String(page));
   }, [page]);
 
-  useEffect(() => {
-    let cancelled = false;
-    void fetchHealthz().then((h) => {
-      if (!cancelled && h) setHealthz(h);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  const indexerBaseUrl = (healthz?.nyaaUrl || "").replace(/\/+$/, "");
-  const defaultCategoryLabel = healthz?.defaultCategory
-    ? fmtCategory(healthz.defaultCategory)
+  const indexerBaseUrl = (capabilities?.nyaaUrl || "").replace(/\/+$/, "");
+  const defaultCategoryLabel = capabilities?.defaultCategory
+    ? fmtCategory(capabilities.defaultCategory)
     : "";
 
   const apiEndpoint = useMemo(() => {

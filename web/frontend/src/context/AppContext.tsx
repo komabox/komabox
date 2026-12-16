@@ -1,22 +1,33 @@
 // Copyright 2026 The Komabox Authors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { TokenDialog } from "../components/TokenDialog";
+import { ApiError, apiJSON } from "../lib/api";
 import {
-  ApiError,
-  apiJSON,
+  ensureCapabilities,
+  getSessionState,
   getStoredAccessToken,
   getStoredToken,
-  setClientUnauthorizedHandler,
+  isPublicAdminPath,
   setStoredAccessToken,
   setStoredToken,
-  setUnauthorizedHandler,
+  shouldPromptClientAccessToken,
+  subscribeSession,
+  subscribeUnauthorized,
+  tokenErrorMessage,
   verifyAccessToken,
   verifyAdminToken,
-} from "../lib/api";
-import { isPublicAdminPath, shouldPromptClientAccessToken } from "../lib/authPrompt";
-import type { AdminOverview } from "../types/api";
+} from "../lib/session";
+import type { AdminOverview, HealthzResponse } from "../types/api";
 
 export interface ToastItem {
   id: number;
@@ -39,6 +50,7 @@ interface AppContextValue {
   saveAccessToken: (next: string) => Promise<void>;
   authRequired: boolean;
   adminDisabled: boolean;
+  capabilities: HealthzResponse | null;
   overview: AdminOverview | null;
   overviewUpdatedAt: number;
   overviewError: string | null;
@@ -57,9 +69,8 @@ type TokenDialogState = {
 };
 
 export function AppProvider({ children }: { children: React.ReactNode }) {
-  const [token, setToken] = useState<string>(() => getStoredToken());
-  const [accessToken, setAccessToken] = useState<string>(() => getStoredAccessToken());
-  const [authRevision, setAuthRevision] = useState(0);
+  const session = useSyncExternalStore(subscribeSession, getSessionState, getSessionState);
+  const { adminToken: token, accessToken, authRevision, capabilities } = session;
   const [tokenDialog, setTokenDialog] = useState<TokenDialogState | null>(null);
   const [authRequired, setAuthRequired] = useState(false);
   const [adminDisabled, setAdminDisabled] = useState(false);
@@ -118,14 +129,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const result = await verifyAdminToken(trimmed);
       if (result === "valid") {
         setStoredToken(trimmed);
-        setToken(trimmed);
         setTokenDialog(null);
         setAuthRequired(false);
         notify("Access token updated", "success");
-        const ok = await refreshOverview();
-        if (ok) {
-          setAuthRevision((n) => n + 1);
-        }
+        await refreshOverview();
         return;
       }
       setTokenDialog((prev) =>
@@ -133,10 +140,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           ? {
               ...prev,
               busy: false,
-              error:
-                result === "invalid"
-                  ? "Invalid admin key. Check the key and try again."
-                  : "Could not verify the admin key. Check your connection and try again.",
+              error: tokenErrorMessage("admin", result),
             }
           : prev,
       );
@@ -151,9 +155,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const result = await verifyAccessToken(trimmed);
       if (result === "valid") {
         setStoredAccessToken(trimmed);
-        setAccessToken(trimmed);
         setTokenDialog(null);
-        setAuthRevision((n) => n + 1);
         notify("Client access token updated", "success");
         return;
       }
@@ -162,10 +164,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           ? {
               ...prev,
               busy: false,
-              error:
-                result === "invalid"
-                  ? "Invalid access token. Check the token and try again."
-                  : "Could not verify the access token. Check your connection and try again.",
+              error: tokenErrorMessage("access", result),
             }
           : prev,
       );
@@ -180,29 +179,35 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   useEffect(() => {
-    setUnauthorizedHandler(() => {
-      setAuthRequired(true);
-      setTokenDialog((prev) =>
-        prev?.kind === "admin"
-          ? prev
-          : { kind: "admin", draft: getStoredToken(), busy: false, error: null },
-      );
-    });
-    setClientUnauthorizedHandler(() => {
+    return subscribeUnauthorized((event) => {
+      if (event.scope === "admin") {
+        setAuthRequired(true);
+        setTokenDialog((prev) =>
+          prev?.kind === "admin"
+            ? prev
+            : { kind: "admin", draft: getStoredToken(), busy: false, error: null },
+        );
+        return;
+      }
       // On admin routes, defer to the admin key prompt until an admin key is stored.
       if (!shouldPromptClientAccessToken(window.location.pathname, Boolean(getStoredToken()))) {
         return;
       }
       setTokenDialog(
         (prev) =>
-          prev ?? { kind: "access", draft: getStoredAccessToken(), busy: false, error: null },
+          prev ?? {
+            kind: "access",
+            draft: getStoredAccessToken(),
+            busy: false,
+            error: event.reason === "invalid" ? tokenErrorMessage("access", "invalid") : null,
+          },
       );
     });
-    return () => {
-      setUnauthorizedHandler(null);
-      setClientUnauthorizedHandler(null);
-    };
   }, []);
+
+  useEffect(() => {
+    void ensureCapabilities();
+  }, [authRevision]);
 
   useEffect(() => {
     void refreshOverview();
@@ -262,6 +267,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         saveAccessToken,
         authRequired,
         adminDisabled,
+        capabilities,
         overview,
         overviewUpdatedAt,
         overviewError,

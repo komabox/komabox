@@ -1,72 +1,24 @@
 // Copyright 2026 The Komabox Authors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import type { HealthzResponse } from "../types/api";
+import {
+  ApiError,
+  getStoredAccessToken,
+  getStoredToken,
+  invalidateCapabilities,
+  reportUnauthorizedResponse,
+} from "./session.ts";
 
-const TOKEN_STORAGE_KEY = "komabox_token";
-const ACCESS_TOKEN_STORAGE_KEY = "komabox_access_token";
-
-type UnauthorizedListener = () => void;
-let onUnauthorized: UnauthorizedListener | null = null;
-let onClientUnauthorized: UnauthorizedListener | null = null;
-
-export function setUnauthorizedHandler(fn: UnauthorizedListener | null): void {
-  onUnauthorized = fn;
-}
-
-export function setClientUnauthorizedHandler(fn: UnauthorizedListener | null): void {
-  onClientUnauthorized = fn;
-}
-
-export function getStoredToken(): string {
-  try {
-    return localStorage.getItem(TOKEN_STORAGE_KEY) || "";
-  } catch {
-    return "";
-  }
-}
-
-export function setStoredToken(token: string): void {
-  const trimmed = token.trim();
-  try {
-    if (trimmed) {
-      localStorage.setItem(TOKEN_STORAGE_KEY, trimmed);
-    } else {
-      localStorage.removeItem(TOKEN_STORAGE_KEY);
-    }
-  } catch {
-    // Storage may be unavailable (private mode/quota).
-  }
-}
-
-export function getStoredAccessToken(): string {
-  try {
-    return localStorage.getItem(ACCESS_TOKEN_STORAGE_KEY) || "";
-  } catch {
-    return "";
-  }
-}
-
-export function setStoredAccessToken(token: string): void {
-  const trimmed = token.trim();
-  try {
-    if (trimmed) {
-      localStorage.setItem(ACCESS_TOKEN_STORAGE_KEY, trimmed);
-    } else {
-      localStorage.removeItem(ACCESS_TOKEN_STORAGE_KEY);
-    }
-  } catch {
-    // Storage may be unavailable (private mode/quota).
-  }
-}
-
-export class ApiError extends Error {
-  status: number;
-  constructor(message: string, status: number) {
-    super(message);
-    this.status = status;
-  }
-}
+export {
+  ApiError,
+  getStoredAccessToken,
+  getStoredToken,
+  setStoredAccessToken,
+  setStoredToken,
+  verifyAccessToken,
+  verifyAdminToken,
+} from "./session.ts";
+export type { TokenCheckResult } from "./session.ts";
 
 export interface ApiFetchInit extends RequestInit {
   skipAuthPrompt?: boolean;
@@ -101,7 +53,11 @@ function cacheKeyFor(path: string, authKey: string): string {
   return `${path}::${authKey}`;
 }
 
-export function peekCachedJSON<T>(path: string, maxAgeMs = DEFAULT_PAGE_CACHE_TTL_MS, authToken?: string): T | undefined {
+export function peekCachedJSON<T>(
+  path: string,
+  maxAgeMs = DEFAULT_PAGE_CACHE_TTL_MS,
+  authToken?: string,
+): T | undefined {
   const authKey = authToken ? `Bearer ${authToken}` : resolveAuthToken(path, new Headers());
   const key = cacheKeyFor(path, authKey);
   const entry = jsonCache.get(key);
@@ -124,27 +80,24 @@ export function invalidateApiCache(pathPrefix?: string): void {
   }
 }
 
-export function notifyClientUnauthorized(): void {
-  onClientUnauthorized?.();
-}
-
 export async function apiFetch(path: string, init: ApiFetchInit = {}): Promise<Response> {
-  const { skipAuthPrompt, cacheTtlMs: _ttl, bypassCache: _bypass, accessTokenOnly, ...fetchInit } = init;
+  const { skipAuthPrompt, cacheTtlMs: _ttl, bypassCache: _bypass, accessTokenOnly, ...fetchInit } =
+    init;
   const headers = new Headers(fetchInit.headers);
-  const isClientAPI = path.startsWith("/api/v1/");
   const token = resolveAuthToken(path, headers, accessTokenOnly);
   if (token && !headers.has("Authorization")) {
     headers.set("Authorization", `Bearer ${token}`);
   }
   const resp = await fetch(path, { ...fetchInit, headers });
   if (resp.status === 401 && !skipAuthPrompt) {
-    if (isClientAPI) {
-      notifyClientUnauthorized();
-    } else {
-      onUnauthorized?.();
-    }
+    await reportUnauthorizedResponse(resp, path);
   }
   return resp;
+}
+
+function mutationInvalidatesCapabilities(path: string): boolean {
+  const pathname = path.split("?")[0];
+  return pathname === "/admin/api/settings" || pathname.startsWith("/admin/api/services");
 }
 
 export async function apiJSON<T>(path: string, init: ApiFetchInit = {}): Promise<T> {
@@ -179,7 +132,8 @@ export async function apiJSON<T>(path: string, init: ApiFetchInit = {}): Promise
     const data = await resp.json().catch(() => ({}));
     if (!resp.ok) {
       const msg = typeof data?.error === "string" ? data.error : `Request failed (${resp.status})`;
-      throw new ApiError(msg, resp.status);
+      const code = typeof data?.code === "string" ? data.code : undefined;
+      throw new ApiError(msg, resp.status, code);
     }
     if (isGet && init.cache !== "no-store") {
       if (jsonCache.size >= MAX_JSON_CACHE_ENTRIES) {
@@ -192,6 +146,9 @@ export async function apiJSON<T>(path: string, init: ApiFetchInit = {}): Promise
       jsonCache.set(key, { data, fetchedAt: Date.now() });
     } else if (!isGet) {
       invalidateApiCache();
+      if (mutationInvalidatesCapabilities(path)) {
+        invalidateCapabilities();
+      }
     }
     return data as T;
   };
@@ -254,46 +211,4 @@ export async function apiRaw(path: string, signal?: AbortSignal): Promise<RawRes
     cacheControl,
     bodyText: formatted,
   };
-}
-
-export type TokenCheckResult = "valid" | "invalid" | "error";
-
-async function verifyToken(path: string, token: string): Promise<TokenCheckResult> {
-  try {
-    const resp = await apiFetch(path, {
-      headers: { Authorization: `Bearer ${token}` },
-      skipAuthPrompt: true,
-    });
-    if (resp.ok) return "valid";
-    return resp.status === 401 ? "invalid" : "error";
-  } catch {
-    return "error";
-  }
-}
-
-export function verifyAdminToken(token: string): Promise<TokenCheckResult> {
-  return verifyToken("/admin/api/auth-check", token);
-}
-
-export function verifyAccessToken(token: string): Promise<TokenCheckResult> {
-  return verifyToken("/api/v1/auth-check", token);
-}
-
-export async function fetchHealthz(options?: {
-  accessTokenOnly?: boolean;
-}): Promise<HealthzResponse | null> {
-  try {
-    const headers = new Headers();
-    const token = options?.accessTokenOnly
-      ? getStoredAccessToken()
-      : getStoredToken() || getStoredAccessToken();
-    if (token) {
-      headers.set("Authorization", `Bearer ${token}`);
-    }
-    const resp = await fetch("/healthz", { headers });
-    if (!resp.ok) return null;
-    return (await resp.json()) as HealthzResponse;
-  } catch {
-    return null;
-  }
 }

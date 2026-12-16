@@ -6,13 +6,13 @@ import { Link, useLocation, useNavigate, useSearchParams } from "react-router-do
 import { ChevronLeft, ChevronRight, Search, Terminal } from "lucide-react";
 import { useApp } from "../context/AppContext";
 import { SeriesCard } from "../components/SeriesCard";
-import { apiJSON, DEFAULT_PAGE_CACHE_TTL_MS, fetchHealthz, peekCachedJSON } from "../lib/api";
+import { apiJSON, DEFAULT_PAGE_CACHE_TTL_MS, peekCachedJSON } from "../lib/api";
 import { useDocumentTitle } from "../lib/documentTitle";
 import { ANILIST_LOGO_URL, fmtCatalogSource, fmtCategory, fmtDate } from "../lib/format";
-import type { BrowseResult, HealthzResponse } from "../types/api";
+import type { BrowseResult } from "../types/api";
 
 export function BrowsePage() {
-  const { notify } = useApp();
+  const { notify, capabilities } = useApp();
   useDocumentTitle("Browse & Search", "Komabox Admin");
   const location = useLocation();
   const navigate = useNavigate();
@@ -31,7 +31,6 @@ export function BrowsePage() {
   const [nocacheInput, setNocacheInput] = useState(nocache);
   const [directId, setDirectId] = useState("");
   const [result, setResult] = useState<BrowseResult | null>(null);
-  const [healthz, setHealthz] = useState<HealthzResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -51,27 +50,17 @@ export function BrowsePage() {
     setNocacheInput(nocache);
   }, [nocache]);
 
-  useEffect(() => {
-    let cancelled = false;
-    void fetchHealthz().then((h) => {
-      if (!cancelled && h) setHealthz(h);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  const defaultCategoryLabel = healthz?.defaultCategory
-    ? fmtCategory(healthz.defaultCategory)
+  const defaultCategoryLabel = capabilities?.defaultCategory
+    ? fmtCategory(capabilities.defaultCategory)
     : "";
   const defaultSortLabel =
-    healthz?.defaultSort === "id"
+    capabilities?.defaultSort === "id"
       ? "Latest"
-      : healthz?.defaultSort === "leechers"
+      : capabilities?.defaultSort === "leechers"
         ? "Leechers"
-        : healthz?.defaultSort === "downloads"
+        : capabilities?.defaultSort === "downloads"
           ? "Completed"
-          : healthz?.defaultSort === "seeders"
+          : capabilities?.defaultSort === "seeders"
             ? "Seeders"
             : "";
 

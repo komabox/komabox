@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   ACCESS_TOKEN_REQUIRED_MESSAGE,
   ADMIN_KEY_VERIFY_ERROR_MESSAGE,
+  ApiError,
   INVALID_ACCESS_TOKEN_MESSAGE,
   INVALID_ADMIN_KEY_MESSAGE,
   bootstrapReaderSession,
@@ -15,11 +16,12 @@ import {
   saveReaderAccessToken,
   setStoredAccessToken,
   setStoredToken,
+  subscribeSession,
   subscribeUnauthorized,
   tokenErrorMessage,
   type UnauthorizedEvent,
 } from "../src/lib/session.ts";
-import { ApiError, apiJSON } from "../src/lib/api.ts";
+import { apiJSON } from "../src/lib/api.ts";
 import { adminApi } from "../src/lib/transport.ts";
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -162,7 +164,7 @@ test("capabilities cache respects token scope and invalidates on token changes",
   );
 });
 
-test("invalidateCapabilities clears the snapshot and refetches for active consumers", async () => {
+test("invalidateCapabilities refetches without flashing null and clears when refetch is false", async () => {
   resetSessionForTests();
   let healthzCalls = 0;
   await withFetch(
@@ -174,9 +176,14 @@ test("invalidateCapabilities clears the snapshot and refetches for active consum
       await ensureCapabilities();
       assert.equal(healthzCalls, 1);
       invalidateCapabilities();
-      assert.equal(getSessionState().capabilities, null);
+      // Keep the prior snapshot visible while the background refetch is in-flight.
+      assert.equal(getSessionState().capabilities?.defaultCategory, "3_1");
       const next = await ensureCapabilities();
       assert.equal(next?.defaultCategory, "3_3");
+      assert.equal(healthzCalls, 2);
+
+      invalidateCapabilities({ refetch: false });
+      assert.equal(getSessionState().capabilities, null);
       assert.equal(healthzCalls, 2);
     },
   );
@@ -371,6 +378,51 @@ test("reader bootstrap adopts a URL token when valid", async () => {
       assert.equal(authChecks[0], "Bearer url-token");
       await ensureCapabilities({ accessTokenOnly: true });
       assert.ok(healthzHeaders.includes("Bearer url-token"));
+    },
+  );
+});
+
+test("transient /healthz failure followed by access 401 still opens the reader token gate", async () => {
+  resetSessionForTests();
+  await withFetch(
+    async () => new Response("server error", { status: 503 }),
+    async () => {
+      await bootstrapReaderSession("");
+      let state = getSessionState();
+      assert.equal(state.reader.authReady, true);
+      assert.equal(state.reader.tokenRequired, false);
+      assert.equal(state.reader.gateOpen, false);
+
+      reportUnauthorized({ path: "/api/v1/browse", code: "access_token_required" });
+      state = getSessionState();
+      assert.equal(state.reader.tokenRequired, true);
+      assert.equal(state.reader.gateOpen, true);
+      assert.equal(state.reader.gateMessage, ACCESS_TOKEN_REQUIRED_MESSAGE);
+    },
+  );
+});
+
+test("reader remount refreshes capabilities without flapping authReady to false", async () => {
+  resetSessionForTests();
+  await withFetch(
+    async () => jsonResponse(healthzBody({ accessTokenRequired: false })),
+    async () => {
+      await bootstrapReaderSession("");
+      assert.equal(getSessionState().reader.authReady, true);
+
+      const observedAuthReady: boolean[] = [];
+      const unsubscribe = subscribeSession(() => {
+        observedAuthReady.push(getSessionState().reader.authReady);
+      });
+      try {
+        setStoredToken("admin-token");
+        await ensureCapabilities();
+        await bootstrapReaderSession("");
+      } finally {
+        unsubscribe();
+      }
+      assert.equal(getSessionState().reader.authReady, true);
+      assert.equal(observedAuthReady.includes(false), false);
     },
   );
 });

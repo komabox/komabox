@@ -14,7 +14,7 @@ export interface DebridServiceFormProps {
   testResult?: ServiceTestResult;
   busy: boolean;
   testing: boolean;
-  saveDisabled: boolean;
+  saveDisabled?: boolean;
   saveLabel: string;
   savingLabel: string;
   className: string;
@@ -48,6 +48,7 @@ export function DebridServiceForm({
 }: DebridServiceFormProps) {
   const hasDraft = hasCredentialDraft(service, draft);
   const verifyDisabled = testing || busy || (!service.configured && !hasDraft);
+  const isSaveDisabled = saveDisabled ?? (busy || !hasDraft);
   return (
     <form
       onSubmit={(event) => {
@@ -86,7 +87,7 @@ export function DebridServiceForm({
           {trailingActions}
           <button
             type="submit"
-            disabled={saveDisabled}
+            disabled={isSaveDisabled}
             className="inline-flex items-center gap-1.5 rounded-lg bg-brand-600 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-brand-500 disabled:opacity-60"
           >
             <Save className="h-3.5 w-3.5" />

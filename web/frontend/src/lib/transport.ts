@@ -20,7 +20,6 @@ import type {
   LibrarySeriesMatchRequest,
   LogsClearResponse,
   LogsQueryResult,
-  PagesResult,
   ReleaseUnitUpdateRequest,
   ReleaseUnitsResponse,
   ReposResponse,
@@ -106,7 +105,7 @@ export function buildSeriesReleasesEndpoint(
   return `/api/v1/manga/${enc(seriesId)}/releases${query ? `?${query}` : ""}`;
 }
 
-export function buildReleaseSeriesEndpoint(releaseToken: string): string {
+function buildReleaseSeriesEndpoint(releaseToken: string): string {
   return `/api/v1/release/${enc(releaseToken)}/series`;
 }
 
@@ -122,11 +121,11 @@ export function buildIndexerSearchEndpoint(params: IndexerSearchParams = {}): st
   return `/admin/api/indexer/search?${qs.toString()}`;
 }
 
-export function buildDownloadsEndpoint(params: { refresh?: boolean } = {}): string {
+function buildDownloadsEndpoint(params: { refresh?: boolean } = {}): string {
   return `/admin/api/downloads${params.refresh ? "?refresh=true" : ""}`;
 }
 
-export function buildLibraryEndpoint(params: LibraryListParams = {}): string {
+function buildLibraryEndpoint(params: LibraryListParams = {}): string {
   const qs = new URLSearchParams({
     scope: params.scope || "local",
     filter: params.filter || "all",
@@ -137,7 +136,7 @@ export function buildLibraryEndpoint(params: LibraryListParams = {}): string {
   return `/admin/api/library?${qs.toString()}`;
 }
 
-export function buildLogsEndpoint(
+function buildLogsEndpoint(
   params: URLSearchParams,
   suffix = "",
 ): string {
@@ -146,8 +145,19 @@ export function buildLogsEndpoint(
 }
 
 const INVALIDATE = {
-  settings: ["/admin/api/settings", "/admin/api/overview"],
-  services: ["/admin/api/services", "/admin/api/settings", "/admin/api/overview"],
+  settings: [
+    "/admin/api/settings",
+    "/admin/api/overview",
+    "/admin/api/indexer",
+    "/api/v1/",
+  ],
+  services: [
+    "/admin/api/services",
+    "/admin/api/settings",
+    "/admin/api/overview",
+    "/admin/api/indexer",
+    "/api/v1/",
+  ],
   downloads: [
     "/admin/api/downloads",
     "/admin/api/overview",
@@ -187,23 +197,19 @@ async function requestJson<T>(path: string, init: InternalRequestInit = {}): Pro
   return apiJSON<T>(path, apiInit);
 }
 
+type CatalogParams = {
+  q?: string;
+  category?: string;
+  sort?: string;
+  page?: number;
+  nocache?: boolean;
+};
+
 export const clientApi = {
   repos(options: TransportOptions = {}) {
     return requestJson<ReposResponse>("/api/v1/repos", options);
   },
-  browse(
-    params: { q?: string; category?: string; sort?: string; page?: number; nocache?: boolean } = {},
-    options: TransportOptions = {},
-  ) {
-    return requestJson<BrowseResult>(
-      buildCatalogEndpoint({ ...params, q: params.q || "" }),
-      options,
-    );
-  },
-  search(
-    params: { q?: string; category?: string; sort?: string; page?: number; nocache?: boolean } = {},
-    options: TransportOptions = {},
-  ) {
+  browse(params: CatalogParams = {}, options: TransportOptions = {}) {
     return requestJson<BrowseResult>(buildCatalogEndpoint(params), options);
   },
   getSeries(seriesId: string, options: TransportOptions = {}) {
@@ -227,17 +233,6 @@ export const clientApi = {
   resolveReleaseSeries(releaseToken: string, options: TransportOptions = {}) {
     return requestJson<SeriesResolutionResponse>(
       buildReleaseSeriesEndpoint(releaseToken),
-      options,
-    );
-  },
-  getStreamPages(
-    releaseToken: string,
-    params: { uncached?: string } = {},
-    options: TransportOptions = {},
-  ) {
-    const query = queryString({ uncached: params.uncached });
-    return requestJson<PagesResult>(
-      `/api/v1/stream/${enc(releaseToken)}/pages${query}`,
       options,
     );
   },
@@ -459,7 +454,7 @@ export const adminApi = {
       ...options,
       method: "POST",
       body: { url },
-      invalidate: false,
+      invalidate: NO_INVALIDATE,
     });
   },
   anilistSearch(query: string, options: TransportOptions = {}) {

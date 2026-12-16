@@ -30,9 +30,9 @@ import { useWebReaderDownscale, withDownscaleParam } from "./useWebReaderPrefs";
 import type { ReleaseItem } from "../types/api";
 
 /** Host labels already include volume/chapter numbers, so show the name as-is. */
-export const READER_MESSAGES = { chapterLabel: "{name}" };
+const READER_MESSAGES = { chapterLabel: "{name}" };
 
-export interface ReaderExperienceOptions {
+interface ReaderExperienceOptions {
   releaseToken: string;
   seriesParam: string;
   uncached: string;
@@ -45,7 +45,7 @@ export interface ReaderExperienceOptions {
   accessTokenOnly?: boolean;
 }
 
-export interface ReaderExperienceResult {
+interface ReaderExperienceResult {
   seriesId: string;
   seriesTitle: string;
   chapterLabel: string;
@@ -53,6 +53,17 @@ export interface ReaderExperienceResult {
   source: ReaderSource;
   initialPage: number;
   recordPage: (page: number) => void;
+}
+
+function isModifiedNavigationClick(event: ReaderHostActionEvent): boolean {
+  return (
+    event.defaultPrevented ||
+    event.button !== 0 ||
+    event.metaKey ||
+    event.ctrlKey ||
+    event.shiftKey ||
+    event.altKey
+  );
 }
 
 const authAwareFetch: typeof fetch = async (input, init) => {
@@ -98,7 +109,7 @@ function releaseToRef(release: ReleaseItem): ChapterRef {
   };
 }
 
-export function useReaderExperience(opts: ReaderExperienceOptions): ReaderExperienceResult {
+function useReaderExperience(opts: ReaderExperienceOptions): ReaderExperienceResult {
   const {
     releaseToken: decodedToken,
     seriesParam,
@@ -112,24 +123,48 @@ export function useReaderExperience(opts: ReaderExperienceOptions): ReaderExperi
     accessTokenOnly = false,
   } = opts;
 
+  const navLabel = navState?.chapterLabel?.trim() || "";
+  const navTitle = navState?.seriesTitle?.trim() || "";
+
   const [downscale] = useWebReaderDownscale();
   const [resolvedSeriesId, setResolvedSeriesId] = useState(seriesParam);
-  const [chapterLabel, setChapterLabel] = useState(navState?.chapterLabel ?? "");
-  const [labelReady, setLabelReady] = useState(Boolean(navState?.chapterLabel));
-  const [seriesTitle, setSeriesTitle] = useState(navState?.seriesTitle ?? "");
+  const [chapterLabel, setChapterLabel] = useState(navLabel);
+  const [labelReady, setLabelReady] = useState(Boolean(navLabel));
+  const [seriesTitle, setSeriesTitle] = useState(navTitle);
   const [coverUrl, setCoverUrl] = useState("");
   const seriesIdRef = useRef(seriesParam);
+  const chapterLabelRef = useRef(chapterLabel);
+  chapterLabelRef.current = chapterLabel;
+
+  const prevContextRef = useRef({ token: decodedToken, seriesParam });
+  useEffect(() => {
+    const prev = prevContextRef.current;
+    if (prev.token === decodedToken && prev.seriesParam === seriesParam) {
+      if (navLabel) {
+        setChapterLabel(navLabel);
+        setLabelReady(true);
+      }
+      return;
+    }
+    const sameKnownSeries = Boolean(seriesParam && seriesParam === prev.seriesParam);
+    prevContextRef.current = { token: decodedToken, seriesParam };
+
+    if (!sameKnownSeries) {
+      seriesIdRef.current = seriesParam;
+      setResolvedSeriesId(seriesParam);
+      setSeriesTitle(navTitle);
+      setCoverUrl("");
+    } else if (navTitle) {
+      setSeriesTitle(navTitle);
+    }
+
+    setChapterLabel(navLabel);
+    setLabelReady(Boolean(navLabel));
+  }, [decodedToken, seriesParam, navLabel, navTitle]);
 
   useEffect(() => {
     seriesIdRef.current = seriesParam || resolvedSeriesId;
   }, [seriesParam, resolvedSeriesId]);
-
-  useEffect(() => {
-    const nextLabel = navState?.chapterLabel?.trim();
-    if (!nextLabel) return;
-    setChapterLabel(nextLabel);
-    setLabelReady(true);
-  }, [decodedToken, navState?.chapterLabel]);
 
   const ensureSeriesId = useCallback(async (): Promise<string> => {
     if (seriesIdRef.current) return seriesIdRef.current;
@@ -243,13 +278,11 @@ export function useReaderExperience(opts: ReaderExperienceOptions): ReaderExperi
   // release token. Decorate it from the series release list: display name,
   // prev/next neighbours, and the chapter panel's refs and rich rows.
   const source = useMemo<ReaderSource>(() => {
-    const fallbackLabel = chapterLabel.trim();
-
     const decorate = (chapter: ReaderChapter, releases: ReleaseItem[]): ReaderChapter => {
       const ordered = orderReleases(releases);
       const position = ordered.findIndex((release) => release.releaseToken === chapter.id);
       const release = position >= 0 ? ordered[position] : undefined;
-      const label = release ? fmtReleaseChapterLabel(release) : fallbackLabel;
+      const label = release ? fmtReleaseChapterLabel(release) : chapterLabelRef.current.trim();
       const prev = position > 0 ? releaseToRef(ordered[position - 1]) : null;
       const next =
         position >= 0 && position < ordered.length - 1
@@ -291,7 +324,7 @@ export function useReaderExperience(opts: ReaderExperienceOptions): ReaderExperi
         return releases.map(releaseToRef);
       },
     };
-  }, [baseSource, chapterLabel, loadReleases, downscale]);
+  }, [baseSource, loadReleases, downscale]);
 
   const resolvedInitialPage = useMemo(() => {
     if (pageParam !== null) {
@@ -303,6 +336,8 @@ export function useReaderExperience(opts: ReaderExperienceOptions): ReaderExperi
     }
     return 0;
   }, [decodedToken, pageParam, resumeFromProgress]);
+  const initialPageRef = useRef(resolvedInitialPage);
+  initialPageRef.current = resolvedInitialPage;
 
   const seriesId = seriesParam || resolvedSeriesId;
   const latestRef = useRef<{
@@ -318,17 +353,20 @@ export function useReaderExperience(opts: ReaderExperienceOptions): ReaderExperi
     chapterLabel: chapterLabel || "Chapter",
     filters: {},
   });
-  latestRef.current = {
-    seriesId,
-    seriesTitle,
-    coverUrl,
-    chapterLabel: chapterLabel || "Chapter",
-    filters: {
-      ...(uncached ? { uncached } : {}),
-      ...(category ? { category } : {}),
-      ...(viewAll ? { viewAll: true } : {}),
-    },
-  };
+
+  useEffect(() => {
+    latestRef.current = {
+      seriesId,
+      seriesTitle,
+      coverUrl,
+      chapterLabel: chapterLabel || "Chapter",
+      filters: {
+        ...(uncached ? { uncached } : {}),
+        ...(category ? { category } : {}),
+        ...(viewAll ? { viewAll: true } : {}),
+      },
+    };
+  }, [seriesId, seriesTitle, coverUrl, chapterLabel, uncached, category, viewAll]);
 
   const pendingPageRef = useRef<number | null>(null);
   const timerRef = useRef<number | null>(null);
@@ -362,22 +400,18 @@ export function useReaderExperience(opts: ReaderExperienceOptions): ReaderExperi
     [flushProgress],
   );
 
+  // Seed initial reading progress once per chapter/series readiness without re-running on page turns.
   useEffect(() => {
     if (!labelReady || !seriesId) return;
-    pendingPageRef.current = resolvedInitialPage;
+    if (pendingPageRef.current === null) {
+      pendingPageRef.current = initialPageRef.current;
+    }
     if (timerRef.current !== null) window.clearTimeout(timerRef.current);
     timerRef.current = window.setTimeout(() => {
       timerRef.current = null;
       flushProgress();
     }, 300);
-    return () => {
-      if (timerRef.current !== null) {
-        window.clearTimeout(timerRef.current);
-        timerRef.current = null;
-        flushProgress();
-      }
-    };
-  }, [decodedToken, labelReady, seriesId, resolvedInitialPage, flushProgress]);
+  }, [decodedToken, labelReady, seriesId, flushProgress]);
 
   useEffect(
     () => () => {
@@ -433,7 +467,6 @@ export function ReaderHost({
   renderOverlay,
 }: ReaderHostProps) {
   const { releaseToken = "" } = useParams();
-  const decodedToken = decodeURIComponent(releaseToken);
   const location = useLocation();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -442,7 +475,7 @@ export function ReaderHost({
   const { uncached, category, viewAll, pageParam, seriesParam } = route;
 
   const experience = useReaderExperience({
-    releaseToken: decodedToken,
+    releaseToken,
     seriesParam,
     uncached,
     category,
@@ -470,10 +503,10 @@ export function ReaderHost({
           else next.delete("page");
           return next;
         },
-        { replace: true },
+        { replace: true, state: location.state },
       );
     },
-    [mode, setSearchParams],
+    [mode, setSearchParams, location.state],
   );
 
   const toggleViewAll = useCallback(() => {
@@ -484,9 +517,9 @@ export function ReaderHost({
         else next.set("view", "all");
         return next;
       },
-      { replace: true },
+      { replace: true, state: location.state },
     );
-  }, [setSearchParams, viewAll]);
+  }, [setSearchParams, viewAll, location.state]);
 
   const requestChapter = useCallback(
     (ref: ChapterRef) => {
@@ -538,7 +571,7 @@ export function ReaderHost({
 
   const openBookDetails = useCallback(
     (event: ReaderHostActionEvent) => {
-      if (!bookHref) return;
+      if (!bookHref || isModifiedNavigationClick(event)) return;
       event.preventDefault();
       navigate(bookHref);
     },
@@ -547,6 +580,7 @@ export function ReaderHost({
 
   const openHome = useCallback(
     (event: ReaderHostActionEvent) => {
+      if (isModifiedNavigationClick(event)) return;
       event.preventDefault();
       navigate("/");
     },
@@ -554,7 +588,7 @@ export function ReaderHost({
   );
 
   const chrome: ReaderHostChrome = {
-    decodedToken,
+    decodedToken: releaseToken,
     seriesId,
     seriesTitle,
     chapterLabel,
@@ -569,7 +603,7 @@ export function ReaderHost({
     <Reader
       key={viewAll ? "all" : "files"}
       source={source}
-      chapterId={decodedToken}
+      chapterId={releaseToken}
       initialPage={initialPage}
       theme="dark"
       messages={READER_MESSAGES}

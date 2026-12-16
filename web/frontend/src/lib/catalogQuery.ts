@@ -75,7 +75,10 @@ export function useCatalogResult(
       return;
     }
     let cancelled = false;
-    const cached = peekCache && !bypassCache ? peekCachedJSON<BrowseResult>(endpoint) : undefined;
+    const cached =
+      peekCache && !bypassCache
+        ? peekCachedJSON<BrowseResult>(endpoint, { accessTokenOnly })
+        : undefined;
     if (cached) {
       setResult(cached);
       setLoading(false);
@@ -187,9 +190,7 @@ export function useCatalogQuery(options: CatalogQueryOptions): CatalogQueryState
         page: values.page,
         nocache: withNocache && values.nocache,
       };
-      return values.q.trim()
-        ? clientApi.search(params, init)
-        : clientApi.browse(params, init);
+      return clientApi.browse(params, init);
     },
     [values.q, values.category, values.sort, values.page, values.nocache, withNocache],
   );

@@ -12,7 +12,7 @@ export function ReaderPage() {
     <ReaderHost
       mode="admin"
       apiToken={accessToken || token}
-      onNotify={(message, tone) => notify(message, tone)}
+      onNotify={notify}
       renderChrome={(chrome) => (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-neutral-800 bg-neutral-900/90 px-3.5 py-2.5">
           <div className="flex items-center gap-2.5">

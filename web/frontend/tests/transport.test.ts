@@ -39,16 +39,24 @@ test("transport path builders encode params consistently", () => {
 test("typed transport mutations use scoped cache invalidation", async () => {
   invalidateApiCache();
   const calls: Array<{ method: string; url: string; body: string | null }> = [];
+  const browsePath = "/api/v1/browse?page=1";
+  const indexerPath = "/admin/api/indexer/search?page=1&sort=seeders";
   await withFetch(
     async (input, init) => {
       const url = String(input);
       const method = (init?.method || "GET").toUpperCase();
       calls.push({ method, url, body: typeof init?.body === "string" ? init.body : null });
-      if (url === "/api/v1/browse?page=1") {
+      if (url === browsePath) {
+        return jsonResponse({ items: [], page: 1, hasNextPage: false, source: "html" });
+      }
+      if (url === indexerPath) {
         return jsonResponse({ items: [], page: 1, hasNextPage: false, source: "html" });
       }
       if (url === "/admin/api/settings" && method === "PUT") {
         return jsonResponse({ nyaaUrl: "" });
+      }
+      if (url === "/admin/api/services/sample" && method === "PUT") {
+        return jsonResponse({ services: [] });
       }
       if (url === "/admin/api/downloads" && method === "POST") {
         return jsonResponse({ status: "ok", source: "p2p" });
@@ -60,33 +68,55 @@ test("typed transport mutations use scoped cache invalidation", async () => {
     },
     async () => {
       await clientApi.browse({ page: 1 }, { cacheTtlMs: 60_000, skipAuthPrompt: true });
-      assert.ok(peekCachedJSON("/api/v1/browse?page=1", 60_000));
+      await adminApi.listIndexer({ page: 1, sort: "seeders" }, { cacheTtlMs: 60_000, skipAuthPrompt: true });
+      assert.ok(peekCachedJSON(browsePath, 60_000));
+      assert.ok(peekCachedJSON(indexerPath, 60_000));
 
-      await adminApi.updateSettings({ cacheBypass: true }, { skipAuthPrompt: true });
-      // Settings mutation leaves unrelated catalog cache intact.
-      assert.ok(peekCachedJSON("/api/v1/browse?page=1", 60_000));
-
+      // Verification endpoints leave cached views intact.
       await adminApi.testService("sample", { apiKey: "key" }, { skipAuthPrompt: true });
-      assert.ok(peekCachedJSON("/api/v1/browse?page=1", 60_000));
+      assert.ok(peekCachedJSON(browsePath, 60_000));
+      assert.ok(peekCachedJSON(indexerPath, 60_000));
 
+      // Settings mutations invalidate both catalog and indexer caches.
+      await adminApi.updateSettings({ cacheBypass: true }, { skipAuthPrompt: true });
+      assert.equal(peekCachedJSON(browsePath, 60_000), undefined);
+      assert.equal(peekCachedJSON(indexerPath, 60_000), undefined);
+
+      // Re-populate caches, then verify service mutations invalidate both.
+      await clientApi.browse({ page: 1 }, { cacheTtlMs: 60_000, skipAuthPrompt: true });
+      await adminApi.listIndexer({ page: 1, sort: "seeders" }, { cacheTtlMs: 60_000, skipAuthPrompt: true });
+      assert.ok(peekCachedJSON(browsePath, 60_000));
+      assert.ok(peekCachedJSON(indexerPath, 60_000));
+
+      await adminApi.updateService("sample", { enabled: true }, { skipAuthPrompt: true });
+      assert.equal(peekCachedJSON(browsePath, 60_000), undefined);
+      assert.equal(peekCachedJSON(indexerPath, 60_000), undefined);
+
+      // Download mutations invalidate catalog/release caches.
+      await clientApi.browse({ page: 1 }, { cacheTtlMs: 60_000, skipAuthPrompt: true });
+      assert.ok(peekCachedJSON(browsePath, 60_000));
       await adminApi.startDownload(
         { infoHash: "abc", pinned: true },
         { skipAuthPrompt: true },
       );
-      // Download mutations invalidate catalog/release caches.
-      assert.equal(peekCachedJSON("/api/v1/browse?page=1", 60_000), undefined);
+      assert.equal(peekCachedJSON(browsePath, 60_000), undefined);
     },
   );
 
   assert.deepEqual(
     calls.map((c) => `${c.method} ${c.url}`),
     [
-      "GET /api/v1/browse?page=1",
-      "PUT /admin/api/settings",
+      `GET ${browsePath}`,
+      `GET ${indexerPath}`,
       "POST /admin/api/services/sample/test",
+      "PUT /admin/api/settings",
+      `GET ${browsePath}`,
+      `GET ${indexerPath}`,
+      "PUT /admin/api/services/sample",
+      `GET ${browsePath}`,
       "POST /admin/api/downloads",
     ],
   );
-  assert.equal(calls[1].body, JSON.stringify({ cacheBypass: true }));
   assert.equal(calls[2].body, JSON.stringify({ credentials: { apiKey: "key" } }));
+  assert.equal(calls[3].body, JSON.stringify({ cacheBypass: true }));
 });

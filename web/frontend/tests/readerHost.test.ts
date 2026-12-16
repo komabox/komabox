@@ -59,6 +59,10 @@ test("buildSeriesPath and buildReaderNavState share reader link semantics", () =
     buildSeriesPath("al:777", { uncached: "p2p", category: "3_1" }, "public"),
     "/manga/al%3A777?uncached=p2p&category=3_1",
   );
+  assert.equal(
+    buildSeriesPath("al:777", { release: "tok/1" }, "public"),
+    "/manga/al%3A777?release=tok%2F1",
+  );
   assert.equal(buildSeriesPath("", {}, "admin"), "/admin/browse");
   assert.equal(buildSeriesPath("", {}, "public"), "/browse");
   assert.deepEqual(

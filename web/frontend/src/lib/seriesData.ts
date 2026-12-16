@@ -8,7 +8,6 @@ import {
   buildSeriesReleasesEndpoint,
   clientApi,
 } from "./transport.ts";
-export { buildSeriesDetailEndpoint, buildSeriesReleasesEndpoint } from "./transport.ts";
 import type {
   DiscoverSort,
   ReleaseItem,
@@ -78,20 +77,40 @@ export function useSeriesData(options: UseSeriesDataOptions): SeriesDataState {
   );
   const [detail, setDetail] = useState<SeriesDetail | null>(null);
   const [releases, setReleases] = useState<ReleaseItem[]>([]);
-  const [loadingDetail, setLoadingDetail] = useState(true);
-  const [loadingReleases, setLoadingReleases] = useState(true);
+  const [loadingDetail, setLoadingDetail] = useState(enabled);
+  const [loadingReleases, setLoadingReleases] = useState(enabled);
   const [discovering, setDiscovering] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
   const [releasesError, setReleasesError] = useState<string | null>(null);
   const [reloadNonce, setReloadNonce] = useState(0);
+  const mountedRef = useRef(true);
+  const releasesReqSeqRef = useRef(0);
+  const discoverReqSeqRef = useRef(0);
+  const lastDetailReloadNonceRef = useRef(0);
+  const lastReleasesReloadNonceRef = useRef(0);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const reload = useCallback(() => setReloadNonce((n) => n + 1), []);
 
   useEffect(() => {
-    if (!enabled) return;
+    if (!enabled) {
+      setLoadingDetail(false);
+      setDetailError(null);
+      return;
+    }
     let cancelled = false;
-    const bypass = reloadNonce > 0;
-    const cached = peekCache && !bypass ? peekCachedJSON<SeriesDetail>(detailEndpoint) : undefined;
+    const bypass = reloadNonce !== lastDetailReloadNonceRef.current;
+    lastDetailReloadNonceRef.current = reloadNonce;
+    const cached =
+      peekCache && !bypass
+        ? peekCachedJSON<SeriesDetail>(detailEndpoint, { accessTokenOnly })
+        : undefined;
     if (cached) {
       setDetail(cached);
       setLoadingDetail(false);
@@ -120,7 +139,7 @@ export function useSeriesData(options: UseSeriesDataOptions): SeriesDataState {
     return () => {
       cancelled = true;
     };
-  }, [detailEndpoint, accessTokenOnly, enabled, peekCache, reloadNonce]);
+  }, [detailEndpoint, seriesId, accessTokenOnly, enabled, peekCache, reloadNonce]);
 
   const fetchReleases = useCallback(
     async (fetchOptions?: {
@@ -129,19 +148,24 @@ export function useSeriesData(options: UseSeriesDataOptions): SeriesDataState {
       forceRefresh?: boolean;
     }) => {
       if (!enabled) return;
+      const reqSeq = ++releasesReqSeqRef.current;
       const silent = fetchOptions?.silent ?? false;
       const discoverSort = fetchOptions?.discoverSort;
       const forceRefresh = fetchOptions?.forceRefresh ?? false;
-      const bypass = Boolean(discoverSort || forceRefresh || silent || reloadNonce > 0);
+      const bypass = Boolean(discoverSort || forceRefresh || silent);
       const cached =
-        !bypass && peekCache ? peekCachedJSON<ReleasesResponse>(releasesEndpoint) : undefined;
+        !bypass && peekCache
+          ? peekCachedJSON<ReleasesResponse>(releasesEndpoint, { accessTokenOnly })
+          : undefined;
       if (cached) {
         setReleases(cached.releases || []);
         setLoadingReleases(false);
       } else if (!silent) {
         setLoadingReleases(true);
       }
+      const discoverSeq = discoverSort ? ++discoverReqSeqRef.current : 0;
       if (discoverSort) setDiscovering(true);
+      const isCurrent = () => mountedRef.current && releasesReqSeqRef.current === reqSeq;
       try {
         const res = await clientApi.getReleases(
           seriesId,
@@ -157,6 +181,7 @@ export function useSeriesData(options: UseSeriesDataOptions): SeriesDataState {
             bypassCache: bypass,
           },
         );
+        if (!isCurrent()) return;
         const nextReleases = res.releases || [];
         setReleases(nextReleases);
         setReleasesError(null);
@@ -164,20 +189,24 @@ export function useSeriesData(options: UseSeriesDataOptions): SeriesDataState {
           onDiscoverCompleteRef.current?.(discoverSort, nextReleases.length);
         }
       } catch (err) {
+        if (!isCurrent()) return;
         const msg = err instanceof Error ? err.message : "Failed to load releases.";
         if (!silent && !cached) {
           setReleasesError(msg);
           onReleasesErrorRef.current?.(msg);
         }
       } finally {
-        setLoadingReleases(false);
-        if (discoverSort) setDiscovering(false);
+        if (isCurrent()) {
+          setLoadingReleases(false);
+        }
+        if (discoverSort && mountedRef.current && discoverReqSeqRef.current === discoverSeq) {
+          setDiscovering(false);
+        }
       }
     },
     [
       enabled,
       releasesEndpoint,
-      reloadNonce,
       peekCache,
       seriesId,
       view,
@@ -188,8 +217,17 @@ export function useSeriesData(options: UseSeriesDataOptions): SeriesDataState {
   );
 
   useEffect(() => {
-    if (!enabled) return;
-    void fetchReleases({ forceRefresh: reloadNonce > 0 });
+    if (!enabled) {
+      releasesReqSeqRef.current++;
+      discoverReqSeqRef.current++;
+      setLoadingReleases(false);
+      setReleasesError(null);
+      setDiscovering(false);
+      return;
+    }
+    const forceRefresh = reloadNonce !== lastReleasesReloadNonceRef.current;
+    lastReleasesReloadNonceRef.current = reloadNonce;
+    void fetchReleases({ forceRefresh });
   }, [enabled, fetchReleases, reloadNonce]);
 
   const hasDownloading = useMemo(

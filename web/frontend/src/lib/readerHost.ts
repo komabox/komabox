@@ -18,7 +18,6 @@ export interface ReaderNavState {
   seriesTitle?: string;
 }
 
-/** Build a reader link state object containing only non-empty navigation values. */
 export function buildReaderNavState(input: {
   backTo?: string;
   browseFrom?: string;
@@ -33,16 +32,16 @@ export function buildReaderNavState(input: {
   return out;
 }
 
-/** Build a series page URL for the admin or public reader-facing shell. */
 export function buildSeriesPath(
   seriesId: string,
-  options: { uncached?: string; category?: string } = {},
+  options: { uncached?: string; category?: string; release?: string } = {},
   mode: "admin" | "public" = "public",
 ): string {
   if (!seriesId) return mode === "admin" ? "/admin/browse" : "/browse";
   const qs = new URLSearchParams();
   if (options.uncached) qs.set("uncached", options.uncached);
   if (options.category) qs.set("category", options.category);
+  if (options.release) qs.set("release", options.release);
   const query = qs.toString();
   const base =
     mode === "admin"
@@ -62,12 +61,10 @@ function readerPathQuery(opts: ReaderPathOptions): string {
   return query ? `?${query}` : "";
 }
 
-/** Build a reader URL for the reader-facing shell. */
 export function buildReadPath(releaseToken: string, opts: ReaderPathOptions = {}): string {
   return `/read/${encodeURIComponent(releaseToken)}${readerPathQuery(opts)}`;
 }
 
-/** Build a reader URL for the admin dashboard shell. */
 export function buildAdminReadPath(releaseToken: string, opts: ReaderPathOptions = {}): string {
   return `/admin/reader/${encodeURIComponent(releaseToken)}${readerPathQuery(opts)}`;
 }
@@ -93,7 +90,7 @@ export function parseReaderRouteParams(searchParams: URLSearchParams): ReaderRou
 }
 
 /** Ascending reading order; volume-only releases follow numbered chapters. */
-export function chapterSortKey(release: ReleaseItem): number {
+function chapterSortKey(release: ReleaseItem): number {
   if (release.chapterNumber >= 0) return release.chapterNumber;
   if (release.volumeNumber > 0) return release.volumeNumber;
   return Number.POSITIVE_INFINITY;

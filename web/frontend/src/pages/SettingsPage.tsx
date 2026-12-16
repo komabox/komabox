@@ -8,22 +8,37 @@ import { ClientRepoCard } from "../components/ClientRepoCard";
 import { IndexerUrlField } from "../components/IndexerUrlField";
 import { ServerUrlRow } from "../components/ServerUrlRow";
 import { useApp } from "../context/AppContext";
-import { SORT_OPTIONS } from "../lib/catalogLabels";
+import { CATEGORY_OPTIONS, SORT_OPTIONS } from "../lib/catalogLabels";
 import { useDocumentTitle } from "../lib/documentTitle";
-import {
-  CATEGORY_OPTIONS,
-  SETTINGS_COPY,
-  UNCACHED_POLICY_DESCRIPTIONS,
-} from "../lib/settingsCopy";
+import { SETTINGS_COPY, UNCACHED_POLICY_DESCRIPTIONS } from "../lib/settingsCopy";
 import {
   DEFAULT_SETTINGS_FORM,
   settingsFormFromAdmin,
   settingsFormPatch,
   uncachedPolicyOptions,
   type SettingsFormState,
+  type SettingsPatchField,
 } from "../lib/settingsForm";
 import { adminApi } from "../lib/transport";
 import type { AdminSettings } from "../types/api";
+
+const SETTINGS_PAGE_FIELDS: readonly SettingsPatchField[] = [
+  "nyaaUrl",
+  "defaultUncachedPolicy",
+  "defaultSort",
+  "defaultCategory",
+  "storageLimitBytes",
+  "debridCacheLimitBytes",
+  "p2pSeedRatio",
+  "p2pSeedMaxDurationSec",
+  "p2pMaxUploadBps",
+  "p2pMaxDownloadBps",
+  "cacheBypass",
+  "hideUncachedTorrents",
+  "dedupReleases",
+  "hideChapters",
+  "seriesAdminMode",
+];
 
 export function SettingsPage() {
   const { overview, refreshOverview, notify } = useApp();
@@ -63,9 +78,15 @@ export function SettingsPage() {
     e.preventDefault();
     setSaving(true);
     try {
-      await adminApi.updateSettings(settingsFormPatch(form));
+      const updated = await adminApi.updateSettings(
+        settingsFormPatch(form, { fields: SETTINGS_PAGE_FIELDS }),
+      );
+      const nextForm = settingsFormFromAdmin(updated);
+      setMeta(updated);
+      setForm(nextForm);
+      setInitialForm(nextForm);
       notify("Settings saved & hot-reloaded", "success");
-      await Promise.all([loadSettings(), refreshOverview()]);
+      await refreshOverview();
     } catch (err) {
       notify(err instanceof Error ? err.message : "Failed to save settings", "error");
     } finally {

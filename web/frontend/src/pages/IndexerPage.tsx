@@ -25,6 +25,7 @@ import { CATEGORY_OPTIONS, DEFAULT_OPTION_LABEL, sortLabel } from "../lib/catalo
 import { adminApi, buildIndexerSearchEndpoint } from "../lib/transport";
 import { useDocumentTitle } from "../lib/documentTitle";
 import { ANILIST_LOGO_URL, fmtBytes, fmtCatalogSource, fmtCategory, fmtDate, fmtReleaseChapterLabel, isSafeHttpUrl } from "../lib/format";
+import { buildAdminReadPath, buildReaderNavState, buildSeriesPath } from "../lib/readerHost";
 import type {
   IndexerImportResult,
   IndexerSearchResult,
@@ -381,7 +382,7 @@ export function IndexerPage() {
 
           <button
             type="button"
-            onClick={() => void fetchPage()}
+            onClick={() => void fetchPage(true)}
             disabled={loading || isBulkRunning}
             className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-700 bg-neutral-800 px-3 py-1.5 text-xs text-neutral-200 hover:border-neutral-500 disabled:opacity-50"
           >
@@ -506,9 +507,6 @@ export function IndexerPage() {
             const imported = importedByHash[item.infoHash];
             const firstRelease = imported?.releases?.[0];
             const canOpenSeries = Boolean(item.inCatalog && item.seriesId);
-            const seriesQs = item.category
-              ? `?${new URLSearchParams({ category: item.category }).toString()}`
-              : "";
             return (
               <div
                 key={item.infoHash}
@@ -668,11 +666,13 @@ export function IndexerPage() {
                     <div className="flex flex-wrap items-center justify-end gap-2">
                       {firstRelease && (
                         <Link
-                          to={`/admin/reader/${encodeURIComponent(firstRelease.releaseToken)}?series=${encodeURIComponent(item.seriesId)}`}
-                          state={{
+                          to={buildAdminReadPath(firstRelease.releaseToken, {
+                            seriesId: item.seriesId,
+                          })}
+                          state={buildReaderNavState({
                             backTo: currentRoute,
                             chapterLabel: fmtReleaseChapterLabel(firstRelease),
-                          }}
+                          })}
                           className="inline-flex items-center gap-1.5 rounded-lg bg-brand-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-brand-500"
                         >
                           <BookOpen className="h-3.5 w-3.5" />
@@ -682,7 +682,11 @@ export function IndexerPage() {
 
                       {canOpenSeries && (
                         <Link
-                          to={`/admin/series/${encodeURIComponent(item.seriesId)}${seriesQs}`}
+                          to={buildSeriesPath(
+                            item.seriesId,
+                            item.category ? { category: item.category } : {},
+                            "admin",
+                          )}
                           state={{ from: currentRoute }}
                           title="Open series page"
                           className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-700 bg-neutral-800 px-2.5 py-1.5 text-xs text-neutral-200 hover:border-neutral-500"

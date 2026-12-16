@@ -24,14 +24,13 @@ import {
   UntestedProviderDialog,
 } from "../components/UntestedProviderDialog";
 import { useApp } from "../context/AppContext";
-import { sharedUncachedPolicyLabel } from "../lib/catalogLabels";
-import { useDocumentTitle } from "../lib/documentTitle";
 import {
   CATEGORY_LABELS,
   CATEGORY_OPTIONS,
-  SETTINGS_COPY,
-  UNCACHED_POLICY_LABELS,
-} from "../lib/settingsCopy";
+  sharedUncachedPolicyLabel,
+} from "../lib/catalogLabels";
+import { useDocumentTitle } from "../lib/documentTitle";
+import { SETTINGS_COPY, UNCACHED_POLICY_LABELS } from "../lib/settingsCopy";
 import {
   DEFAULT_SETTINGS_FORM,
   settingsFormFromAdmin,
@@ -162,7 +161,6 @@ export function SetupPage() {
             testResult={serviceTests[svc.id]}
             busy={busy}
             testing={testingServiceId === svc.id}
-            saveDisabled={busy}
             saveLabel="Save & Enable"
             savingLabel="Saving..."
             className="space-y-3 border-t border-neutral-800/80 p-3.5"

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {
   buildSeriesDetailEndpoint,
   buildSeriesReleasesEndpoint,
-} from "../src/lib/seriesData.ts";
+} from "../src/lib/transport.ts";
 
 test("series data endpoint builders encode series ids and query options", () => {
   assert.equal(buildSeriesDetailEndpoint("al:777"), "/api/v1/manga/al%3A777");

@@ -7,6 +7,7 @@ import { Download, Minus, Pencil, Pin, PinOff, Plus, Search, Trash2 } from "luci
 import { useApp } from "../context/AppContext";
 import { CATEGORY_OPTIONS as SHARED_CATEGORY_OPTIONS } from "../lib/catalogLabels";
 import { adminApi } from "../lib/transport";
+import { buildSeriesPath } from "../lib/readerHost";
 import {
   ANILIST_LOGO_URL,
   fmtBytes,
@@ -110,7 +111,7 @@ export function LibrarySeriesCard({ series, onChanged }: LibrarySeriesCardProps)
             <div className="min-w-0">
               <h3 className="break-words text-base font-semibold text-neutral-100">
                 <Link
-                  to={`/admin/series/${encodeURIComponent(series.id)}`}
+                  to={buildSeriesPath(series.id, {}, "admin")}
                   state={{ from: "/admin/library" }}
                   className="hover:text-brand-300 hover:underline"
                 >

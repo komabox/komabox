@@ -101,11 +101,13 @@ export function Layout() {
   }, [mobileOpen]);
 
   const appVersion = capabilities?.version;
+  const hasOverview = Boolean(overview);
   useEffect(() => {
     let cancelled = false;
     setUpdateInfo(null);
-    if (!appVersion || appVersion === "dev") return;
-    void adminApi.updateCheck()
+    if (!hasOverview || !appVersion || appVersion === "dev") return;
+    void adminApi
+      .updateCheck({ skipAuthPrompt: true })
       .then((u) => {
         if (!cancelled && u.updateAvailable && u.releaseUrl) setUpdateInfo(u);
       })
@@ -115,7 +117,7 @@ export function Layout() {
     return () => {
       cancelled = true;
     };
-  }, [authRevision, appVersion]);
+  }, [authRevision, appVersion, hasOverview]);
 
   useEffect(() => {
     if (!overview || overviewError) return;

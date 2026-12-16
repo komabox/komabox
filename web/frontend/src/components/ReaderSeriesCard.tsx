@@ -4,6 +4,7 @@
 import type { ReactNode } from "react";
 import { SeriesCard } from "./SeriesCard";
 import { fmtSeriesStatus } from "../lib/format";
+import { buildSeriesPath } from "../lib/readerHost";
 import type { SeriesSummary } from "../types/api";
 
 export interface ReaderSeriesCardProps {
@@ -19,7 +20,7 @@ export function ReaderSeriesCard({
 }: ReaderSeriesCardProps) {
   return (
     <SeriesCard
-      to={`/manga/${encodeURIComponent(series.id)}`}
+      to={buildSeriesPath(series.id)}
       coverUrl={series.coverUrl}
       title={series.title}
       className={className}

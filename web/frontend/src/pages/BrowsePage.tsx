@@ -10,6 +10,7 @@ import { useCatalogQuery } from "../lib/catalogQuery";
 import { CATEGORY_OPTIONS, DEFAULT_OPTION_LABEL, SORT_OPTIONS, sortLabel } from "../lib/catalogLabels";
 import { useDocumentTitle } from "../lib/documentTitle";
 import { ANILIST_LOGO_URL, fmtCatalogSource, fmtCategory, fmtDate } from "../lib/format";
+import { buildSeriesPath } from "../lib/readerHost";
 
 export function BrowsePage() {
   const { notify, capabilities } = useApp();
@@ -160,7 +161,7 @@ export function BrowsePage() {
           onSubmit={(e) => {
             e.preventDefault();
             if (directId.trim()) {
-              navigate(`/admin/series/${encodeURIComponent(directId.trim())}`, {
+              navigate(buildSeriesPath(directId.trim(), {}, "admin"), {
                 state: { from: currentRoute },
               });
             }
@@ -249,7 +250,7 @@ export function BrowsePage() {
             {result.items.map((item) => (
               <SeriesCard
                 key={item.id}
-                to={`/admin/series/${encodeURIComponent(item.id)}`}
+                to={buildSeriesPath(item.id, {}, "admin")}
                 state={{ from: currentRoute }}
                 coverUrl={item.coverUrl}
                 title={item.title}

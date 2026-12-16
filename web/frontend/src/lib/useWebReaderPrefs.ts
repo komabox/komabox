@@ -6,7 +6,7 @@ import { useSyncExternalStore } from "react";
 const STORAGE_KEY = "komabox_web_reader_downscale";
 const EVENT_NAME = "komabox-web-reader-downscale-change";
 
-export function getWebReaderDownscale(): boolean {
+function getWebReaderDownscale(): boolean {
   try {
     return localStorage.getItem(STORAGE_KEY) === "1";
   } catch {
@@ -14,7 +14,7 @@ export function getWebReaderDownscale(): boolean {
   }
 }
 
-export function setWebReaderDownscale(enabled: boolean): void {
+function setWebReaderDownscale(enabled: boolean): void {
   try {
     if (enabled) {
       localStorage.setItem(STORAGE_KEY, "1");
@@ -27,7 +27,7 @@ export function setWebReaderDownscale(enabled: boolean): void {
   window.dispatchEvent(new Event(EVENT_NAME));
 }
 
-export function subscribeWebReaderDownscale(listener: () => void): () => void {
+function subscribeWebReaderDownscale(listener: () => void): () => void {
   const onStorage = (event: StorageEvent) => {
     if (event.key === null || event.key === STORAGE_KEY) listener();
   };

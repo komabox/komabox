@@ -31,7 +31,7 @@ export function ReaderPlayPage() {
       apiToken={accessToken}
       accessTokenOnly
       resumeFromProgress
-      onNotify={(message) => notifyUser(message)}
+      onNotify={notifyUser}
       renderOverlay={() =>
         toast ? (
           <div

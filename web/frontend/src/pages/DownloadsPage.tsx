@@ -14,6 +14,7 @@ import {
 import { useApp } from "../context/AppContext";
 import { adminApi } from "../lib/transport";
 import { useDocumentTitle } from "../lib/documentTitle";
+import { buildSeriesPath } from "../lib/readerHost";
 import {
   fmtBytes,
   fmtDate,
@@ -388,7 +389,7 @@ export function DownloadsPage() {
                       <div className="break-words text-sm font-semibold text-neutral-100">
                         {t.seriesId ? (
                           <Link
-                            to={`/admin/series/${encodeURIComponent(t.seriesId)}`}
+                            to={buildSeriesPath(t.seriesId, {}, "admin")}
                             state={{ from: "/admin/downloads" }}
                             className="hover:text-brand-300 hover:underline"
                           >
@@ -628,7 +629,7 @@ export function DownloadsPage() {
                       <span className="text-sm font-medium text-neutral-100">
                         {d.seriesId ? (
                           <Link
-                            to={`/admin/series/${encodeURIComponent(d.seriesId)}`}
+                            to={buildSeriesPath(d.seriesId, {}, "admin")}
                             state={{ from: "/admin/downloads" }}
                             className="hover:text-brand-300 hover:underline"
                           >

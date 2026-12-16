@@ -55,4 +55,6 @@ test("moveServiceInOrder moves within a filtered group without disturbing unrela
     ["realdebrid", "torbox", "premiumize"],
   );
   assert.equal(moveServiceInOrder(["torbox"], "missing", "torbox", 1), null);
+  assert.equal(moveServiceInOrder(["torbox", "realdebrid"], "torbox", "torbox", 1), null);
+  assert.equal(moveServiceInOrder(["torbox", "realdebrid"], "torbox", "torbox", -1), null);
 });

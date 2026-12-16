@@ -11,9 +11,9 @@ import React, {
   useSyncExternalStore,
 } from "react";
 import { TokenDialog } from "../components/TokenDialog";
-import { ApiError } from "../lib/api";
 import { adminApi } from "../lib/transport";
 import {
+  ApiError,
   ensureCapabilities,
   getSessionState,
   getStoredAccessToken,
@@ -126,13 +126,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const saveToken = useCallback(
     async (next: string): Promise<void> => {
       const trimmed = next.trim();
-      setTokenDialog((prev) => (prev ? { ...prev, busy: true, error: null } : prev));
+      setTokenDialog((prev) =>
+        prev?.kind === "admin" ? { ...prev, busy: true, error: null } : prev,
+      );
       const result = await verifyAdminToken(trimmed);
       if (result === "valid") {
         setStoredToken(trimmed);
-        setTokenDialog(null);
+        setTokenDialog((prev) => (prev?.kind === "admin" ? null : prev));
         setAuthRequired(false);
-        notify("Access token updated", "success");
+        notify("Admin key updated", "success");
         await refreshOverview();
         return;
       }
@@ -152,11 +154,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const saveAccessToken = useCallback(
     async (next: string): Promise<void> => {
       const trimmed = next.trim();
-      setTokenDialog((prev) => (prev ? { ...prev, busy: true, error: null } : prev));
+      setTokenDialog((prev) =>
+        prev?.kind === "access" ? { ...prev, busy: true, error: null } : prev,
+      );
       const result = await verifyAccessToken(trimmed);
       if (result === "valid") {
         setStoredAccessToken(trimmed);
-        setTokenDialog(null);
+        setTokenDialog((prev) => (prev?.kind === "access" ? null : prev));
         notify("Client access token updated", "success");
         return;
       }

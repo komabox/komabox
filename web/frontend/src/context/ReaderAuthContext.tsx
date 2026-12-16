@@ -3,7 +3,6 @@
 
 import {
   createContext,
-  useCallback,
   useContext,
   useEffect,
   useMemo,
@@ -125,14 +124,6 @@ export function ReaderAuthProvider({ children }: { children: ReactNode }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const saveToken = useCallback((next: string): Promise<TokenCheckResult> => {
-    return saveReaderAccessToken(next);
-  }, []);
-
-  const clearToken = useCallback(() => {
-    clearReaderAccessToken();
-  }, []);
-
   const value = useMemo<ReaderAuthValue>(
     () => ({
       accessToken,
@@ -143,8 +134,8 @@ export function ReaderAuthProvider({ children }: { children: ReactNode }) {
       capabilities,
       gateOpen,
       gateMessage,
-      saveToken,
-      clearToken,
+      saveToken: saveReaderAccessToken,
+      clearToken: clearReaderAccessToken,
     }),
     [
       accessToken,
@@ -155,8 +146,6 @@ export function ReaderAuthProvider({ children }: { children: ReactNode }) {
       capabilities,
       gateOpen,
       gateMessage,
-      saveToken,
-      clearToken,
     ],
   );
 

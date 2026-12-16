@@ -5,7 +5,6 @@ import { useCallback, useState } from "react";
 import {
   buildCredentialPayload,
   clearedCredentialPayload,
-  hasCredentialDraft,
   moveServiceInOrder,
 } from "./debridEditor.ts";
 import { adminApi } from "./transport.ts";
@@ -72,6 +71,15 @@ export function useDebridServiceEditor({
     });
   }, []);
 
+  const clearTestResult = useCallback((serviceId: string) => {
+    setTestResults((prev) => {
+      if (!prev[serviceId]) return prev;
+      const next = { ...prev };
+      delete next[serviceId];
+      return next;
+    });
+  }, []);
+
   const setFieldDraft = useCallback((serviceId: string, fieldKey: string, value: string) => {
     setDrafts((prev) => ({
       ...prev,
@@ -80,13 +88,8 @@ export function useDebridServiceEditor({
         [fieldKey]: value,
       },
     }));
-    setTestResults((prev) => {
-      if (!prev[serviceId]) return prev;
-      const next = { ...prev };
-      delete next[serviceId];
-      return next;
-    });
-  }, []);
+    clearTestResult(serviceId);
+  }, [clearTestResult]);
 
   const toggleSecret = useCallback((serviceId: string, fieldKey: string) => {
     const key = `${serviceId}:${fieldKey}`;
@@ -153,6 +156,7 @@ export function useDebridServiceEditor({
         const res = await adminApi.updateService(service.id, { enabled: true, credentials });
         setServices(res.services || []);
         clearDraft(service.id);
+        clearTestResult(service.id);
         if (options.collapse) setExpandedId(null);
         notify(
           options.successMessage ?? `${service.name} credentials saved & enabled`,
@@ -167,7 +171,7 @@ export function useDebridServiceEditor({
         setBusyId(null);
       }
     },
-    [clearDraft, drafts, notify, refreshOverview],
+    [clearDraft, clearTestResult, drafts, notify, refreshOverview],
   );
 
   const toggleEnabled = useCallback(
@@ -210,6 +214,7 @@ export function useDebridServiceEditor({
         });
         setServices(res.services || []);
         clearDraft(service.id);
+        clearTestResult(service.id);
         notify(`${service.name} credentials removed`, "success");
         await refreshOverview();
       } catch (err) {
@@ -218,7 +223,7 @@ export function useDebridServiceEditor({
         setBusyId(null);
       }
     },
-    [clearDraft, confirm, notify, refreshOverview],
+    [clearDraft, clearTestResult, confirm, notify, refreshOverview],
   );
 
   const reorderGroup = useCallback(
@@ -272,6 +277,5 @@ export function useDebridServiceEditor({
     toggleEnabled,
     removeCredentials,
     reorderGroup,
-    hasCredentialDraft,
   };
 }

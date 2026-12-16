@@ -4,8 +4,8 @@
 import type { AdminSettings, AdminSettingsPatch } from "../types/api";
 import { UNCACHED_POLICY_OPTIONS } from "./settingsCopy.ts";
 
-export const BYTES_PER_GIB = 1024 * 1024 * 1024;
-export const BYTES_PER_KIB = 1024;
+const BYTES_PER_GIB = 1024 * 1024 * 1024;
+const BYTES_PER_KIB = 1024;
 
 export interface SettingsFormState {
   nyaaUrl: string;
@@ -50,7 +50,7 @@ export const DEFAULT_SETTINGS_FORM: SettingsFormState = {
   seriesAdminMode: "show",
 };
 
-export function uncachedPolicyValue(
+function uncachedPolicyValue(
   p2pDisabled: boolean | undefined,
   current: string | undefined,
 ): string {

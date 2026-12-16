@@ -21,6 +21,7 @@ import { useApp } from "../context/AppContext";
 import { DEFAULT_PAGE_CACHE_TTL_MS, peekCachedJSON } from "../lib/api";
 import { adminApi, buildCatalogEndpoint, clientApi } from "../lib/transport";
 import { useDocumentTitle } from "../lib/documentTitle";
+import { buildSeriesPath } from "../lib/readerHost";
 import { useScrollRow } from "../lib/useScrollRow";
 import {
   fmtBytes,
@@ -598,7 +599,7 @@ export function HomePage() {
             {recentSeries.map((item) => (
               <Link
                 key={item.id}
-                to={`/admin/series/${encodeURIComponent(item.id)}`}
+                to={buildSeriesPath(item.id, {}, "admin")}
                 state={{ from: "/admin" }}
                 className="carousel-card group flex shrink-0 snap-start flex-col overflow-hidden rounded-lg border border-neutral-800 bg-neutral-950/70 transition hover:border-brand-500/60"
               >

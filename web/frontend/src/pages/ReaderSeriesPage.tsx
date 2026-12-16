@@ -1,13 +1,14 @@
 // Copyright 2026 The Komabox Authors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { Link, Navigate, useParams, useSearchParams } from "react-router-dom";
+import { Link, Navigate, useLocation, useParams, useSearchParams } from "react-router-dom";
 import { ArrowLeft, BookOpen, Eye, RefreshCw, Shield } from "lucide-react";
 import { SeriesDetailCard } from "../components/SeriesDetailCard";
 import { ReleaseFilesList } from "../components/TorrentGroupsList";
 import { useReaderAuth } from "../context/ReaderAuthContext";
 import { useDocumentTitle } from "../lib/documentTitle";
-import { buildReadPath } from "../lib/readerHost";
+import { fmtReleaseChapterLabel } from "../lib/format";
+import { buildReaderNavState, buildReadPath, buildSeriesPath } from "../lib/readerHost";
 import { getReadingProgress } from "../lib/readingProgress";
 import { useSeriesData } from "../lib/seriesData";
 import { useBackNavigation } from "../lib/useBackNavigation";
@@ -15,7 +16,7 @@ import type { ReleaseItem } from "../types/api";
 
 export function ReaderSeriesPage() {
   const { seriesId = "" } = useParams();
-  const decodedId = decodeURIComponent(seriesId);
+  const location = useLocation();
   const goBack = useBackNavigation("/browse");
   const [searchParams, setSearchParams] = useSearchParams();
   const { gateOpen, capabilities } = useReaderAuth();
@@ -28,7 +29,7 @@ export function ReaderSeriesPage() {
   const category = searchParams.get("category") || "";
   const view = searchParams.get("view") || "";
   const showAll = view === "all" || view === "web";
-  const progress = getReadingProgress(decodedId);
+  const progress = getReadingProgress(seriesId);
 
   const {
     detail,
@@ -40,7 +41,7 @@ export function ReaderSeriesPage() {
     fetchReleases,
     reload,
   } = useSeriesData({
-    seriesId: decodedId,
+    seriesId,
     accessTokenOnly: true,
     view: showAll ? "all" : "",
     uncached,
@@ -57,8 +58,10 @@ export function ReaderSeriesPage() {
     setSearchParams(next, { replace: true });
   };
 
+  const adminSeriesPath = buildSeriesPath(seriesId, { uncached, category }, "admin");
+
   if (redirectToAdmin) {
-    return <Navigate to={`/admin/series/${encodeURIComponent(decodedId)}`} replace />;
+    return <Navigate to={adminSeriesPath} replace />;
   }
 
   return (
@@ -74,7 +77,7 @@ export function ReaderSeriesPage() {
         </button>
         {showAdminLink && (
           <Link
-            to={`/admin/series/${encodeURIComponent(decodedId)}`}
+            to={adminSeriesPath}
             className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-800 bg-neutral-900/60 px-3 py-1.5 text-xs font-medium text-neutral-400 transition hover:border-neutral-700 hover:text-neutral-300"
           >
             <Shield className="h-3.5 w-3.5 text-neutral-500" />
@@ -145,11 +148,16 @@ export function ReaderSeriesPage() {
                   return (
                     <Link
                       to={buildReadPath(item.releaseToken, {
-                        seriesId: decodedId,
+                        seriesId,
                         uncached,
                         category,
                         viewAll: showAll,
                         page: isCurrent ? progress.page : undefined,
+                      })}
+                      state={buildReaderNavState({
+                        backTo: `${location.pathname}${location.search}`,
+                        chapterLabel: fmtReleaseChapterLabel(item),
+                        seriesTitle: detail?.title,
                       })}
                       className="inline-flex items-center gap-1 rounded-lg bg-brand-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-brand-500"
                     >

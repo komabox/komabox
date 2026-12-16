@@ -1,14 +1,7 @@
 // Copyright 2026 The Komabox Authors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import {
-  CATEGORY_LABELS,
-  CATEGORY_OPTIONS,
-  sharedUncachedPolicyLabel,
-} from "./catalogLabels.ts";
-
-export { CATEGORY_LABELS, CATEGORY_OPTIONS };
-export { DEFAULT_OPTION_LABEL } from "./catalogLabels.ts";
+import { sharedUncachedPolicyLabel } from "./catalogLabels.ts";
 
 export const NYAA_WIKI_URL = "https://en.wikipedia.org/wiki/Nyaa_Torrents";
 

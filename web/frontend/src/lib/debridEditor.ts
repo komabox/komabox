@@ -43,6 +43,7 @@ export function moveServiceInOrder(
   targetId: string,
   delta: -1 | 1,
 ): string[] | null {
+  if (movedId === targetId) return null;
   if (!order.includes(movedId) || !order.includes(targetId)) return null;
   const next = [...order];
   const from = next.indexOf(movedId);

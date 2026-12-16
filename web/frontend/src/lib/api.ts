@@ -9,17 +9,6 @@ import {
   reportUnauthorizedResponse,
 } from "./session.ts";
 
-export {
-  ApiError,
-  getStoredAccessToken,
-  getStoredToken,
-  setStoredAccessToken,
-  setStoredToken,
-  verifyAccessToken,
-  verifyAdminToken,
-} from "./session.ts";
-export type { TokenCheckResult } from "./session.ts";
-
 export interface ApiFetchInit extends RequestInit {
   skipAuthPrompt?: boolean;
   /** Cache GET responses in memory for this many milliseconds (default: 0 = disabled). */
@@ -47,6 +36,7 @@ interface CachedEntry {
 
 const jsonCache = new Map<string, CachedEntry>();
 const inflightJsonGets = new Map<string, Promise<unknown>>();
+let cacheEpoch = 0;
 
 function resolveAuthToken(path: string, headers: Headers, accessTokenOnly = false): string {
   const existing = headers.get("Authorization") || "";
@@ -60,12 +50,23 @@ function cacheKeyFor(path: string, authKey: string): string {
   return `${path}::${authKey}`;
 }
 
+export interface PeekCachedJSONOptions {
+  maxAgeMs?: number;
+  accessTokenOnly?: boolean;
+  authToken?: string;
+}
+
 export function peekCachedJSON<T>(
   path: string,
-  maxAgeMs = DEFAULT_PAGE_CACHE_TTL_MS,
-  authToken?: string,
+  options: number | PeekCachedJSONOptions = DEFAULT_PAGE_CACHE_TTL_MS,
 ): T | undefined {
-  const authKey = authToken ? `Bearer ${authToken}` : resolveAuthToken(path, new Headers());
+  const opts: PeekCachedJSONOptions =
+    typeof options === "number" ? { maxAgeMs: options } : options;
+  const maxAgeMs = opts.maxAgeMs ?? DEFAULT_PAGE_CACHE_TTL_MS;
+  const authKey =
+    opts.authToken !== undefined
+      ? opts.authToken
+      : resolveAuthToken(path, new Headers(), Boolean(opts.accessTokenOnly));
   const key = cacheKeyFor(path, authKey);
   const entry = jsonCache.get(key);
   if (!entry) return undefined;
@@ -76,13 +77,20 @@ export function peekCachedJSON<T>(
 }
 
 export function invalidateApiCache(pathPrefix?: string): void {
+  cacheEpoch++;
   if (!pathPrefix) {
     jsonCache.clear();
+    inflightJsonGets.clear();
     return;
   }
   for (const key of jsonCache.keys()) {
     if (key.startsWith(pathPrefix)) {
       jsonCache.delete(key);
+    }
+  }
+  for (const key of inflightJsonGets.keys()) {
+    if (key.startsWith(pathPrefix)) {
+      inflightJsonGets.delete(key);
     }
   }
 }
@@ -134,6 +142,7 @@ export async function apiJSON<T>(path: string, init: ApiFetchInit = {}): Promise
   const isGet = method === "GET";
   const cacheTtlMs = init.cacheTtlMs ?? 0;
   const bypassCache = Boolean(init.bypassCache) || init.cache === "no-store";
+  const canShareInflight = isGet && !bypassCache && !init.signal;
   const authKey = resolveAuthToken(path, headers, init.accessTokenOnly);
   const key = cacheKeyFor(path, authKey);
 
@@ -145,12 +154,15 @@ export async function apiJSON<T>(path: string, init: ApiFetchInit = {}): Promise
       jsonCache.set(key, cached);
       return cached.data as T;
     }
-    const inflight = inflightJsonGets.get(key);
-    if (inflight) {
-      return inflight as Promise<T>;
+    if (canShareInflight) {
+      const inflight = inflightJsonGets.get(key);
+      if (inflight) {
+        return inflight as Promise<T>;
+      }
     }
   }
 
+  const epoch = cacheEpoch;
   const run = async (): Promise<T> => {
     const resp = await apiFetch(path, { ...init, headers });
     const data = await resp.json().catch(() => ({}));
@@ -160,14 +172,16 @@ export async function apiJSON<T>(path: string, init: ApiFetchInit = {}): Promise
       throw new ApiError(msg, resp.status, code);
     }
     if (isGet && init.cache !== "no-store") {
-      if (jsonCache.size >= MAX_JSON_CACHE_ENTRIES) {
-        const oldestKey = jsonCache.keys().next().value;
-        if (oldestKey !== undefined) {
-          jsonCache.delete(oldestKey);
+      if (epoch === cacheEpoch) {
+        if (jsonCache.size >= MAX_JSON_CACHE_ENTRIES) {
+          const oldestKey = jsonCache.keys().next().value;
+          if (oldestKey !== undefined) {
+            jsonCache.delete(oldestKey);
+          }
         }
+        jsonCache.delete(key);
+        jsonCache.set(key, { data, fetchedAt: Date.now() });
       }
-      jsonCache.delete(key);
-      jsonCache.set(key, { data, fetchedAt: Date.now() });
     } else if (!isGet) {
       invalidateAfterMutation(path, init.invalidateCache);
       if (init.invalidateCapabilities) {
@@ -177,9 +191,11 @@ export async function apiJSON<T>(path: string, init: ApiFetchInit = {}): Promise
     return data as T;
   };
 
-  if (isGet && !bypassCache) {
+  if (canShareInflight) {
     const promise = run().finally(() => {
-      inflightJsonGets.delete(key);
+      if (inflightJsonGets.get(key) === promise) {
+        inflightJsonGets.delete(key);
+      }
     });
     inflightJsonGets.set(key, promise);
     return promise;

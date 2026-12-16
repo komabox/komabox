@@ -43,7 +43,7 @@ export interface SessionState {
 export const ACCESS_TOKEN_REQUIRED_MESSAGE = "Enter the Komabox access token to continue.";
 export const INVALID_ACCESS_TOKEN_MESSAGE =
   "Invalid access token. Check the token and try again.";
-export const ACCESS_TOKEN_VERIFY_ERROR_MESSAGE =
+const ACCESS_TOKEN_VERIFY_ERROR_MESSAGE =
   "Could not verify the access token. Check your connection and try again.";
 export const INVALID_ADMIN_KEY_MESSAGE = "Invalid admin key. Check the key and try again.";
 export const ADMIN_KEY_VERIFY_ERROR_MESSAGE =
@@ -216,7 +216,7 @@ function normalizeRequestPath(path: string): string {
   return trimmed;
 }
 
-export function classifyUnauthorized(path: string, code?: string): UnauthorizedEvent {
+function classifyUnauthorized(path: string, code?: string): UnauthorizedEvent {
   const normalized = normalizeRequestPath(path);
   const scope: AuthScope = normalized.startsWith("/api/v1/") ? "access" : "admin";
   let reason: UnauthorizedReason = "unauthorized";
@@ -239,7 +239,10 @@ export function subscribeUnauthorized(listener: UnauthorizedListener): () => voi
 
 export function reportUnauthorized(input: { path: string; code?: string }): void {
   const event = classifyUnauthorized(input.path, input.code);
-  if (event.scope === "access" && state.reader.tokenRequired) {
+  if (
+    event.scope === "access" &&
+    (state.reader.tokenRequired || event.reason === "required" || event.reason === "invalid")
+  ) {
     let gateMessage: string;
     if (event.reason === "invalid") {
       gateMessage = INVALID_ACCESS_TOKEN_MESSAGE;
@@ -250,8 +253,20 @@ export function reportUnauthorized(input: { path: string; code?: string }): void
     } else {
       gateMessage = ACCESS_TOKEN_REQUIRED_MESSAGE;
     }
-    if (!state.reader.gateOpen || gateMessage !== state.reader.gateMessage) {
-      state = { ...state, reader: { ...state.reader, gateOpen: true, gateMessage } };
+    if (
+      !state.reader.tokenRequired ||
+      !state.reader.gateOpen ||
+      gateMessage !== state.reader.gateMessage
+    ) {
+      state = {
+        ...state,
+        reader: {
+          ...state.reader,
+          tokenRequired: true,
+          gateOpen: true,
+          gateMessage,
+        },
+      };
       emit();
     }
   }
@@ -357,30 +372,25 @@ export function ensureCapabilities(
   return promise;
 }
 
-function resetCapabilitiesSnapshot(): boolean {
-  const hadSnapshot = capabilitiesCache !== null || capabilitiesInflight !== null;
+function resetCapabilitiesSnapshot(clearState: boolean): void {
   capabilitiesCache = null;
   capabilitiesInflight = null;
   capabilitiesRequestSeq++;
-  if (state.capabilities !== null) {
+  if (clearState && state.capabilities !== null) {
     state = { ...state, capabilities: null };
     emit();
   }
-  return hadSnapshot;
 }
 
 export function invalidateCapabilities(options: { refetch?: boolean } = {}): void {
-  const hadSnapshot = resetCapabilitiesSnapshot();
-  if (options.refetch !== false && hadSnapshot && lastCapabilitiesRequest) {
+  const willRefetch =
+    options.refetch !== false &&
+    (capabilitiesCache !== null || capabilitiesInflight !== null) &&
+    lastCapabilitiesRequest !== null;
+  resetCapabilitiesSnapshot(!willRefetch);
+  if (willRefetch && lastCapabilitiesRequest) {
     void ensureCapabilities(lastCapabilitiesRequest);
   }
-}
-
-export function refreshCapabilities(
-  options: CapabilitiesOptions = {},
-): Promise<HealthzResponse | null> {
-  resetCapabilitiesSnapshot();
-  return ensureCapabilities(options);
 }
 
 function updateReaderState(patch: Partial<SessionReaderState>): void {
@@ -390,9 +400,6 @@ function updateReaderState(patch: Partial<SessionReaderState>): void {
 
 export function bootstrapReaderSession(urlToken?: string): Promise<void> {
   if (readerBootstrapPromise) return readerBootstrapPromise;
-  if (state.reader.authReady) {
-    updateReaderState({ authReady: false });
-  }
   const run = (async () => {
     const healthz = await ensureCapabilities({ accessTokenOnly: true });
     const required = Boolean(healthz?.accessTokenRequired);

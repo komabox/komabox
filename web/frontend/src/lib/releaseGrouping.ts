@@ -22,7 +22,7 @@ export interface TorrentGroup {
   hasHighlighted: boolean;
 }
 
-export const AVAILABILITY_RANK: Record<string, number> = {
+const AVAILABILITY_RANK: Record<string, number> = {
   local: 5,
   debrid_cached: 4,
   downloading: 3,

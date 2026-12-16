@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { verifyAccessToken, verifyAdminToken } from "../src/lib/api.ts";
+import { verifyAccessToken, verifyAdminToken } from "../src/lib/session.ts";
 
 function withFetch(handler: typeof fetch, fn: () => Promise<void>): Promise<void> {
   const original = globalThis.fetch;

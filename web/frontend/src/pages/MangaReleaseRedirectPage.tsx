@@ -5,11 +5,11 @@ import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { clientApi } from "../lib/transport";
 import { useDocumentTitle } from "../lib/documentTitle";
+import { buildSeriesPath } from "../lib/readerHost";
 
 export function MangaReleaseRedirectPage() {
   useDocumentTitle("Manga");
   const { releaseToken = "" } = useParams();
-  const decodedToken = decodeURIComponent(releaseToken);
   const navigate = useNavigate();
   const [error, setError] = useState<string | null>(null);
   const [retryNonce, setRetryNonce] = useState(0);
@@ -17,17 +17,16 @@ export function MangaReleaseRedirectPage() {
   useEffect(() => {
     let cancelled = false;
     setError(null);
-    clientApi.resolveReleaseSeries(decodedToken, { accessTokenOnly: true })
+    clientApi.resolveReleaseSeries(releaseToken, { accessTokenOnly: true })
       .then((res) => {
         if (cancelled) return;
         if (!res.seriesId) {
           setError("Could not resolve release series.");
           return;
         }
-        navigate(
-          `/manga/${encodeURIComponent(res.seriesId)}?release=${encodeURIComponent(decodedToken)}`,
-          { replace: true },
-        );
+        navigate(buildSeriesPath(res.seriesId, { release: releaseToken }, "public"), {
+          replace: true,
+        });
       })
       .catch((err) => {
         if (!cancelled) {
@@ -37,7 +36,7 @@ export function MangaReleaseRedirectPage() {
     return () => {
       cancelled = true;
     };
-  }, [decodedToken, navigate, retryNonce]);
+  }, [releaseToken, navigate, retryNonce]);
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-neutral-950 p-4 text-neutral-100">

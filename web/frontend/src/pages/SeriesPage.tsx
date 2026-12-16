@@ -39,7 +39,6 @@ import type { ReleaseItem } from "../types/api";
 
 export function SeriesPage() {
   const { seriesId = "" } = useParams();
-  const decodedId = decodeURIComponent(seriesId);
   const location = useLocation();
   const { overview, notify, capabilities } = useApp();
   const [downscale, setDownscale] = useWebReaderDownscale();
@@ -65,7 +64,7 @@ export function SeriesPage() {
     hasDownloading,
     fetchReleases,
   } = useSeriesData({
-    seriesId: decodedId,
+    seriesId,
     view: viewMode === "torrents" ? "web" : showAllFiles ? "all" : "",
     uncached,
     category,
@@ -141,14 +140,14 @@ export function SeriesPage() {
 
   const readerPathOptions = useMemo(
     () => ({
-      seriesId: decodedId,
+      seriesId,
       uncached,
       category,
       // Match the file list the reader was opened from: the Files tab uses the
       // filtered default, while "Show all files" and the torrents view use all.
       viewAll: viewMode === "torrents" || showAllFiles,
     }),
-    [uncached, decodedId, category, viewMode, showAllFiles],
+    [uncached, seriesId, category, viewMode, showAllFiles],
   );
 
   const renderTorrentActions = (g: TorrentGroup) => {
@@ -314,7 +313,7 @@ export function SeriesPage() {
                   </>
                 )}
                 <Link
-                  to={`/admin/explorer?${new URLSearchParams({ endpoint: "manga", seriesId: decodedId }).toString()}`}
+                  to={`/admin/explorer?${new URLSearchParams({ endpoint: "manga", seriesId }).toString()}`}
                   onClick={() => setActionsOpen(false)}
                   className="flex items-center gap-2 rounded-md px-3 py-2 text-xs text-neutral-200 hover:bg-neutral-800"
                 >
@@ -450,7 +449,7 @@ export function SeriesPage() {
               <Link
                 to={`/admin/explorer?${new URLSearchParams({
                   endpoint: "releases",
-                  seriesId: decodedId,
+                  seriesId,
                   uncached,
                   category,
                 }).toString()}`}

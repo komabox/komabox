@@ -49,7 +49,6 @@ export function ServicesPage() {
     toggleEnabled,
     removeCredentials,
     reorderGroup,
-    hasCredentialDraft,
   } = useDebridServiceEditor({ notify, confirm, refreshOverview });
   const [defaultUncachedPolicy, setDefaultUncachedPolicy] = useState<string>("p2p");
   const [deleteUncachedProbe, setDeleteUncachedProbe] = useState<boolean>(true);
@@ -109,7 +108,6 @@ export function ServicesPage() {
     const expanded = expandedId === service.id;
     const isBusy = busyId === service.id;
     const serviceDraft = drafts[service.id] || {};
-    const hasDraftValue = hasCredentialDraft(service, serviceDraft);
     const primaryMasked = Object.values(service.maskedCredentials || {})[0];
     const statusLabel = service.active
       ? "Enabled"
@@ -250,7 +248,6 @@ export function ServicesPage() {
             testResult={testResults[service.id]}
             busy={isBusy}
             testing={testingId === service.id}
-            saveDisabled={isBusy || !hasDraftValue}
             saveLabel="Save Credentials"
             savingLabel="Saving..."
             className="space-y-4 border-t border-neutral-800 bg-neutral-950/50 p-4"

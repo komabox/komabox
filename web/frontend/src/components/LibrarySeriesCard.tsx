@@ -201,6 +201,21 @@ export function LibrarySeriesCard({ series, onChanged }: LibrarySeriesCardProps)
                 const isBusy = busyHash === t.infoHash;
                 const partial = !t.missing && isPartialTransfer(t.state, t.bytesDone, t.size);
                 const inQueue = isQueueTransfer(t.state, t.bytesDone, t.size);
+                const renderCategorySelect = () => (
+                  <select
+                    value={t.category || ""}
+                    disabled={isBusy}
+                    onChange={(e) => void saveCategory(t, e.target.value)}
+                    aria-label={`Category for ${t.title}`}
+                    className="rounded-md border border-neutral-700 bg-neutral-900 px-2 py-1 text-xs text-neutral-200 outline-none focus:border-brand-500 disabled:opacity-50"
+                  >
+                    {CATEGORY_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value} className="bg-neutral-900">
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                );
                 return (
                   <div
                     key={t.infoHash}
@@ -213,8 +228,8 @@ export function LibrarySeriesCard({ series, onChanged }: LibrarySeriesCardProps)
                     }}
                     className="cursor-pointer px-3 py-2.5"
                   >
-                    <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                      <div className="min-w-0 flex-1">
+                    <div className="relative flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                      <div className="min-w-0 flex-1 pr-8 sm:pr-0">
                         <div className="break-words text-xs font-medium text-neutral-100">
                           {t.title}
                         </div>
@@ -255,21 +270,9 @@ export function LibrarySeriesCard({ series, onChanged }: LibrarySeriesCardProps)
 
                       <div
                         onClick={(e) => e.stopPropagation()}
-                        className="flex flex-wrap items-center justify-end gap-1.5 sm:shrink-0"
+                        className="absolute right-0 bottom-0 flex items-center gap-1.5 sm:static sm:shrink-0"
                       >
-                        <select
-                          value={t.category || ""}
-                          disabled={isBusy}
-                          onChange={(e) => void saveCategory(t, e.target.value)}
-                          aria-label={`Category for ${t.title}`}
-                          className="rounded-md border border-neutral-700 bg-neutral-900 px-2 py-1 text-xs text-neutral-200 outline-none focus:border-brand-500 disabled:opacity-50"
-                        >
-                          {CATEGORY_OPTIONS.map((opt) => (
-                            <option key={opt.value} value={opt.value} className="bg-neutral-900">
-                              {opt.label}
-                            </option>
-                          ))}
-                        </select>
+                        <div className="hidden sm:block">{renderCategorySelect()}</div>
                         <button
                           type="button"
                           onClick={() =>
@@ -296,6 +299,10 @@ export function LibrarySeriesCard({ series, onChanged }: LibrarySeriesCardProps)
                         onClick={(e) => e.stopPropagation()}
                         className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-neutral-800/80 pt-2.5"
                       >
+                        <label className="flex w-full items-center gap-2 text-[11px] text-neutral-400 sm:hidden">
+                          Category
+                          {renderCategorySelect()}
+                        </label>
                         <div className="flex flex-wrap items-center gap-1.5">
                           {inQueue && (
                             <Link

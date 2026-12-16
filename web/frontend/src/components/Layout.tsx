@@ -43,6 +43,17 @@ const navLinkClass = ({ isActive }: { isActive: boolean }) =>
       : "border-transparent text-neutral-400 hover:bg-neutral-800/70 hover:text-neutral-100"
   }`;
 
+function sectionLabelForPath(pathname: string) {
+  if (pathname.startsWith("/admin/series/")) return "Series";
+  if (pathname === settingsItem.to || pathname.startsWith(`${settingsItem.to}/`)) {
+    return settingsItem.label;
+  }
+  const item = navItems.find(({ to, end }) =>
+    end ? pathname === to : pathname === to || pathname.startsWith(`${to}/`),
+  );
+  return item?.label ?? "Dashboard";
+}
+
 function AdminDisabledScreen() {
   useDocumentTitle("Disabled", "Komabox Admin");
   return (
@@ -260,18 +271,18 @@ export function Layout() {
 
       <div className="flex min-w-0 flex-1 flex-col">
         {!isReaderRoute && (
-          <header className="flex items-center justify-between border-b border-neutral-800 bg-neutral-900/60 px-4 py-3 lg:hidden">
+          <header className="sticky top-0 z-30 flex items-center gap-3 border-b border-neutral-800 bg-neutral-900/95 px-4 py-3 backdrop-blur lg:hidden">
             <button
               type="button"
               onClick={() => setMobileOpen(true)}
-              className="inline-flex items-center gap-2 rounded-lg border border-neutral-700 bg-neutral-800 px-2.5 py-1.5 text-xs text-neutral-200"
+              className="inline-flex shrink-0 items-center gap-2 rounded-lg border border-neutral-700 bg-neutral-800 px-2.5 py-1.5 text-xs text-neutral-200"
             >
               <Menu className="h-4 w-4" />
               Menu
             </button>
-            <Link to="/admin" className="text-sm font-semibold hover:text-white">
-              Komabox
-            </Link>
+            <span className="min-w-0 truncate text-sm font-semibold text-neutral-100">
+              {sectionLabelForPath(location.pathname)}
+            </span>
           </header>
         )}
 

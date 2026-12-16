@@ -128,7 +128,7 @@ export function ReaderLayout() {
                   >
                     <Check className="h-3 w-3" />
                   </span>
-                  Downscale images
+                  Downscale Images
                 </button>
                 {install.installed && (
                   <button

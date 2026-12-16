@@ -87,6 +87,44 @@
   }
 }
 
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* Exact column counts per viewport keep cards from clipping; gap is gap-3. */
+.reader-carousel-card {
+  width: calc((100% - 0.75rem) / 2);
+}
+@media (min-width: 476px) {
+  .reader-carousel-card {
+    width: calc((100% - 1.5rem) / 3);
+  }
+}
+@media (min-width: 628px) {
+  .reader-carousel-card {
+    width: calc((100% - 2.25rem) / 4);
+  }
+}
+@media (min-width: 780px) {
+  .reader-carousel-card {
+    width: calc((100% - 3rem) / 5);
+  }
+}
+@media (min-width: 932px) {
+  .reader-carousel-card {
+    width: calc((100% - 3.75rem) / 6);
+  }
+}
+@media (min-width: 1084px) {
+  .reader-carousel-card {
+    width: calc((100% - 4.5rem) / 7);
+  }
+}
+
 select {
   appearance: none;
   -webkit-appearance: none;

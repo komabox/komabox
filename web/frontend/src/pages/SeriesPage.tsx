@@ -271,7 +271,7 @@ export function SeriesPage() {
                   >
                     <Check className="h-3 w-3" />
                   </span>
-                  Downscale
+                  Downscale Images
                 </button>
                 {detail && (
                   <>

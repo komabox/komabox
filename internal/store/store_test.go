@@ -1084,3 +1084,77 @@ func TestSetSettingsAppliesSetAndDeleteAtomically(t *testing.T) {
 		t.Fatalf("failed SetSettings must not change anything, got %v", all)
 	}
 }
+
+func TestEscapeLikeEscapesWildcards(t *testing.T) {
+	if got, want := escapeLike(`100%_a\b`), `100\%\_a\\b`; got != want {
+		t.Fatalf("escapeLike = %q, want %q", got, want)
+	}
+}
+
+func TestQueryTitleMappingsTreatsWildcardsLiterally(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatalf("Open failed: %v", err)
+	}
+	defer s.Close()
+	ctx := context.Background()
+	if err := s.UpsertTitleMapping(ctx, TitleMappingRecord{NormalizedTitle: "sample 100% series", AniListID: 1, ManualOverride: true}); err != nil {
+		t.Fatalf("UpsertTitleMapping literal failed: %v", err)
+	}
+	if err := s.UpsertTitleMapping(ctx, TitleMappingRecord{NormalizedTitle: "sample 1000 series", AniListID: 2, ManualOverride: true}); err != nil {
+		t.Fatalf("UpsertTitleMapping other failed: %v", err)
+	}
+	page, err := s.QueryTitleMappings(ctx, TitleMappingQuery{Query: "100%", Page: 1, Limit: 10})
+	if err != nil {
+		t.Fatalf("QueryTitleMappings failed: %v", err)
+	}
+	if page.Total != 1 || len(page.Items) != 1 || page.Items[0].NormalizedTitle != "sample 100% series" {
+		t.Fatalf("expected only literal percent match, got %+v", page)
+	}
+}
+
+func TestGetCacheStatsAggregatesCountsAndP2PBytes(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatalf("Open failed: %v", err)
+	}
+	defer s.Close()
+	ctx := context.Background()
+	h1 := "a111111111111111111111111111111111111111"
+	h2 := "a222222222222222222222222222222222222222"
+	if err := s.UpsertTorrents(ctx, []TorrentRecord{{InfoHash: h1, Title: "Sample Series", Category: "3_1", Size: 100}}); err != nil {
+		t.Fatalf("UpsertTorrents failed: %v", err)
+	}
+	if err := s.ReplaceTorrentFiles(ctx, h1, []TorrentFileRecord{{InfoHash: h1, FileIndex: 0, Path: "sample.cbz", Size: 100, IsArchive: true}}); err != nil {
+		t.Fatalf("ReplaceTorrentFiles failed: %v", err)
+	}
+	if err := s.UpsertMetadata(ctx, MetadataRecord{AniListID: 55, Title: "Sample Series", ExpiresAt: 1<<62 - 1}); err != nil {
+		t.Fatalf("UpsertMetadata failed: %v", err)
+	}
+	if err := s.UpsertTitleMapping(ctx, TitleMappingRecord{NormalizedTitle: "sample series", AniListID: 55, ManualOverride: true}); err != nil {
+		t.Fatalf("UpsertTitleMapping failed: %v", err)
+	}
+	if err := s.SetNyaaQueryCache(ctx, "key", []int64{1}, false, time.Now().Add(time.Hour)); err != nil {
+		t.Fatalf("SetNyaaQueryCache failed: %v", err)
+	}
+	if err := s.UpsertP2PTorrent(ctx, P2PTorrentRecord{InfoHash: h1, State: "downloading", BytesDone: 100, Pinned: false}); err != nil {
+		t.Fatalf("UpsertP2PTorrent unpinned failed: %v", err)
+	}
+	if err := s.UpsertP2PTorrent(ctx, P2PTorrentRecord{InfoHash: h2, State: "completed", BytesDone: 200, Pinned: true}); err != nil {
+		t.Fatalf("UpsertP2PTorrent pinned failed: %v", err)
+	}
+	if err := s.UpsertDebridCache(ctx, []DebridCacheRecord{{Provider: "torbox", InfoHash: h1, Cached: true, ExpiresAt: time.Now().Add(time.Hour).Unix()}}); err != nil {
+		t.Fatalf("UpsertDebridCache failed: %v", err)
+	}
+
+	stats, err := s.GetCacheStats(ctx)
+	if err != nil {
+		t.Fatalf("GetCacheStats failed: %v", err)
+	}
+	if stats.TorrentsCount != 1 || stats.MetainfoCount != 0 || stats.TorrentFilesCount != 1 ||
+		stats.NyaaQueryCache != 1 || stats.MetadataCacheCount != 1 || stats.DebridCacheCount != 1 ||
+		stats.TitleMappingsCount != 1 || stats.P2PUnpinnedCount != 1 || stats.P2PUnpinnedBytes != 100 ||
+		stats.P2PPinnedCount != 1 || stats.P2PPinnedBytes != 200 {
+		t.Fatalf("unexpected cache stats: %+v", stats)
+	}
+}

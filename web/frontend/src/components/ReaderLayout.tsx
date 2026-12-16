@@ -67,9 +67,6 @@ export function ReaderLayout() {
           </Link>
 
           <nav className="ml-auto flex items-center gap-1 sm:ml-0">
-            <NavLink to="/" end className={navLinkClass}>
-              Home
-            </NavLink>
             <NavLink to="/browse" className={navLinkClass}>
               Browse
             </NavLink>

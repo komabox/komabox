@@ -120,7 +120,22 @@ export function LibrarySeriesEditor({
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {hasMapping && (
+            <button
+              type="button"
+              disabled={resetting}
+              onClick={() => void reset()}
+              className="rounded-lg border border-red-500/40 bg-red-500/15 px-3 py-1.5 text-xs text-red-300 hover:bg-red-500/25 disabled:opacity-50"
+            >
+              {resetting ? "Resetting..." : "Reset Mapping"}
+            </button>
+          )}
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {parsedId > 0 && (
+            <span className="text-[11px] text-neutral-500">Matched title comes from AniList.</span>
+          )}
           <button
             type="button"
             onClick={() => void save()}
@@ -136,21 +151,6 @@ export function LibrarySeriesEditor({
           >
             Cancel
           </button>
-        </div>
-        <div className="flex items-center gap-2">
-          {parsedId > 0 && (
-            <span className="text-[11px] text-neutral-500">Matched title comes from AniList.</span>
-          )}
-          {hasMapping && (
-            <button
-              type="button"
-              disabled={resetting}
-              onClick={() => void reset()}
-              className="rounded-lg border border-red-500/40 bg-red-500/15 px-3 py-1.5 text-xs text-red-300 hover:bg-red-500/25 disabled:opacity-50"
-            >
-              {resetting ? "Resetting..." : "Reset Mapping"}
-            </button>
-          )}
         </div>
       </div>
     </div>

@@ -5,26 +5,31 @@ import {
   DUISection,
   SourceStateManager,
 } from "@paperback/types";
+import {
+  ACCESS_TOKEN_LABEL,
+  ACCESS_TOKEN_REQUIRED_CODE,
+  ACCESS_TOKEN_REQUIRED_MESSAGE,
+  CATEGORY_LABEL,
+  CATEGORY_OPTIONS,
+  DOWNSCALE_IMAGES_LABEL,
+  EXAMPLE_SERVER_URL,
+  INVALID_ACCESS_TOKEN_MESSAGE,
+  MISSING_SERVER_URL_MESSAGE,
+  SERVER_CONFIGURATION_TITLE,
+  SERVER_URL_LABEL,
+  UNCACHED_POLICY_LABEL,
+  UNCACHED_POLICY_OPTIONS,
+  UNCACHED_POLICY_SUMMARY,
+} from "./messages";
 
 export const DEFAULT_SERVER_URL = "";
-export const EXAMPLE_SERVER_URL = "http://192.168.1.10:4511";
 export const DEFAULT_CATEGORY = "default";
 export const DEFAULT_UNCACHED_POLICY = "default";
-export const MISSING_SERVER_URL_MESSAGE =
-  "Komabox server URL is not set. Please configure in the extension settings.";
-export const ACCESS_TOKEN_REQUIRED_MESSAGE =
-  "Komabox access token is not set. Please configure in the extension settings.";
-export const INVALID_ACCESS_TOKEN_MESSAGE =
-  "Komabox access token is invalid. Please recheck the token in the extension settings.";
-
-export function unreachableServerMessage(url: string): string {
-  return `Couldn't reach Komabox at ${url}. Check that the server is running and that the Server URL in the extension settings is correct.`;
-}
 
 export function authErrorMessage(body: string): string {
   try {
     const parsed = JSON.parse(body) as { code?: string };
-    return parsed.code === "access_token_required"
+    return parsed.code === ACCESS_TOKEN_REQUIRED_CODE
       ? ACCESS_TOKEN_REQUIRED_MESSAGE
       : INVALID_ACCESS_TOKEN_MESSAGE;
   } catch {
@@ -47,20 +52,8 @@ export interface KomaboxPrefs {
   downscale: boolean;
 }
 
-const CATEGORY_LABELS: Record<string, string> = {
-  default: "Default",
-  "3_0": "All Literature",
-  "3_1": "English",
-  "3_2": "Non-English",
-  "3_3": "Raw",
-};
-
-const UNCACHED_LABELS: Record<string, string> = {
-  default: "Default",
-  p2p: "P2P Fallback",
-  debrid: "Debrid-only",
-  hide: "Hide Uncached",
-};
+const CATEGORY_LABELS = new Map(CATEGORY_OPTIONS.map(({ id, label }) => [id, label]));
+const UNCACHED_LABELS = new Map(UNCACHED_POLICY_OPTIONS.map(({ id, label }) => [id, label]));
 
 export async function loadPrefs(
   stateManager: SourceStateManager,
@@ -80,14 +73,13 @@ export function createSettingsSection(
 ): DUISection {
   return App.createDUISection({
     id: "server",
-    header: "Server Configuration",
-    footer:
-      "Set your Server URL (for example http://192.168.1.10:4511). Default uses Admin Settings; P2P fallback streams locally; Debrid-only queues on Debrid; Hide shows cached/local only.",
+    header: SERVER_CONFIGURATION_TITLE,
+    footer: `Set your Server URL (for example ${EXAMPLE_SERVER_URL}). ${UNCACHED_POLICY_SUMMARY}`,
     isHidden: false,
     rows: async () => [
       App.createDUIInputField({
         id: "serverUrl",
-        label: "Server URL",
+        label: SERVER_URL_LABEL,
         value: App.createDUIBinding({
           get: async () =>
             ((await stateManager.retrieve("serverUrl")) as string | undefined) ??
@@ -99,7 +91,7 @@ export function createSettingsSection(
       }),
       App.createDUIInputField({
         id: "apiToken",
-        label: "Access Token",
+        label: ACCESS_TOKEN_LABEL,
         value: App.createDUIBinding({
           get: async () =>
             ((await stateManager.retrieve("apiToken")) as string | undefined) ??
@@ -111,8 +103,8 @@ export function createSettingsSection(
       }),
       App.createDUISelect({
         id: "category",
-        label: "Category",
-        options: Object.keys(CATEGORY_LABELS),
+        label: CATEGORY_LABEL,
+        options: CATEGORY_OPTIONS.map(({ id }) => id),
         allowsMultiselect: false,
         value: App.createDUIBinding({
           get: async () => [(await loadPrefs(stateManager)).category],
@@ -120,12 +112,12 @@ export function createSettingsSection(
             await stateManager.store("category", newValue?.[0] ?? DEFAULT_CATEGORY);
           },
         }),
-        labelResolver: async (option: string) => CATEGORY_LABELS[option] ?? option,
+        labelResolver: async (option: string) => CATEGORY_LABELS.get(option) ?? option,
       }),
       App.createDUISelect({
         id: "uncachedPolicy",
-        label: "Uncached Torrent Policy",
-        options: Object.keys(UNCACHED_LABELS),
+        label: UNCACHED_POLICY_LABEL,
+        options: UNCACHED_POLICY_OPTIONS.map(({ id }) => id),
         allowsMultiselect: false,
         value: App.createDUIBinding({
           get: async () => [(await loadPrefs(stateManager)).uncachedPolicy],
@@ -133,11 +125,11 @@ export function createSettingsSection(
             await stateManager.store("uncachedPolicy", newValue?.[0] ?? DEFAULT_UNCACHED_POLICY);
           },
         }),
-        labelResolver: async (option: string) => UNCACHED_LABELS[option] ?? option,
+        labelResolver: async (option: string) => UNCACHED_LABELS.get(option) ?? option,
       }),
       App.createDUISwitch({
         id: "downscale",
-        label: "Downscale Images",
+        label: DOWNSCALE_IMAGES_LABEL,
         value: App.createDUIBinding({
           get: async () => (await loadPrefs(stateManager)).downscale,
           set: async (newValue: unknown) => {

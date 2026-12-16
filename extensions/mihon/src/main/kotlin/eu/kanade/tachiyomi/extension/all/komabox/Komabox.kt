@@ -51,7 +51,7 @@ class Komabox : HttpSource(), ConfigurableSource {
         get() = configuredBaseUrl.orEmpty()
 
     private fun requireBaseUrl(): String =
-        configuredBaseUrl ?: throw IllegalStateException(MISSING_SERVER_URL_MESSAGE)
+        configuredBaseUrl ?: throw IllegalStateException(KomaboxMessages.MISSING_SERVER_URL_MESSAGE)
 
     private fun normalizeBaseUrl(raw: String?): String? =
         raw?.trim()?.trimEnd('/')?.ifEmpty { null }
@@ -60,7 +60,7 @@ class Komabox : HttpSource(), ConfigurableSource {
         val response = try {
             client.newCall(GET(url, headers)).await()
         } catch (e: IOException) {
-            throw IOException(unreachableServerMessage(base), e)
+            throw IOException(KomaboxMessages.unreachableServerMessage(base), e)
         }
         if (response.code == 401) {
             val body = response.use { it.body.string() }
@@ -297,11 +297,13 @@ class Komabox : HttpSource(), ConfigurableSource {
             val format = rel.optString("format").uppercase()
 
             val badge = when (avail) {
-                "local" -> "Local"
-                "debrid_cached" -> "Debrid"
-                "downloading" -> "Downloading · ${(dlProg * 100.0).coerceIn(0.0, 100.0).toInt()}%"
-                "p2p_seeded" -> "P2P · $seeders seeds"
-                else -> "Uncached"
+                "local" -> KomaboxMessages.RELEASE_BADGE_LOCAL
+                "debrid_cached" -> KomaboxMessages.RELEASE_BADGE_DEBRID
+                "downloading" -> KomaboxMessages.releaseDownloadingBadge(
+                    (dlProg * 100.0).coerceIn(0.0, 100.0).toInt(),
+                )
+                "p2p_seeded" -> KomaboxMessages.releaseP2pSeededBadge(seeders)
+                else -> KomaboxMessages.RELEASE_BADGE_UNCACHED
             }
             val metaParts = ArrayList<String>(2)
             metaParts.add("[$badge]")
@@ -348,67 +350,73 @@ class Komabox : HttpSource(), ConfigurableSource {
 
     override fun setupPreferenceScreen(screen: PreferenceScreen) {
         val category = PreferenceCategory(screen.context).apply {
-            title = "Server Configuration"
+            title = KomaboxMessages.SERVER_CONFIGURATION_TITLE
         }
         screen.addPreference(category)
 
         EditTextPreference(screen.context).apply {
             key = PREF_BASE_URL
-            title = "Server URL"
-            summary = "Base URL of your Komabox instance (e.g. http://192.168.1.10:4511)"
+            title = KomaboxMessages.SERVER_URL_LABEL
+            summary = "Base URL of your Komabox instance (e.g. ${KomaboxMessages.EXAMPLE_SERVER_URL})"
             setDefaultValue(DEFAULT_BASE_URL)
-            dialogTitle = "Server URL"
+            dialogTitle = KomaboxMessages.SERVER_URL_LABEL
         }.let(category::addPreference)
 
         EditTextPreference(screen.context).apply {
             key = PREF_API_TOKEN
-            title = "Access Token"
+            title = KomaboxMessages.ACCESS_TOKEN_LABEL
             summary = "Bearer token if KOMABOX_ACCESS_TOKEN is enabled on the server"
             setDefaultValue("")
-            dialogTitle = "Access Token"
+            dialogTitle = KomaboxMessages.ACCESS_TOKEN_LABEL
         }.let(category::addPreference)
 
         ListPreference(screen.context).apply {
             key = PREF_CATEGORY
-            title = "Category"
-            entries = arrayOf("Default", "All Literature", "English", "Non-English", "Raw")
-            entryValues = arrayOf("default", "3_0", "3_1", "3_2", "3_3")
+            title = KomaboxMessages.CATEGORY_LABEL
+            entries = KomaboxMessages.CATEGORY_OPTIONS.map { it.second }.toTypedArray()
+            entryValues = KomaboxMessages.CATEGORY_OPTIONS.map { it.first }.toTypedArray()
             setDefaultValue(DEFAULT_CATEGORY)
             summary = "%s"
         }.let(category::addPreference)
 
         ListPreference(screen.context).apply {
             key = PREF_UNCACHED
-            title = "Uncached Torrent Policy"
-            entries = arrayOf(
-                "Default",
-                "P2P Fallback — Stream cached from Debrid; uncached via P2P",
-                "Debrid-only — Queue uncached on Debrid; keep IP off P2P swarms",
-                "Hide Uncached — Only show cached or local releases",
-            )
-            entryValues = arrayOf("default", "p2p", "debrid", "hide")
+            title = KomaboxMessages.UNCACHED_POLICY_LABEL
+            entries = KomaboxMessages.UNCACHED_POLICY_OPTIONS.map { (_, label, description) ->
+                if (description.isEmpty()) label else "$label — $description"
+            }.toTypedArray()
+            entryValues = KomaboxMessages.UNCACHED_POLICY_OPTIONS.map { it.first }.toTypedArray()
             setDefaultValue(DEFAULT_UNCACHED)
             summary = "%s"
         }.let(category::addPreference)
 
         CheckBoxPreference(screen.context).apply {
             key = PREF_DOWNSCALE
-            title = "Downscale Images"
+            title = KomaboxMessages.DOWNSCALE_IMAGES_LABEL
             setDefaultValue(false)
         }.let(category::addPreference)
     }
 
     private class SortFilter : Filter.Select<String>(
-        "Sort By",
-        arrayOf("Settings Default", "Popular (Seeders)", "Latest", "Active (Leechers)", "Most Completed"),
+        KomaboxMessages.SORT_BY_LABEL,
+        arrayOf(
+            KomaboxMessages.SETTINGS_DEFAULT_LABEL,
+            KomaboxMessages.SORT_LABEL_SEEDERS,
+            KomaboxMessages.SORT_LABEL_LATEST,
+            KomaboxMessages.SORT_LABEL_LEECHERS,
+            KomaboxMessages.SORT_LABEL_DOWNLOADS,
+        ),
     ) {
         private val optionValues = arrayOf("", "seeders", "latest", "leechers", "downloads")
         fun selectedValue(): String = optionValues.getOrElse(state) { "" }
     }
 
     private class CategoryFilter : Filter.Select<String>(
-        "Category",
-        arrayOf("Settings Default", "All Literature", "English", "Non-English", "Raw"),
+        KomaboxMessages.CATEGORY_LABEL,
+        arrayOf(
+            KomaboxMessages.SETTINGS_DEFAULT_LABEL,
+            *KomaboxMessages.CATEGORY_OPTIONS.drop(1).map { it.second }.toTypedArray(),
+        ),
     ) {
         private val optionValues = arrayOf("", "3_0", "3_1", "3_2", "3_3")
         fun selectedValue(): String = optionValues.getOrElse(state) { "" }
@@ -427,16 +435,6 @@ class Komabox : HttpSource(), ConfigurableSource {
         private const val DEFAULT_BASE_URL = ""
         private const val DEFAULT_CATEGORY = "default"
         private const val DEFAULT_UNCACHED = "default"
-        private const val MISSING_SERVER_URL_MESSAGE =
-            "Komabox server URL is not set. Please configure in the extension settings."
-        private const val ACCESS_TOKEN_REQUIRED_MESSAGE =
-            "Komabox access token is not set. Please configure in the extension settings."
-        private const val INVALID_ACCESS_TOKEN_MESSAGE =
-            "Komabox access token is invalid. Please recheck the token in the extension settings."
-        private const val AUTH_CODE_ACCESS_TOKEN_REQUIRED = "access_token_required"
-
-        private fun unreachableServerMessage(base: String): String =
-            "Couldn't reach Komabox at $base. Check that the server is running and that the Server URL in the extension settings is correct."
 
         private fun authErrorMessage(body: String): String {
             val code = try {
@@ -444,10 +442,10 @@ class Komabox : HttpSource(), ConfigurableSource {
             } catch (_: Exception) {
                 ""
             }
-            return if (code == AUTH_CODE_ACCESS_TOKEN_REQUIRED) {
-                ACCESS_TOKEN_REQUIRED_MESSAGE
+            return if (code == KomaboxMessages.ACCESS_TOKEN_REQUIRED_CODE) {
+                KomaboxMessages.ACCESS_TOKEN_REQUIRED_MESSAGE
             } else {
-                INVALID_ACCESS_TOKEN_MESSAGE
+                KomaboxMessages.INVALID_ACCESS_TOKEN_MESSAGE
             }
         }
     }

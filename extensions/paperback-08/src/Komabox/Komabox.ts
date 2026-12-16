@@ -27,11 +27,26 @@ import {
   authErrorMessage,
   createSettingsSection,
   DEFAULT_SERVER_URL,
-  EXAMPLE_SERVER_URL,
   loadPrefs,
   requireServerUrl,
-  unreachableServerMessage,
 } from "./KomaboxSettings";
+import {
+  CATEGORY_LABEL,
+  CATEGORY_OPTIONS,
+  EXAMPLE_SERVER_URL,
+  RELEASE_BADGE_DEBRID,
+  RELEASE_BADGE_LOCAL,
+  RELEASE_BADGE_UNCACHED,
+  SORT_BY_LABEL,
+  SORT_LABEL_DOWNLOADS,
+  SORT_LABEL_LEECHERS,
+  SORT_LABEL_LATEST,
+  SORT_LABEL_RECENT,
+  SORT_LABEL_SEEDERS,
+  releaseDownloadingBadge,
+  releaseP2pSeededBadge,
+  unreachableServerMessage,
+} from "./messages";
 
 interface ApiSeriesSummary {
   id: string;
@@ -76,9 +91,9 @@ interface ApiPagesResponse {
 const HOME_SECTIONS: Array<{ id: string; title: string }> = [
   { id: "seeders", title: "Popular — Seeders" },
   { id: "latest", title: "Latest Releases" },
-  { id: "recent", title: "Recently Added" },
+  { id: "recent", title: SORT_LABEL_RECENT },
   { id: "leechers", title: "Active — Leechers" },
-  { id: "downloads", title: "Most Completed" },
+  { id: "downloads", title: SORT_LABEL_DOWNLOADS },
 ];
 
 export const KomaboxInfo: SourceInfo = {
@@ -228,24 +243,21 @@ export class Komabox
     return [
       App.createTagSection({
         id: "sort",
-        label: "Sort By",
+        label: SORT_BY_LABEL,
         tags: [
-          App.createTag({ id: "sort:seeders", label: "Popular (Seeders)" }),
-          App.createTag({ id: "sort:latest", label: "Latest" }),
-          App.createTag({ id: "sort:recent", label: "Recently Added" }),
-          App.createTag({ id: "sort:leechers", label: "Active (Leechers)" }),
-          App.createTag({ id: "sort:downloads", label: "Most Completed" }),
+          App.createTag({ id: "sort:seeders", label: SORT_LABEL_SEEDERS }),
+          App.createTag({ id: "sort:latest", label: SORT_LABEL_LATEST }),
+          App.createTag({ id: "sort:recent", label: SORT_LABEL_RECENT }),
+          App.createTag({ id: "sort:leechers", label: SORT_LABEL_LEECHERS }),
+          App.createTag({ id: "sort:downloads", label: SORT_LABEL_DOWNLOADS }),
         ],
       }),
       App.createTagSection({
         id: "category",
-        label: "Category",
-        tags: [
-          App.createTag({ id: "cat:3_0", label: "All Literature" }),
-          App.createTag({ id: "cat:3_1", label: "English" }),
-          App.createTag({ id: "cat:3_2", label: "Non-English" }),
-          App.createTag({ id: "cat:3_3", label: "Raw" }),
-        ],
+        label: CATEGORY_LABEL,
+        tags: CATEGORY_OPTIONS.slice(1).map(({ id, label }) =>
+          App.createTag({ id: `cat:${id}`, label }),
+        ),
       }),
     ];
   }
@@ -318,14 +330,16 @@ export class Komabox
     return (data.releases ?? []).map((rel, idx) => {
       const badge =
         rel.availability === "local"
-          ? "Local"
+          ? RELEASE_BADGE_LOCAL
           : rel.availability === "debrid_cached"
-            ? "Debrid"
+            ? RELEASE_BADGE_DEBRID
             : rel.availability === "downloading"
-              ? `Downloading · ${Math.min(100, Math.max(0, Math.floor((rel.downloadProgress ?? 0) * 100)))}%`
+              ? releaseDownloadingBadge(
+                  Math.min(100, Math.max(0, Math.floor((rel.downloadProgress ?? 0) * 100))),
+                )
               : rel.availability === "p2p_seeded"
-                ? `P2P · ${rel.seeders ?? 0} seeds`
-                : "Uncached";
+                ? releaseP2pSeededBadge(rel.seeders ?? 0)
+                : RELEASE_BADGE_UNCACHED;
       const parts = [`[${badge}]`];
       if (rel.group) parts.push(rel.group);
       const format = rel.format?.toUpperCase() ?? "";

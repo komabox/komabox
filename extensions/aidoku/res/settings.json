@@ -20,7 +20,13 @@
         "type": "select",
         "key": "nyaa_category",
         "title": "Category",
-        "values": ["default", "3_0", "3_1", "3_2", "3_3"],
+        "values": [
+          "default",
+          "3_0",
+          "3_1",
+          "3_2",
+          "3_3"
+        ],
         "titles": [
           "Default",
           "All Literature",
@@ -29,14 +35,22 @@
           "Raw"
         ],
         "default": "default",
-        "refreshes": ["content", "listings"]
+        "refreshes": [
+          "content",
+          "listings"
+        ]
       },
       {
         "type": "select",
         "key": "uncached_policy",
         "title": "Uncached Torrent Policy",
         "subtitle": "Default uses Admin Settings; P2P fallback streams locally; Debrid-only queues on Debrid; Hide shows cached/local only",
-        "values": ["default", "p2p", "debrid", "hide"],
+        "values": [
+          "default",
+          "p2p",
+          "debrid",
+          "hide"
+        ],
         "titles": [
           "Default",
           "P2P Fallback",
@@ -44,14 +58,18 @@
           "Hide Uncached"
         ],
         "default": "default",
-        "refreshes": ["content"]
+        "refreshes": [
+          "content"
+        ]
       },
       {
         "type": "switch",
         "key": "downscale",
         "title": "Downscale Images",
         "default": false,
-        "refreshes": ["content"]
+        "refreshes": [
+          "content"
+        ]
       }
     ]
   }

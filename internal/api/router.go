@@ -419,11 +419,6 @@ func requestDownscale(r *http.Request) bool {
 	return raw == "1" || raw == "true" || raw == "yes"
 }
 
-const (
-	authCodeAccessTokenRequired = "access_token_required"
-	authCodeInvalidAccessToken  = "invalid_access_token"
-)
-
 func writeAuthError(w http.ResponseWriter, provided string) {
 	if provided == "" {
 		writeJSONError(w, http.StatusUnauthorized, "access token required", authCodeAccessTokenRequired)

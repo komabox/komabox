@@ -26,8 +26,24 @@ import {
   KomaboxSettingsForm,
   loadPrefs,
   requireServerUrl,
-  unreachableServerMessage,
 } from "./KomaboxSettings";
+import {
+  CATEGORY_LABEL,
+  CATEGORY_OPTIONS,
+  RELEASE_BADGE_DEBRID,
+  RELEASE_BADGE_LOCAL,
+  RELEASE_BADGE_UNCACHED,
+  SETTINGS_DEFAULT_LABEL,
+  SORT_BY_LABEL,
+  SORT_LABEL_DOWNLOADS,
+  SORT_LABEL_LEECHERS,
+  SORT_LABEL_LATEST,
+  SORT_LABEL_RECENT,
+  SORT_LABEL_SEEDERS,
+  releaseDownloadingBadge,
+  releaseP2pSeededBadge,
+  unreachableServerMessage,
+} from "./messages";
 
 interface ApiSeriesSummary {
   id: string;
@@ -114,9 +130,9 @@ export class KomaboxExtension
     return [
       { id: "seeders", title: "Popular — Seeders", type: DiscoverSectionType.simpleCarousel },
       { id: "latest", title: "Latest Releases", type: DiscoverSectionType.simpleCarousel },
-      { id: "recent", title: "Recently Added", type: DiscoverSectionType.simpleCarousel },
+      { id: "recent", title: SORT_LABEL_RECENT, type: DiscoverSectionType.simpleCarousel },
       { id: "leechers", title: "Active — Leechers", type: DiscoverSectionType.simpleCarousel },
-      { id: "downloads", title: "Most Completed", type: DiscoverSectionType.simpleCarousel },
+      { id: "downloads", title: SORT_LABEL_DOWNLOADS, type: DiscoverSectionType.simpleCarousel },
     ];
   }
 
@@ -151,27 +167,24 @@ export class KomaboxExtension
       {
         id: "sort",
         type: "dropdown",
-        title: "Sort By",
+        title: SORT_BY_LABEL,
         options: [
-          { id: "", value: "Settings Default" },
-          { id: "seeders", value: "Popular (Seeders)" },
-          { id: "latest", value: "Latest" },
-          { id: "recent", value: "Recently Added" },
-          { id: "leechers", value: "Active (Leechers)" },
-          { id: "downloads", value: "Most Completed" },
+          { id: "", value: SETTINGS_DEFAULT_LABEL },
+          { id: "seeders", value: SORT_LABEL_SEEDERS },
+          { id: "latest", value: SORT_LABEL_LATEST },
+          { id: "recent", value: SORT_LABEL_RECENT },
+          { id: "leechers", value: SORT_LABEL_LEECHERS },
+          { id: "downloads", value: SORT_LABEL_DOWNLOADS },
         ],
         value: "",
       },
       {
         id: "category",
         type: "dropdown",
-        title: "Category",
+        title: CATEGORY_LABEL,
         options: [
-          { id: "", value: "Settings Default" },
-          { id: "3_0", value: "All Literature" },
-          { id: "3_1", value: "English" },
-          { id: "3_2", value: "Non-English" },
-          { id: "3_3", value: "Raw" },
+          { id: "", value: SETTINGS_DEFAULT_LABEL },
+          ...CATEGORY_OPTIONS.slice(1).map(({ id, label }) => ({ id, value: label })),
         ],
         value: "",
       },
@@ -243,14 +256,16 @@ export class KomaboxExtension
     return (data.releases ?? []).map((rel, idx) => {
       const badge =
         rel.availability === "local"
-          ? "Local"
+          ? RELEASE_BADGE_LOCAL
           : rel.availability === "debrid_cached"
-            ? "Debrid"
+            ? RELEASE_BADGE_DEBRID
             : rel.availability === "downloading"
-              ? `Downloading · ${Math.min(100, Math.max(0, Math.floor((rel.downloadProgress ?? 0) * 100)))}%`
+              ? releaseDownloadingBadge(
+                  Math.min(100, Math.max(0, Math.floor((rel.downloadProgress ?? 0) * 100))),
+                )
               : rel.availability === "p2p_seeded"
-                ? `P2P · ${rel.seeders ?? 0} seeds`
-                : "Uncached";
+                ? releaseP2pSeededBadge(rel.seeders ?? 0)
+                : RELEASE_BADGE_UNCACHED;
       const parts = [`[${badge}]`];
       if (rel.group) parts.push(rel.group);
       const format = rel.format?.toUpperCase() ?? "";

@@ -1,0 +1,51 @@
+{
+  "messages": {
+    "missingServerUrl": "Server URL is not set. Please configure in the extension settings.",
+    "unreachableServer": "Couldn't reach Komabox at {base}. Check that the server is running and the URL is correct.",
+    "accessTokenRequired": "Access token is not set. Please configure in the extension settings.",
+    "invalidAccessToken": "Invalid access token. Please recheck in the extension settings."
+  },
+  "authCodes": {
+    "accessTokenRequired": "access_token_required",
+    "invalidAccessToken": "invalid_access_token"
+  },
+  "settings": {
+    "exampleServerUrl": "http://192.168.1.10:4511",
+    "serverConfigurationTitle": "Server Configuration",
+    "serverUrlLabel": "Server URL",
+    "accessTokenLabel": "Access Token",
+    "categoryLabel": "Category",
+    "sortByLabel": "Sort By",
+    "settingsDefaultLabel": "Default",
+    "uncachedPolicyLabel": "Uncached Torrent Policy",
+    "uncachedPolicySummary": "Default uses Admin Settings; P2P fallback streams locally; Debrid-only queues on Debrid; Hide shows cached/local only",
+    "downscaleImagesLabel": "Downscale Images",
+    "categories": [
+      { "id": "default", "label": "Default" },
+      { "id": "3_0", "label": "All Literature" },
+      { "id": "3_1", "label": "English" },
+      { "id": "3_2", "label": "Non-English" },
+      { "id": "3_3", "label": "Raw" }
+    ],
+    "uncachedPolicies": [
+      { "id": "default", "label": "Default", "description": "" },
+      { "id": "p2p", "label": "P2P Fallback", "description": "Stream cached from Debrid; uncached via P2P" },
+      { "id": "debrid", "label": "Debrid-only", "description": "Queue uncached on Debrid; keep IP off P2P swarms" },
+      { "id": "hide", "label": "Hide Uncached", "description": "Only show cached or local releases" }
+    ]
+  },
+  "releaseBadges": {
+    "local": "Local",
+    "debrid": "Debrid",
+    "uncached": "Uncached",
+    "downloading": "Downloading · {percent}%",
+    "p2pSeeded": "P2P · {seeds} seeds"
+  },
+  "sortLabels": {
+    "seeders": "Popular",
+    "latest": "Latest",
+    "recent": "Recently Added",
+    "leechers": "Active",
+    "downloads": "Most Completed"
+  }
+}

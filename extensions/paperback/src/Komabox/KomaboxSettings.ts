@@ -9,26 +9,31 @@ import {
   SelectRow,
   ToggleRow,
 } from "@paperback/types";
+import {
+  ACCESS_TOKEN_LABEL,
+  ACCESS_TOKEN_REQUIRED_CODE,
+  ACCESS_TOKEN_REQUIRED_MESSAGE,
+  CATEGORY_LABEL,
+  CATEGORY_OPTIONS,
+  DOWNSCALE_IMAGES_LABEL,
+  EXAMPLE_SERVER_URL,
+  INVALID_ACCESS_TOKEN_MESSAGE,
+  MISSING_SERVER_URL_MESSAGE,
+  SERVER_CONFIGURATION_TITLE,
+  SERVER_URL_LABEL,
+  UNCACHED_POLICY_LABEL,
+  UNCACHED_POLICY_OPTIONS,
+  UNCACHED_POLICY_SUMMARY,
+} from "./messages";
 
 export const DEFAULT_SERVER_URL = "";
-export const EXAMPLE_SERVER_URL = "http://192.168.1.10:4511";
 export const DEFAULT_CATEGORY = "default";
 export const DEFAULT_UNCACHED_POLICY = "default";
-export const MISSING_SERVER_URL_MESSAGE =
-  "Komabox server URL is not set. Please configure in the extension settings.";
-export const ACCESS_TOKEN_REQUIRED_MESSAGE =
-  "Komabox access token is not set. Please configure in the extension settings.";
-export const INVALID_ACCESS_TOKEN_MESSAGE =
-  "Komabox access token is invalid. Please recheck the token in the extension settings.";
-
-export function unreachableServerMessage(url: string): string {
-  return `Couldn't reach Komabox at ${url}. Check that the server is running and that the Server URL in the extension settings is correct.`;
-}
 
 export function authErrorMessage(body: string): string {
   try {
     const parsed = JSON.parse(body) as { code?: string };
-    return parsed.code === "access_token_required"
+    return parsed.code === ACCESS_TOKEN_REQUIRED_CODE
       ? ACCESS_TOKEN_REQUIRED_MESSAGE
       : INVALID_ACCESS_TOKEN_MESSAGE;
   } catch {
@@ -69,50 +74,39 @@ export class KomaboxSettingsForm extends Form {
       Section(
         {
           id: "server",
-          header: "Server Configuration",
+          header: SERVER_CONFIGURATION_TITLE,
           footer: `Set your Server URL (for example ${EXAMPLE_SERVER_URL}).`,
         },
         [
           InputRow("serverUrl", {
-            title: "Server URL",
+            title: SERVER_URL_LABEL,
             value: prefs.serverUrl,
             onValueChange: Application.Selector(this as KomaboxSettingsForm, "onServerUrlChange"),
           }),
           InputRow("apiToken", {
-            title: "Access Token",
+            title: ACCESS_TOKEN_LABEL,
             value: prefs.apiToken,
             onValueChange: Application.Selector(this as KomaboxSettingsForm, "onApiTokenChange"),
           }),
           SelectRow("category", {
-            title: "Category",
+            title: CATEGORY_LABEL,
             value: [prefs.category],
             minItemCount: 1,
             maxItemCount: 1,
-            options: [
-              { id: "default", title: "Default" },
-              { id: "3_0", title: "All Literature" },
-              { id: "3_1", title: "English" },
-              { id: "3_2", title: "Non-English" },
-              { id: "3_3", title: "Raw" },
-            ],
+            options: CATEGORY_OPTIONS.map(({ id, label }) => ({ id, title: label })),
             onValueChange: Application.Selector(this as KomaboxSettingsForm, "onCategoryChange"),
           }),
           SelectRow("uncachedPolicy", {
-            title: "Uncached Torrent Policy",
-            subtitle: "Default uses Admin Settings; P2P fallback streams locally; Debrid-only queues on Debrid; Hide shows cached/local only",
+            title: UNCACHED_POLICY_LABEL,
+            subtitle: UNCACHED_POLICY_SUMMARY,
             value: [prefs.uncachedPolicy],
             minItemCount: 1,
             maxItemCount: 1,
-            options: [
-              { id: "default", title: "Default" },
-              { id: "p2p", title: "P2P Fallback" },
-              { id: "debrid", title: "Debrid-only" },
-              { id: "hide", title: "Hide Uncached" },
-            ],
+            options: UNCACHED_POLICY_OPTIONS.map(({ id, label }) => ({ id, title: label })),
             onValueChange: Application.Selector(this as KomaboxSettingsForm, "onUncachedChange"),
           }),
           ToggleRow("downscale", {
-            title: "Downscale Images",
+            title: DOWNSCALE_IMAGES_LABEL,
             value: prefs.downscale,
             onValueChange: Application.Selector(this as KomaboxSettingsForm, "onDownscaleChange"),
           }),

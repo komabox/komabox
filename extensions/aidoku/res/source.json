@@ -5,12 +5,14 @@
     "version": 1,
     "url": "http://localhost:4511",
     "contentRating": 0,
-    "languages": ["multi"]
+    "languages": [
+      "multi"
+    ]
   },
   "listings": [
     {
       "id": "seeders",
-      "name": "Popular (Seeders)"
+      "name": "Popular"
     },
     {
       "id": "latest",
@@ -22,7 +24,7 @@
     },
     {
       "id": "leechers",
-      "name": "Active (Leechers)"
+      "name": "Active"
     },
     {
       "id": "downloads",

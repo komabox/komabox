@@ -3,6 +3,8 @@
 
 #![no_std]
 
+mod messages;
+
 use aidoku::{
 	alloc::{vec, String, Vec},
 	helpers::uri::encode_uri_component,
@@ -12,15 +14,15 @@ use aidoku::{
 	HomeLayout, HomePartialResult, Link, Listing, ListingProvider, Manga, MangaPageResult,
 	MangaStatus, MangaWithChapter, Page, PageContent, Result, Source, Viewer,
 };
+use messages::{
+	release_downloading_badge, release_p2p_seeded_badge, unreachable_server_message,
+	ACCESS_TOKEN_REQUIRED_CODE, ACCESS_TOKEN_REQUIRED_MESSAGE, INVALID_ACCESS_TOKEN_MESSAGE,
+	MISSING_SERVER_URL_MESSAGE, RELEASE_BADGE_DEBRID, RELEASE_BADGE_LOCAL, RELEASE_BADGE_UNCACHED,
+	SORT_LABEL_LATEST, SORT_LABEL_RECENT, SORT_LABEL_SEEDERS,
+};
 use serde::{de::DeserializeOwned, Deserialize};
 
 const DEFAULT_BASE_URL: &str = "";
-const MISSING_SERVER_URL_MESSAGE: &str =
-	"Komabox server URL is not set. Please configure in the extension settings.";
-const ACCESS_TOKEN_REQUIRED_MESSAGE: &str =
-	"Komabox access token is not set. Please configure in the extension settings.";
-const INVALID_ACCESS_TOKEN_MESSAGE: &str =
-	"Komabox access token is invalid. Please recheck the token in the extension settings.";
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -154,9 +156,7 @@ fn require_base_url() -> Result<String> {
 }
 
 fn network_error(base: &str) -> AidokuError {
-	AidokuError::message(format!(
-		"Couldn't reach Komabox at {base}. Check that the server is running and that the Server URL in the extension settings is correct."
-	))
+	AidokuError::message(unreachable_server_message(base))
 }
 
 fn map_request_error<T>(base: &str, result: Result<T>) -> Result<T> {
@@ -167,7 +167,7 @@ fn map_request_error<T>(base: &str, result: Result<T>) -> Result<T> {
 }
 
 fn auth_error(code: &str) -> AidokuError {
-	let message = if code == "access_token_required" {
+	let message = if code == ACCESS_TOKEN_REQUIRED_CODE {
 		ACCESS_TOKEN_REQUIRED_MESSAGE
 	} else {
 		INVALID_ACCESS_TOKEN_MESSAGE
@@ -402,14 +402,14 @@ impl Source for Komabox {
 				.into_iter()
 				.map(|rel| {
 					let badge = match rel.availability.as_str() {
-						"local" => String::from("Local"),
-						"debrid_cached" => String::from("Debrid"),
+						"local" => String::from(RELEASE_BADGE_LOCAL),
+						"debrid_cached" => String::from(RELEASE_BADGE_DEBRID),
 						"downloading" => {
 							let pct = (rel.download_progress * 100.0).clamp(0.0, 100.0) as i32;
-							format!("Downloading · {pct}%")
+							release_downloading_badge(pct)
 						}
-						"p2p_seeded" => format!("P2P · {} seeds", rel.seeders),
-						_ => String::from("Uncached"),
+						"p2p_seeded" => release_p2p_seeded_badge(rel.seeders),
+						_ => String::from(RELEASE_BADGE_UNCACHED),
 					};
 					let mut scan_parts = vec![format!("[{badge}]")];
 					if !rel.group.is_empty() {
@@ -527,12 +527,12 @@ impl Home for Komabox {
 					value: HomeComponentValue::empty_scroller(),
 				},
 				HomeComponent {
-					title: Some(String::from("Latest")),
+					title: Some(String::from(SORT_LABEL_LATEST)),
 					subtitle: None,
 					value: HomeComponentValue::empty_manga_chapter_list(),
 				},
 				HomeComponent {
-					title: Some(String::from("Recently Added")),
+					title: Some(String::from(SORT_LABEL_RECENT)),
 					subtitle: None,
 					value: HomeComponentValue::empty_scroller(),
 				},
@@ -601,7 +601,7 @@ impl Home for Komabox {
 					entries: popular_entries,
 					listing: Some(Listing {
 						id: String::from("seeders"),
-						name: String::from("Popular (Seeders)"),
+						name: String::from(SORT_LABEL_SEEDERS),
 						..Default::default()
 					}),
 				},
@@ -609,14 +609,14 @@ impl Home for Komabox {
 		}
 		if !latest_entries.is_empty() {
 			components.push(HomeComponent {
-				title: Some(String::from("Latest")),
+				title: Some(String::from(SORT_LABEL_LATEST)),
 				subtitle: None,
 				value: HomeComponentValue::MangaChapterList {
 					page_size: Some(3),
 					entries: latest_entries,
 					listing: Some(Listing {
 						id: String::from("latest"),
-						name: String::from("Latest"),
+						name: String::from(SORT_LABEL_LATEST),
 						..Default::default()
 					}),
 				},
@@ -624,13 +624,13 @@ impl Home for Komabox {
 		}
 		if !recent_entries.is_empty() {
 			components.push(HomeComponent {
-				title: Some(String::from("Recently Added")),
+				title: Some(String::from(SORT_LABEL_RECENT)),
 				subtitle: None,
 				value: HomeComponentValue::Scroller {
 					entries: recent_entries,
 					listing: Some(Listing {
 						id: String::from("recent"),
-						name: String::from("Recently Added"),
+						name: String::from(SORT_LABEL_RECENT),
 						..Default::default()
 					}),
 				},

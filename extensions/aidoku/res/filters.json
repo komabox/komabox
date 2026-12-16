@@ -5,24 +5,36 @@
     "title": "Sort By",
     "options": [
       "Default",
-      "Popular (Seeders)",
+      "Popular",
       "Latest",
-      "Active (Leechers)",
+      "Active",
       "Most Completed"
     ],
-    "ids": ["", "seeders", "latest", "leechers", "downloads"]
+    "ids": [
+      "",
+      "seeders",
+      "latest",
+      "leechers",
+      "downloads"
+    ]
   },
   {
     "type": "select",
     "id": "category",
     "title": "Category",
     "options": [
-      "Settings Default",
+      "Default",
       "All Literature",
       "English",
       "Non-English",
       "Raw"
     ],
-    "ids": ["", "3_0", "3_1", "3_2", "3_3"]
+    "ids": [
+      "",
+      "3_0",
+      "3_1",
+      "3_2",
+      "3_3"
+    ]
   }
 ]

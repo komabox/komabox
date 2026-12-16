@@ -6,7 +6,6 @@ package config
 
 import (
 	"context"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -14,6 +13,7 @@ import (
 	"time"
 
 	"github.com/komabox/komabox/internal/logging"
+	"github.com/komabox/komabox/internal/nyaa"
 )
 
 const (
@@ -21,19 +21,19 @@ const (
 	UncachedPolicyDebrid = "debrid"
 	UncachedPolicyHide   = "hide"
 
-	SortSeeders   = "seeders"
-	SortLatest    = "id"
-	SortLeechers  = "leechers"
-	SortDownloads = "downloads"
+	SortSeeders   = nyaa.SortSeeders
+	SortLatest    = nyaa.SortLatest
+	SortLeechers  = nyaa.SortLeechers
+	SortDownloads = nyaa.SortCompleted
 
 	SeriesAdminModeShow  = "show"
 	SeriesAdminModeAdmin = "admin"
 	SeriesAdminModeHide  = "hide"
 
-	CategoryAllLiterature = "3_0"
-	CategoryEnglish       = "3_1"
-	CategoryNonEnglish    = "3_2"
-	CategoryRaw           = "3_3"
+	CategoryAllLiterature = nyaa.CategoryAllLiterature
+	CategoryEnglish       = nyaa.CategoryEnglish
+	CategoryNonEnglish    = nyaa.CategoryNonEnglish
+	CategoryRaw           = nyaa.CategoryRaw
 
 	defaultDebridCacheLimitBytes = 5 * 1024 * 1024 * 1024 // 5 GiB
 	defaultLogViewerMaxMB        = 20
@@ -47,26 +47,37 @@ type DebridServiceConfig struct {
 	Credentials map[string]string `json:"credentials,omitempty"`
 }
 
-// Config holds server, upstream provider, and P2P/Debrid runtime settings.
+// Bootstrap holds environment-only configuration that is fixed for the lifetime of the process:
+// listen address, storage paths, credentials, upstream endpoints, and logging sinks. Runtime
+// settings saved from the dashboard never touch these fields.
+type Bootstrap struct {
+	Addr                string
+	DataDir             string
+	DBPath              string
+	TorrentDir          string
+	RepoDir             string
+	PublicURL           string
+	AdminKey            string
+	APIToken            string
+	AllowPrivateIndexer bool
+	P2PDisabled         bool
+	AniListURL          string
+	TorBoxURL           string
+	UserAgent           string
+	RequestTimeout      time.Duration
+	LogColor            string
+	LogSensitiveInfo    bool
+	LogViewerMaxMB      int
+	LogBufferMaxEntries int
+}
+
+// Config is the effective server configuration: the immutable Bootstrap plus runtime settings
+// that the dashboard can change and persist in SQLite (see Runtime).
 type Config struct {
-	Addr                  string
-	DataDir               string
-	DBPath                string
-	TorrentDir            string
-	RepoDir               string
-	PublicURL             string
-	AdminKey              string
-	APIToken              string
-	AllowPrivateIndexer   bool
-	P2PDisabled           bool
+	Bootstrap
+
 	NyaaURL               string
-	AniListURL            string
-	TorBoxURL             string
-	TorBoxAPIKey          string
-	TorBoxEnabled         bool
 	DebridServices        []DebridServiceConfig
-	UserAgent             string
-	RequestTimeout        time.Duration
 	DefaultUncachedPolicy string
 	DefaultSort           string
 	DefaultCategory       string
@@ -85,36 +96,6 @@ type Config struct {
 	DeleteUncachedProbe   bool
 	LogLevel              string
 	LogFormat             string
-	LogColor              string
-	LogSensitiveInfo      bool
-	LogViewerMaxMB        int
-	LogBufferMaxEntries   int
-}
-
-// RuntimeOverrides defines mutable configuration values stored in SQLite settings.
-type RuntimeOverrides struct {
-	NyaaURL               *string  `json:"nyaaUrl,omitempty"`
-	TorBoxAPIKey          *string  `json:"torboxApiKey,omitempty"`
-	TorBoxEnabled         *bool    `json:"torboxEnabled,omitempty"`
-	DefaultUncachedPolicy *string  `json:"defaultUncachedPolicy,omitempty"`
-	DefaultSort           *string  `json:"defaultSort,omitempty"`
-	DefaultCategory       *string  `json:"defaultCategory,omitempty"`
-	StorageLimitBytes     *int64   `json:"storageLimitBytes,omitempty"`
-	DebridCacheLimitBytes *int64   `json:"debridCacheLimitBytes,omitempty"`
-	P2PSeedRatio          *float64 `json:"p2pSeedRatio,omitempty"`
-	P2PSeedMaxDurationSec *int64   `json:"p2pSeedMaxDurationSec,omitempty"`
-	P2PMaxUploadBps       *int64   `json:"p2pMaxUploadBps,omitempty"`
-	P2PMaxDownloadBps     *int64   `json:"p2pMaxDownloadBps,omitempty"`
-	CacheBypass           *bool    `json:"cacheBypass,omitempty"`
-	HideUncachedTorrents  *bool    `json:"hideUncachedTorrents,omitempty"`
-	DedupReleases         *bool    `json:"dedupReleases,omitempty"`
-	DedupVolumes          *bool    `json:"dedupVolumes,omitempty"`
-	HideChapters          *bool    `json:"hideChapters,omitempty"`
-	SeriesAdminMode       *string  `json:"seriesAdminMode,omitempty"`
-	SetupCompleted        *bool    `json:"setupCompleted,omitempty"`
-	DeleteUncachedProbe   *bool    `json:"deleteUncachedProbe,omitempty"`
-	LogLevel              *string  `json:"logLevel,omitempty"`
-	LogFormat             *string  `json:"logFormat,omitempty"`
 }
 
 type cacheBypassCtxKey struct{}
@@ -134,7 +115,7 @@ func CacheBypassFromContext(ctx context.Context) bool {
 }
 
 // Load reads configuration from environment variables and applies defaults for any unset values.
-// Dashboard settings persisted in SQLite are overlaid afterward via ApplySettings (taking precedence).
+// Dashboard settings persisted in SQLite are overlaid afterward by Runtime (taking precedence).
 func Load() Config {
 	dataDir := envOrDefault("KOMABOX_DATA_DIR", "./data")
 	addr := ":4511"
@@ -147,27 +128,30 @@ func Load() Config {
 	}
 
 	nyaaURL := strings.TrimRight(strings.TrimSpace(os.Getenv("KOMABOX_NYAA_URL")), "/")
-	debridServices, torboxKey := loadEnvDebridServices()
 
 	return Config{
-		Addr:                  addr,
-		DataDir:               dataDir,
-		DBPath:                envOrDefault("KOMABOX_DB_PATH", filepath.Join(dataDir, "komabox.db")),
-		TorrentDir:            envOrDefault("KOMABOX_TORRENT_DIR", "./torrents"),
-		RepoDir:               envOrDefault("KOMABOX_REPO_DIR", "./repo"),
-		PublicURL:             strings.TrimRight(strings.TrimSpace(os.Getenv("KOMABOX_PUBLIC_URL")), "/"),
-		AdminKey:              strings.TrimSpace(os.Getenv("KOMABOX_ADMIN_KEY")),
-		APIToken:              strings.TrimSpace(os.Getenv("KOMABOX_ACCESS_TOKEN")),
-		AllowPrivateIndexer:   envBool("KOMABOX_ALLOW_PRIVATE_INDEXER", false),
-		P2PDisabled:           envBool("KOMABOX_P2P_DISABLED", false),
+		Bootstrap: Bootstrap{
+			Addr:                addr,
+			DataDir:             dataDir,
+			DBPath:              envOrDefault("KOMABOX_DB_PATH", filepath.Join(dataDir, "komabox.db")),
+			TorrentDir:          envOrDefault("KOMABOX_TORRENT_DIR", "./torrents"),
+			RepoDir:             envOrDefault("KOMABOX_REPO_DIR", "./repo"),
+			PublicURL:           strings.TrimRight(strings.TrimSpace(os.Getenv("KOMABOX_PUBLIC_URL")), "/"),
+			AdminKey:            strings.TrimSpace(os.Getenv("KOMABOX_ADMIN_KEY")),
+			APIToken:            strings.TrimSpace(os.Getenv("KOMABOX_ACCESS_TOKEN")),
+			AllowPrivateIndexer: envBool("KOMABOX_ALLOW_PRIVATE_INDEXER", false),
+			P2PDisabled:         envBool("KOMABOX_P2P_DISABLED", false),
+			AniListURL:          "https://graphql.anilist.co",
+			TorBoxURL:           "https://api.torbox.app",
+			UserAgent:           "komabox/0.1",
+			RequestTimeout:      30 * time.Second,
+			LogColor:            envOrDefault("KOMABOX_LOG_COLOR", "auto"),
+			LogSensitiveInfo:    envBool("KOMABOX_LOG_SENSITIVE_INFO", false),
+			LogViewerMaxMB:      envNonNegativeInt("KOMABOX_LOG_VIEWER_MAX_MB", defaultLogViewerMaxMB),
+			LogBufferMaxEntries: envPositiveInt("KOMABOX_LOG_BUFFER_MAX_ENTRIES", defaultLogBufferMaxEntries),
+		},
 		NyaaURL:               nyaaURL,
-		AniListURL:            "https://graphql.anilist.co",
-		TorBoxURL:             "https://api.torbox.app",
-		TorBoxAPIKey:          torboxKey,
-		TorBoxEnabled:         true,
-		DebridServices:        debridServices,
-		UserAgent:             "komabox/0.1",
-		RequestTimeout:        30 * time.Second,
+		DebridServices:        loadEnvDebridServices(),
 		DefaultUncachedPolicy: NormalizeUncachedPolicy(envOrDefault("KOMABOX_DEFAULT_UNCACHED_POLICY", UncachedPolicyP2P)),
 		DefaultSort:           NormalizeSort(envOrDefault("KOMABOX_DEFAULT_SORT", SortSeeders)),
 		DefaultCategory:       NormalizeCategory(envOrDefault("KOMABOX_DEFAULT_CATEGORY", CategoryEnglish)),
@@ -186,16 +170,12 @@ func Load() Config {
 		DeleteUncachedProbe:   envBool("KOMABOX_DELETE_UNCACHED_PROBE", true),
 		LogLevel:              logging.NormalizeLevel(os.Getenv("KOMABOX_LOG_LEVEL")),
 		LogFormat:             logging.NormalizeFormat(os.Getenv("KOMABOX_LOG_FORMAT")),
-		LogColor:              envOrDefault("KOMABOX_LOG_COLOR", "auto"),
-		LogSensitiveInfo:      envBool("KOMABOX_LOG_SENSITIVE_INFO", false),
-		LogViewerMaxMB:        envNonNegativeInt("KOMABOX_LOG_VIEWER_MAX_MB", defaultLogViewerMaxMB),
-		LogBufferMaxEntries:   envPositiveInt("KOMABOX_LOG_BUFFER_MAX_ENTRIES", defaultLogBufferMaxEntries),
 	}
 }
 
 var defaultDebridOrder = []string{"torbox", "premiumize", "realdebrid", "alldebrid", "debridlink"}
 
-func loadEnvDebridServices() ([]DebridServiceConfig, string) {
+func loadEnvDebridServices() []DebridServiceConfig {
 	keys := map[string]string{
 		"torbox":     strings.TrimSpace(os.Getenv("KOMABOX_TORBOX_API_KEY")),
 		"premiumize": strings.TrimSpace(os.Getenv("KOMABOX_PREMIUMIZE_API_KEY")),
@@ -236,21 +216,7 @@ func loadEnvDebridServices() ([]DebridServiceConfig, string) {
 			})
 		}
 	}
-	return services, keys["torbox"]
-}
-
-// ActiveTorBoxAPIKey returns the TorBox API key only when TorBox is enabled.
-func (c Config) ActiveTorBoxAPIKey() string {
-	if svc, ok := c.DebridService("torbox"); ok {
-		if !svc.Enabled {
-			return ""
-		}
-		return strings.TrimSpace(svc.Credentials["apiKey"])
-	}
-	if !c.TorBoxEnabled {
-		return ""
-	}
-	return c.TorBoxAPIKey
+	return services
 }
 
 // DebridService looks up a configured debrid service by provider ID (case-insensitive).
@@ -301,9 +267,6 @@ func (c Config) SensitiveSecrets() []string {
 	if s := strings.TrimSpace(c.APIToken); s != "" {
 		out = append(out, s)
 	}
-	if s := strings.TrimSpace(c.TorBoxAPIKey); s != "" {
-		out = append(out, s)
-	}
 	for _, svc := range c.DebridServices {
 		for _, v := range svc.Credentials {
 			if s := strings.TrimSpace(v); s != "" {
@@ -312,123 +275,6 @@ func (c Config) SensitiveSecrets() []string {
 		}
 	}
 	return out
-}
-
-// ApplySettings overlays JSON values loaded from the SQLite settings table onto Config.
-func (c Config) ApplySettings(settings map[string]json.RawMessage) Config {
-	if len(settings) == 0 {
-		return c
-	}
-	if v, ok := decodeSetting[string](settings, "nyaa_url"); ok && strings.TrimSpace(v) != "" {
-		c.NyaaURL = strings.TrimRight(strings.TrimSpace(v), "/")
-	}
-	if v, ok := decodeSetting[string](settings, "torbox_api_key"); ok {
-		c.TorBoxAPIKey = strings.TrimSpace(v)
-	}
-	if v, ok := decodeSetting[bool](settings, "torbox_enabled"); ok {
-		c.TorBoxEnabled = v
-	}
-	if v, ok := decodeSetting[[]DebridServiceConfig](settings, "debrid_services"); ok {
-		normalized := make([]DebridServiceConfig, 0, len(v))
-		seen := make(map[string]struct{}, len(v))
-		for _, svc := range v {
-			id := strings.ToLower(strings.TrimSpace(svc.ID))
-			if id == "" {
-				continue
-			}
-			if _, dup := seen[id]; dup {
-				continue
-			}
-			seen[id] = struct{}{}
-			creds := make(map[string]string, len(svc.Credentials))
-			for ck, cv := range svc.Credentials {
-				if trimmed := strings.TrimSpace(cv); trimmed != "" {
-					creds[ck] = trimmed
-				}
-			}
-			normalized = append(normalized, DebridServiceConfig{
-				ID:          id,
-				Enabled:     svc.Enabled,
-				Credentials: creds,
-			})
-		}
-		c.DebridServices = normalized
-		if tb, exists := c.DebridService("torbox"); exists {
-			c.TorBoxAPIKey = strings.TrimSpace(tb.Credentials["apiKey"])
-			c.TorBoxEnabled = tb.Enabled
-		}
-	} else if len(c.DebridServices) == 0 && (c.TorBoxAPIKey != "" || !c.TorBoxEnabled) {
-		creds := map[string]string{}
-		if c.TorBoxAPIKey != "" {
-			creds["apiKey"] = c.TorBoxAPIKey
-		}
-		c.DebridServices = []DebridServiceConfig{{
-			ID:          "torbox",
-			Enabled:     c.TorBoxEnabled,
-			Credentials: creds,
-		}}
-	}
-	if v, ok := decodeSetting[string](settings, "default_uncached_policy"); ok && v != "" {
-		c.DefaultUncachedPolicy = NormalizeUncachedPolicy(v)
-	}
-	if v, ok := decodeSetting[string](settings, "default_sort"); ok && v != "" {
-		c.DefaultSort = NormalizeSort(v)
-	}
-	if v, ok := decodeSetting[string](settings, "default_category"); ok && v != "" {
-		c.DefaultCategory = NormalizeCategory(v)
-	}
-	if v, ok := decodeSetting[int64](settings, "storage_limit_bytes"); ok && v >= 0 {
-		c.StorageLimitBytes = v
-	}
-	if v, ok := decodeSetting[int64](settings, "debrid_cache_limit_bytes"); ok && v >= 0 {
-		c.DebridCacheLimitBytes = v
-	}
-	if v, ok := decodeSetting[float64](settings, "p2p_seed_ratio"); ok && v >= 0 {
-		c.P2PSeedRatio = v
-	}
-	if v, ok := decodeSetting[int64](settings, "p2p_seed_max_duration_sec"); ok && v >= 0 {
-		c.P2PSeedMaxDuration = time.Duration(v) * time.Second
-	}
-	if v, ok := decodeSetting[int64](settings, "p2p_max_upload_bps"); ok && v >= 0 {
-		c.P2PMaxUploadBps = v
-	}
-	if v, ok := decodeSetting[int64](settings, "p2p_max_download_bps"); ok && v >= 0 {
-		c.P2PMaxDownloadBps = v
-	}
-	if v, ok := decodeSetting[bool](settings, "cache_bypass"); ok {
-		c.CacheBypass = v
-	}
-	if v, ok := decodeSetting[bool](settings, "hide_uncached_torrents"); ok {
-		c.HideUncachedTorrents = v
-	}
-	if v, ok := decodeSetting[bool](settings, "dedup_volumes"); ok {
-		c.DedupReleases = v
-	}
-	if v, ok := decodeSetting[bool](settings, "dedup_releases"); ok {
-		c.DedupReleases = v
-	}
-	if v, ok := decodeSetting[bool](settings, "hide_chapters"); ok {
-		c.HideChapters = v
-	}
-	if v, ok := decodeSetting[string](settings, "series_admin_mode"); ok && v != "" {
-		c.SeriesAdminMode = NormalizeSeriesAdminMode(v)
-	}
-	if v, ok := decodeSetting[bool](settings, "setup_completed"); ok {
-		c.SetupCompleted = v
-	} else if c.NyaaURL != "" {
-		// Existing installations with a configured indexer URL are treated as already set up.
-		c.SetupCompleted = true
-	}
-	if v, ok := decodeSetting[bool](settings, "delete_uncached_probe"); ok {
-		c.DeleteUncachedProbe = v
-	}
-	if v, ok := decodeSetting[string](settings, "log_level"); ok && strings.TrimSpace(v) != "" {
-		c.LogLevel = logging.NormalizeLevel(v)
-	}
-	if v, ok := decodeSetting[string](settings, "log_format"); ok && strings.TrimSpace(v) != "" {
-		c.LogFormat = logging.NormalizeFormat(v)
-	}
-	return c
 }
 
 // NormalizeUncachedPolicy canonicalizes uncached torrent policies, defaulting invalid values to "p2p".
@@ -469,29 +315,11 @@ func uncachedPolicyRank(policy string) int {
 	}
 }
 
-// NormalizeSort canonicalizes the default browse/search sort order, defaulting invalid values to "seeders".
-func NormalizeSort(raw string) string {
-	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case SortLatest, "latest", "date":
-		return SortLatest
-	case SortLeechers:
-		return SortLeechers
-	case SortDownloads, "completed":
-		return SortDownloads
-	default:
-		return SortSeeders
-	}
-}
+// NormalizeSort canonicalizes the default browse/search sort order (see nyaa.NormalizeSort).
+func NormalizeSort(raw string) string { return nyaa.NormalizeSort(raw) }
 
-// NormalizeCategory canonicalizes the default Nyaa literature category, defaulting invalid values to "3_1" (English).
-func NormalizeCategory(raw string) string {
-	switch strings.TrimSpace(raw) {
-	case CategoryAllLiterature, CategoryEnglish, CategoryNonEnglish, CategoryRaw:
-		return strings.TrimSpace(raw)
-	default:
-		return CategoryEnglish
-	}
-}
+// NormalizeCategory canonicalizes the default Nyaa literature category (see nyaa.NormalizeCategory).
+func NormalizeCategory(raw string) string { return nyaa.NormalizeCategory(raw) }
 
 // NormalizeSeriesAdminMode canonicalizes the user series page admin link mode, defaulting invalid values to "show".
 func NormalizeSeriesAdminMode(raw string) string {
@@ -503,19 +331,6 @@ func NormalizeSeriesAdminMode(raw string) string {
 	default:
 		return SeriesAdminModeShow
 	}
-}
-
-func decodeSetting[T any](settings map[string]json.RawMessage, key string) (T, bool) {
-	var zero T
-	raw, exists := settings[key]
-	if !exists || len(raw) == 0 {
-		return zero, false
-	}
-	var val T
-	if err := json.Unmarshal(raw, &val); err != nil {
-		return zero, false
-	}
-	return val, true
 }
 
 func envOrDefault(key, fallback string) string {

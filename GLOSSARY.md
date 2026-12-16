@@ -21,3 +21,9 @@ Shared domain terms used across Komabox's backend modules, web admin/reader UI, 
 - **Local Torrent Storage**: The on-disk inventory and filesystem invariant owner (`internal/storage`) for `TorrentDir` — handling path confinement, `.part` file promotion, completion verification, explicit adoption (`Scan`), startup pruning (`PruneMissing`), integrity analysis/cleanup, pin-based retention, and real-disk LRU eviction.
 - **Debrid RAR Cache**: The bounded internal disk cache (`DataDir/debrid`) owned by `internal/stream` for full `.cbr`/`.rar` archives fetched from Debrid Providers (which cannot be streamed over HTTP Range requests), including background download progress, LRU eviction, and manual purge.
 - **Reader Host**: The frontend integration layer (`web/frontend`) that translates Komabox `/api/v1` releases and routes for the external `komabox-reader` package.
+
+## Configuration
+
+- **Bootstrap Config**: The environment-only part of `Config` (`config.Bootstrap`: listen address, paths, `KOMABOX_ADMIN_KEY` / `KOMABOX_ACCESS_TOKEN`, `KOMABOX_P2P_DISABLED`, logging sinks, upstream endpoints) that is fixed for the process lifetime and can never be changed by dashboard settings.
+- **Runtime Settings**: The dashboard-editable part of `Config` (indexer URL, defaults, limits, seeding policy, release filters, log level/format, Debrid Provider services) persisted in SQLite `settings` and layered over the env defaults; `null` (or an empty string) resets a setting to its env default.
+- **Runtime Owner**: `config.Runtime`, the single writer of Runtime Settings. It validates each patch atomically, persists it in one transaction, and publishes `(old, new)` to subscribers (log manager, Nyaa client, Debrid Manager, transfer/storage/P2P, stream engine) wired by `internal/reload`.

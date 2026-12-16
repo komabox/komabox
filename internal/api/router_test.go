@@ -23,6 +23,7 @@ import (
 	"github.com/komabox/komabox/internal/metadata"
 	"github.com/komabox/komabox/internal/nyaa"
 	"github.com/komabox/komabox/internal/p2p"
+	"github.com/komabox/komabox/internal/reload"
 	"github.com/komabox/komabox/internal/storage"
 	"github.com/komabox/komabox/internal/store"
 	"github.com/komabox/komabox/internal/stream"
@@ -90,7 +91,7 @@ func TestAPIRoutesAndAuth(t *testing.T) {
 	cfg := config.Load()
 	cfg.APIToken = "secret-token"
 	cfg.NyaaURL = "https://mirror.example.test"
-	router := NewRouter(cfg, st, cat, nil)
+	router := NewRouter(testRuntime(t, cfg), st, cat, nil)
 
 	// /healthz remains accessible without token, but omits nyaaUrl when auth is enabled.
 	rec := httptest.NewRecorder()
@@ -197,7 +198,7 @@ func TestAPIRoutesAndAuth(t *testing.T) {
 	// When only AdminKey is set and APIToken is unset: /admin/api/* requires AdminKey, while /api/v1/* is open.
 	cfg.AdminKey = "admin-only-key"
 	cfg.APIToken = ""
-	adminOnlyRouter := NewRouter(cfg, st, cat, nil)
+	adminOnlyRouter := NewRouter(testRuntime(t, cfg), st, cat, nil)
 
 	// /api/v1/browse is open (200) without any token when APIToken is unset.
 	rec = httptest.NewRecorder()
@@ -221,7 +222,7 @@ func TestAPIRoutesAndAuth(t *testing.T) {
 
 	// When both AdminKey and APIToken are set: APIToken cannot access /admin/api/*, while AdminKey is accepted via header on /api/v1/*.
 	cfg.APIToken = "client-token"
-	dualRouter := NewRouter(cfg, st, cat, nil)
+	dualRouter := NewRouter(testRuntime(t, cfg), st, cat, nil)
 
 	req = httptest.NewRequest(http.MethodGet, "/admin/api/overview", nil)
 	req.Header.Set("Authorization", "Bearer client-token")
@@ -258,7 +259,7 @@ func TestAuthCheckEndpoints(t *testing.T) {
 	cfg := config.Load()
 	cfg.APIToken = "client-token"
 	cfg.AdminKey = "admin-key"
-	router := NewRouter(cfg, st, catalog.NewService(st, nil, nil), nil)
+	router := NewRouter(testRuntime(t, cfg), st, catalog.NewService(st, nil, nil), nil)
 
 	check := func(name, path, token string, want int) {
 		t.Helper()
@@ -284,7 +285,7 @@ func TestAuthCheckEndpoints(t *testing.T) {
 
 	cfg.APIToken = ""
 	cfg.AdminKey = "admin-key"
-	adminOnlyRouter := NewRouter(cfg, st, catalog.NewService(st, nil, nil), nil)
+	adminOnlyRouter := NewRouter(testRuntime(t, cfg), st, catalog.NewService(st, nil, nil), nil)
 	rec := httptest.NewRecorder()
 	adminOnlyRouter.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/auth-check", nil))
 	if rec.Code != http.StatusOK {
@@ -299,7 +300,7 @@ func TestAuthCheckEndpoints(t *testing.T) {
 	}
 
 	cfg.AdminKey = ""
-	headlessRouter := NewRouter(cfg, st, catalog.NewService(st, nil, nil), nil)
+	headlessRouter := NewRouter(testRuntime(t, cfg), st, catalog.NewService(st, nil, nil), nil)
 	rec = httptest.NewRecorder()
 	headlessRouter.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/admin/api/auth-check", nil))
 	if rec.Code != http.StatusForbidden {
@@ -317,7 +318,7 @@ func TestAuthErrorCodes(t *testing.T) {
 	cfg := config.Load()
 	cfg.APIToken = "client-token"
 	cfg.AdminKey = "admin-key"
-	router := NewRouter(cfg, st, catalog.NewService(st, nil, nil), nil)
+	router := NewRouter(testRuntime(t, cfg), st, catalog.NewService(st, nil, nil), nil)
 
 	check := func(name, method, path string, headers map[string]string, wantCode, wantError string) {
 		t.Helper()
@@ -394,7 +395,7 @@ func TestStreamRoutesWithAdoptedStorage(t *testing.T) {
 
 	nyaaClient := nyaa.NewClient("https://mirror.example.test", "komabox-test/0.1", nil)
 	cat := catalog.NewService(st, nyaaClient, nil)
-	router := NewRouter(cfg, st, cat, eng)
+	router := NewRouter(testRuntime(t, cfg), st, cat, eng)
 
 	tok, _ := catalog.EncodeReleaseToken(catalog.ReleaseTokenPayload{
 		InfoHash:  statuses[0].InfoHash,
@@ -480,7 +481,7 @@ func TestAdminAPIRepoHostAndWebUI(t *testing.T) {
 	storageMgr.SetController(transferMgr)
 	defer transferMgr.Close()
 	router := withTestAdmin(NewRouterWithDeps(Dependencies{
-		Config:     cfg,
+		Runtime:    testRuntime(t, cfg),
 		Store:      st,
 		Catalog:    catalog.NewService(st, nyaaClient, stubEnricher{}),
 		Stream:     eng,
@@ -578,7 +579,7 @@ func TestDefaultBrowseOrderFallback(t *testing.T) {
 	cfg := config.Load()
 	cfg.NyaaURL = "https://mirror.example.test"
 	cfg.DefaultSort = config.SortLatest
-	router := NewRouter(cfg, st, cat, nil)
+	router := NewRouter(testRuntime(t, cfg), st, cat, nil)
 
 	// Omitting sort uses server DefaultSort ("id" -> Nyaa s=id).
 	rec := httptest.NewRecorder()
@@ -644,7 +645,7 @@ func TestReleasesDiscoverQueryParam(t *testing.T) {
 
 	cfg := config.Load()
 	cfg.NyaaURL = "https://mirror.example.test"
-	router := NewRouter(cfg, st, cat, nil)
+	router := NewRouter(testRuntime(t, cfg), st, cat, nil)
 
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/manga/al:777/releases?uncached=p2p&discover=latest", nil))
@@ -724,7 +725,7 @@ func TestDefaultCategoryFallback(t *testing.T) {
 	cfg.DefaultCategory = config.CategoryEnglish
 	cfg.HideUncachedTorrents = false
 	cfg.DedupReleases = false
-	router := withTestAdmin(NewRouter(cfg, st, cat, nil))
+	router := withTestAdmin(NewRouter(testRuntime(t, cfg), st, cat, nil))
 
 	// Browse omitting category uses DefaultCategory (3_1); "default" hits the same cache or sends 3_1 when nocache=1.
 	for _, path := range []string{"/api/v1/browse?page=1", "/api/v1/browse?category=default&page=1&nocache=1", "/api/v1/browse?category=3_0&page=1"} {
@@ -814,7 +815,7 @@ func TestBrowseRecentSortRoute(t *testing.T) {
 	cat := catalog.NewService(st, nyaaClient, nil)
 	cfg := config.Load()
 	cfg.AdminKey = testAdminKey
-	router := withTestAdmin(NewRouter(cfg, st, cat, nil))
+	router := withTestAdmin(NewRouter(testRuntime(t, cfg), st, cat, nil))
 
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/browse?sort=recent&page=1", nil))
@@ -916,7 +917,7 @@ func TestReleaseFilterSettingsClientVsWebUI(t *testing.T) {
 
 	cfg := config.Load()
 	cfg.AdminKey = testAdminKey
-	router := withTestAdmin(NewRouter(cfg, st, cat, nil))
+	router := withTestAdmin(NewRouter(testRuntime(t, cfg), st, cat, nil))
 
 	// 1. Admin GET settings returns all three defaults as true.
 	rec := httptest.NewRecorder()
@@ -1007,10 +1008,12 @@ func TestAdminServicesEndpoints(t *testing.T) {
 	cfg := config.Load()
 	cfg.AdminKey = testAdminKey
 	debMgr := debrid.NewMultiManager(nil, st)
+	rt := testRuntime(t, cfg)
+	reload.Subscribe(rt, reload.Targets{Debrid: debMgr, HTTP: http.DefaultClient})
 	router := withTestAdmin(NewRouterWithDeps(Dependencies{
-		Config: cfg,
-		Store:  st,
-		Debrid: debMgr,
+		Runtime: rt,
+		Store:   st,
+		Debrid:  debMgr,
 	}))
 
 	// 1. GET /admin/api/services lists registered TorBox provider as unconfigured.
@@ -1158,9 +1161,9 @@ func TestAdminDownloadsFiltersDebridToInitiatedItems(t *testing.T) {
 	cfg := config.Load()
 	cfg.AdminKey = testAdminKey
 	router := withTestAdmin(NewRouterWithDeps(Dependencies{
-		Config: cfg,
-		Store:  st,
-		Debrid: debrid.NewManager(stubClient, st),
+		Runtime: testRuntime(t, cfg),
+		Store:   st,
+		Debrid:  debrid.NewManager(stubClient, st),
 	}))
 
 	// 1. With no server-initiated debrid downloads, returns empty list and avoids querying provider.
@@ -1262,7 +1265,7 @@ func TestAdminIndexerSearchAndImport(t *testing.T) {
 	cfg := config.Load()
 	cfg.AdminKey = testAdminKey
 	router := withTestAdmin(NewRouterWithDeps(Dependencies{
-		Config:  cfg,
+		Runtime: testRuntime(t, cfg),
 		Store:   st,
 		Catalog: cat,
 		Nyaa:    nyaaClient,
@@ -1342,8 +1345,8 @@ func TestRepoURLPriority(t *testing.T) {
 		cfg.RepoDir = filepath.Join(tmp, "repo")
 		cfg.PublicURL = publicURL
 		return withTestAdmin(NewRouterWithDeps(Dependencies{
-			Config: cfg,
-			Store:  st,
+			Runtime: testRuntime(t, cfg),
+			Store:   st,
 		}))
 	}
 
@@ -1446,7 +1449,7 @@ func TestAdminTestIndexerEndpoint(t *testing.T) {
 	cfg := config.Load()
 	cfg.AdminKey = testAdminKey
 	router := withTestAdmin(NewRouterWithDeps(Dependencies{
-		Config:     cfg,
+		Runtime:    testRuntime(t, cfg),
 		HTTPClient: httpClient,
 	}))
 
@@ -1518,7 +1521,7 @@ func TestAdminTestServiceEndpoint(t *testing.T) {
 	cfg := config.Load()
 	cfg.AdminKey = testAdminKey
 	router := withTestAdmin(NewRouterWithDeps(Dependencies{
-		Config:     cfg,
+		Runtime:    testRuntime(t, cfg),
 		HTTPClient: httpClient,
 	}))
 
@@ -1615,7 +1618,7 @@ func TestSecurityPathTraversalAndSymlinks(t *testing.T) {
 	eng := stream.NewEngine(cfg, st, debrid.NewManager(nil, st), p2pMgr, nil)
 	defer eng.Close()
 	cat := catalog.NewService(st, nyaa.NewClient("https://mirror.example.test", "t", nil), nil)
-	router := NewRouter(cfg, st, cat, eng)
+	router := NewRouter(testRuntime(t, cfg), st, cat, eng)
 
 	// 1. Crafted unsigned base64 token with DirPrefix="../../secret" must be rejected.
 	rawTraversal := `{"h":"` + statuses[0].InfoHash + `","i":-1,"d":"../../secret"}`
@@ -1714,7 +1717,7 @@ func TestSecurityPolicyClampNoCacheHeadersAndInputValidation(t *testing.T) {
 
 	eng := stream.NewEngine(cfg, st, debrid.NewManager(nil, st), nil, httpClient)
 	defer eng.Close()
-	router := NewRouter(cfg, st, cat, eng)
+	router := NewRouter(testRuntime(t, cfg), st, cat, eng)
 
 	// 1. Security headers present on responses.
 	rec := httptest.NewRecorder()
@@ -1746,7 +1749,7 @@ func TestSecurityPolicyClampNoCacheHeadersAndInputValidation(t *testing.T) {
 	}
 	openAPICfg := cfg
 	openAPICfg.APIToken = ""
-	openAPIRouter := NewRouter(openAPICfg, st, cat, eng)
+	openAPIRouter := NewRouter(testRuntime(t, openAPICfg), st, cat, eng)
 	browseWith(openAPIRouter, cfg.AdminKey, "?page=1&nocache=1")
 	if upstreamHits != 2 {
 		t.Fatalf("expected admin ?nocache=1 to bypass cache (upstreamHits=2), got %d", upstreamHits)
@@ -1804,7 +1807,7 @@ func TestHeadlessModeDisablesAdminDashboardWhenAdminKeyBlank(t *testing.T) {
 	cfg.AdminKey = ""
 	cfg.APIToken = ""
 	cfg.SeriesAdminMode = config.SeriesAdminModeShow
-	router := NewRouter(cfg, st, catalog.NewService(st, nil, nil), nil)
+	router := NewRouter(testRuntime(t, cfg), st, catalog.NewService(st, nil, nil), nil)
 
 	// /admin/api/* is disabled (403) even when both keys are blank.
 	rec := httptest.NewRecorder()
@@ -1852,7 +1855,7 @@ func TestIndexerSSRFProtection(t *testing.T) {
 	cfg.AdminKey = testAdminKey
 	cfg.AllowPrivateIndexer = false
 	router := withTestAdmin(NewRouterWithDeps(Dependencies{
-		Config:     cfg,
+		Runtime:    testRuntime(t, cfg),
 		Store:      st,
 		Catalog:    catalog.NewService(st, nyaa.NewClient("https://mirror.example.test", "test/1", mockHTTP), nil),
 		HTTPClient: mockHTTP,
@@ -1891,7 +1894,7 @@ func TestIndexerSSRFProtection(t *testing.T) {
 	// Opt-in KOMABOX_ALLOW_PRIVATE_INDEXER=true permits private indexer URLs.
 	cfg.AllowPrivateIndexer = true
 	allowRouter := withTestAdmin(NewRouterWithDeps(Dependencies{
-		Config:     cfg,
+		Runtime:    testRuntime(t, cfg),
 		Store:      st,
 		Catalog:    catalog.NewService(st, nyaa.NewClient("https://mirror.example.test", "test/1", mockHTTP), nil),
 		HTTPClient: mockHTTP,
@@ -1921,7 +1924,7 @@ func TestHealthzDetailsTrimmingAndClientErrorSanitization(t *testing.T) {
 	cfg.APIToken = "client-token-xyz"
 	cfg.NyaaURL = "https://mirror.example.test"
 	nyaaClient := nyaa.NewClient(cfg.NyaaURL, "test/1", failingHTTP)
-	router := NewRouter(cfg, st, catalog.NewService(st, nyaaClient, nil), nil)
+	router := NewRouter(testRuntime(t, cfg), st, catalog.NewService(st, nyaaClient, nil), nil)
 
 	// Unauthenticated /healthz omits non-essential operational metadata.
 	rec := httptest.NewRecorder()
@@ -1973,7 +1976,7 @@ func TestHealthzExposesAccessTokenRequired(t *testing.T) {
 	cfg.APIToken = "client-token-xyz"
 	cfg.NyaaURL = "https://mirror.example.test"
 	nyaaClient := nyaa.NewClient(cfg.NyaaURL, "test/1", &http.Client{})
-	router := NewRouter(cfg, st, catalog.NewService(st, nyaaClient, nil), nil)
+	router := NewRouter(testRuntime(t, cfg), st, catalog.NewService(st, nyaaClient, nil), nil)
 
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
@@ -1989,7 +1992,7 @@ func TestHealthzExposesAccessTokenRequired(t *testing.T) {
 	}
 
 	cfg.APIToken = ""
-	routerNoToken := NewRouter(cfg, st, catalog.NewService(st, nyaaClient, nil), nil)
+	routerNoToken := NewRouter(testRuntime(t, cfg), st, catalog.NewService(st, nyaaClient, nil), nil)
 	rec = httptest.NewRecorder()
 	routerNoToken.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
 	if rec.Code != http.StatusOK {
@@ -2012,7 +2015,7 @@ func TestHealthzExposesIndexerConfigured(t *testing.T) {
 	cfg.APIToken = "client-token-xyz"
 	cfg.NyaaURL = ""
 	cfg.SetupCompleted = true
-	router := NewRouter(cfg, st, catalog.NewService(st, nil, nil), nil)
+	router := NewRouter(testRuntime(t, cfg), st, catalog.NewService(st, nil, nil), nil)
 
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
@@ -2026,7 +2029,7 @@ func TestHealthzExposesIndexerConfigured(t *testing.T) {
 
 	cfg.NyaaURL = "https://mirror.example.test"
 	cfg.SetupCompleted = false
-	configuredRouter := NewRouter(cfg, st, catalog.NewService(st, nil, nil), nil)
+	configuredRouter := NewRouter(testRuntime(t, cfg), st, catalog.NewService(st, nil, nil), nil)
 	rec = httptest.NewRecorder()
 	configuredRouter.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
 	if rec.Code != http.StatusOK {
@@ -2070,7 +2073,7 @@ func TestP2PDisabledBlocksUncachedFallbackAndAdminDownload(t *testing.T) {
 	storageMgr.SetController(transferDisabled)
 	defer transferDisabled.Close()
 	router := withTestAdmin(NewRouterWithDeps(Dependencies{
-		Config:    cfg,
+		Runtime:   testRuntime(t, cfg),
 		Store:     st,
 		Catalog:   catalog.NewService(st, nyaa.NewClient("https://mirror.example.test", "test/1", nil), nil),
 		Stream:    eng,
@@ -2143,4 +2146,19 @@ func encodeBase64RawURL(b []byte) string {
 		}
 	}
 	return out.String()
+}
+
+// testRuntime builds a config.Runtime over a fresh temp SQLite store.
+func testRuntime(t *testing.T, cfg config.Config) *config.Runtime {
+	t.Helper()
+	st, err := store.Open(filepath.Join(t.TempDir(), "settings.db"))
+	if err != nil {
+		t.Fatalf("open settings store: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	rt, err := config.NewRuntime(context.Background(), cfg, st)
+	if err != nil {
+		t.Fatalf("new runtime: %v", err)
+	}
+	return rt
 }

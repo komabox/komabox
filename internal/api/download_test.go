@@ -147,7 +147,7 @@ func TestAdminStartDownloadFollowsServerPolicy(t *testing.T) {
 	storageMgr.SetController(transferMgr)
 	defer transferMgr.Close()
 	router := withTestAdmin(NewRouterWithDeps(Dependencies{
-		Config:     cfg,
+		Runtime:    testRuntime(t, cfg),
 		Store:      st,
 		Storage:    storageMgr,
 		Transfers:  transferMgr,
@@ -218,7 +218,7 @@ func TestAdminStartDownloadFollowsServerPolicy(t *testing.T) {
 	transferHide := transfer.NewManager(cfgHide, st, storageMgr, debMgr, p2pMgr, nil, httpClient)
 	defer transferHide.Close()
 	routerHide := withTestAdmin(NewRouterWithDeps(Dependencies{
-		Config:     cfgHide,
+		Runtime:    testRuntime(t, cfgHide),
 		Store:      st,
 		Storage:    storageMgr,
 		Transfers:  transferHide,

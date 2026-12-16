@@ -20,7 +20,6 @@ import (
 	"github.com/komabox/komabox/internal/catalog"
 	"github.com/komabox/komabox/internal/config"
 	"github.com/komabox/komabox/internal/debrid"
-	"github.com/komabox/komabox/internal/logging"
 	"github.com/komabox/komabox/internal/nyaa"
 	"github.com/komabox/komabox/internal/storage"
 	"github.com/komabox/komabox/internal/store"
@@ -638,270 +637,43 @@ func (s *Server) handleAdminAniListSearch(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Server) handleAdminGetSettings(w http.ResponseWriter, _ *http.Request) {
-	cfg := s.getConfig()
-	writeJSON(w, http.StatusOK, map[string]any{
-		"nyaaUrl":               cfg.NyaaURL,
-		"defaultUncachedPolicy": cfg.EffectiveUncachedPolicy(),
-		"defaultSort":           cfg.DefaultSort,
-		"defaultCategory":       cfg.DefaultCategory,
-		"storageLimitBytes":     cfg.StorageLimitBytes,
-		"debridCacheLimitBytes": cfg.DebridCacheLimitBytes,
-		"p2pDisabled":           cfg.P2PDisabled,
-		"p2pSeedRatio":          cfg.P2PSeedRatio,
-		"p2pSeedMaxDurationSec": int64(cfg.P2PSeedMaxDuration.Seconds()),
-		"p2pMaxUploadBps":       cfg.P2PMaxUploadBps,
-		"p2pMaxDownloadBps":     cfg.P2PMaxDownloadBps,
-		"cacheBypass":           cfg.CacheBypass,
-		"hideUncachedTorrents":  cfg.HideUncachedTorrents,
-		"dedupReleases":         cfg.DedupReleases,
-		"hideChapters":          cfg.HideChapters,
-		"seriesAdminMode":       cfg.SeriesAdminMode,
-		"setupCompleted":        cfg.SetupCompleted,
-		"deleteUncachedProbe":   cfg.DeleteUncachedProbe,
-		"torboxEnabled":         cfg.TorBoxEnabled,
-		"hasTorboxApiKey":       cfg.TorBoxAPIKey != "",
-		"torboxApiKeyMasked":    maskSecret(cfg.TorBoxAPIKey),
-		"hasAdminKey":           cfg.AdminKey != "",
-		"hasApiToken":           cfg.APIToken != "",
-		"logLevel":              cfg.LogLevel,
-		"logFormat":             cfg.LogFormat,
-		"logSensitiveInfo":      cfg.LogSensitiveInfo,
-		"logViewerMaxMb":        cfg.LogViewerMaxMB,
-	})
+	writeJSON(w, http.StatusOK, s.getConfig().SettingsView())
 }
 
 func (s *Server) handleAdminUpdateSettings(w http.ResponseWriter, r *http.Request) {
-	var body config.RuntimeOverrides
-	if err := decodeJSONBody(w, r, &body); err != nil {
+	var patch map[string]json.RawMessage
+	if err := decodeJSONBody(w, r, &patch); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json body")
 		return
 	}
 
-	ctx := r.Context()
-	save := func(k string, v any) error {
-		return s.store.SetSetting(ctx, k, v)
-	}
-
-	if body.NyaaURL != nil {
-		trimmed := strings.TrimRight(strings.TrimSpace(*body.NyaaURL), "/")
-		if trimmed != "" {
-			if err := nyaa.ValidateIndexerURL(trimmed, s.getConfig().AllowPrivateIndexer); err != nil {
-				writeError(w, http.StatusBadRequest, "invalid nyaaUrl: "+err.Error())
-				return
-			}
-		}
-		if err := save("nyaa_url", trimmed); err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-	}
-	if body.DefaultUncachedPolicy != nil {
-		normalizedPolicy := config.NormalizeUncachedPolicy(*body.DefaultUncachedPolicy)
-		if s.getConfig().P2PDisabled && normalizedPolicy == config.UncachedPolicyP2P {
-			writeError(w, http.StatusBadRequest, "p2p policy cannot be selected when KOMABOX_P2P_DISABLED=true")
-			return
-		}
-		if err := save("default_uncached_policy", normalizedPolicy); err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-	}
-	if body.DefaultSort != nil {
-		if err := save("default_sort", config.NormalizeSort(*body.DefaultSort)); err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-	}
-	if body.DefaultCategory != nil {
-		if err := save("default_category", config.NormalizeCategory(*body.DefaultCategory)); err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-	}
-	if body.TorBoxAPIKey != nil {
-		if err := save("torbox_api_key", strings.TrimSpace(*body.TorBoxAPIKey)); err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-	}
-	if body.TorBoxEnabled != nil {
-		if err := save("torbox_enabled", *body.TorBoxEnabled); err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-	}
-	if body.StorageLimitBytes != nil && *body.StorageLimitBytes >= 0 {
-		if err := save("storage_limit_bytes", *body.StorageLimitBytes); err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-	}
-	if body.DebridCacheLimitBytes != nil && *body.DebridCacheLimitBytes >= 0 {
-		if err := save("debrid_cache_limit_bytes", *body.DebridCacheLimitBytes); err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-	}
-	if body.P2PSeedRatio != nil && *body.P2PSeedRatio >= 0 {
-		if err := save("p2p_seed_ratio", *body.P2PSeedRatio); err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-	}
-	if body.P2PSeedMaxDurationSec != nil && *body.P2PSeedMaxDurationSec >= 0 {
-		if err := save("p2p_seed_max_duration_sec", *body.P2PSeedMaxDurationSec); err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-	}
-	if body.P2PMaxUploadBps != nil && *body.P2PMaxUploadBps >= 0 {
-		if err := save("p2p_max_upload_bps", *body.P2PMaxUploadBps); err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-	}
-	if body.P2PMaxDownloadBps != nil && *body.P2PMaxDownloadBps >= 0 {
-		if err := save("p2p_max_download_bps", *body.P2PMaxDownloadBps); err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-	}
-	if body.CacheBypass != nil {
-		if err := save("cache_bypass", *body.CacheBypass); err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-	}
-	if body.HideUncachedTorrents != nil {
-		if err := save("hide_uncached_torrents", *body.HideUncachedTorrents); err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-	}
-	if dedupVal := body.DedupReleases; dedupVal != nil {
-		if err := save("dedup_releases", *dedupVal); err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-	} else if body.DedupVolumes != nil {
-		if err := save("dedup_releases", *body.DedupVolumes); err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-	}
-	if body.HideChapters != nil {
-		if err := save("hide_chapters", *body.HideChapters); err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-	}
-	if body.SeriesAdminMode != nil {
-		if err := save("series_admin_mode", config.NormalizeSeriesAdminMode(*body.SeriesAdminMode)); err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-	}
-	if body.SetupCompleted != nil {
-		if err := save("setup_completed", *body.SetupCompleted); err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-	}
-	if body.DeleteUncachedProbe != nil {
-		if err := save("delete_uncached_probe", *body.DeleteUncachedProbe); err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-	}
-	if body.LogLevel != nil {
-		if err := save("log_level", logging.NormalizeLevel(*body.LogLevel)); err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-	}
-	if body.LogFormat != nil {
-		if err := save("log_format", logging.NormalizeFormat(*body.LogFormat)); err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-	}
-
-	allSettings, err := s.store.GetAllSettings(ctx)
+	updated, err := s.rt.Update(r.Context(), patch)
 	if err != nil {
+		var patchErr *config.PatchError
+		if errors.As(err, &patchErr) {
+			writeError(w, http.StatusBadRequest, patchErr.Error())
+			return
+		}
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	current := s.getConfig()
-	updatedCfg := config.Load().ApplySettings(allSettings)
-	// Bootstrap paths and credentials are environment-only and must not be reset by runtime settings.
-	updatedCfg.Addr = current.Addr
-	updatedCfg.DataDir = current.DataDir
-	updatedCfg.DBPath = current.DBPath
-	updatedCfg.TorrentDir = current.TorrentDir
-	updatedCfg.RepoDir = current.RepoDir
-	updatedCfg.PublicURL = current.PublicURL
-	updatedCfg.AdminKey = current.AdminKey
-	updatedCfg.APIToken = current.APIToken
-	updatedCfg.AllowPrivateIndexer = current.AllowPrivateIndexer
-	updatedCfg.P2PDisabled = current.P2PDisabled
-	updatedCfg.LogColor = current.LogColor
-	updatedCfg.LogSensitiveInfo = current.LogSensitiveInfo
-	updatedCfg.LogViewerMaxMB = current.LogViewerMaxMB
-	updatedCfg.LogBufferMaxEntries = current.LogBufferMaxEntries
-	s.setConfig(updatedCfg)
 
-	if logMgr := s.logManager(); logMgr != nil {
-		logMgr.SetLevel(updatedCfg.LogLevel)
-		logMgr.SetFormat(updatedCfg.LogFormat)
-		logMgr.RegisterSecrets(updatedCfg.SensitiveSecrets()...)
-	}
-
-	if s.nyaa != nil {
-		s.nyaa.SetBaseURL(updatedCfg.NyaaURL)
-	}
-	if s.debrid != nil {
-		s.debrid.SetClients(debrid.BuildClients(updatedCfg, s.http))
-	}
-	if s.transfers != nil {
-		s.transfers.UpdateConfig(updatedCfg)
-	} else if s.storage != nil {
-		s.storage.UpdateConfig(updatedCfg)
-	}
-	if s.stream != nil {
-		s.stream.UpdateConfig(updatedCfg)
-	}
-	if s.storage != nil || s.stream != nil {
-		bg := context.WithoutCancel(ctx)
-		go func() {
-			if s.storage != nil {
-				if err := s.storage.EnforceStorageLimit(bg); err != nil {
-					adminLogger.WarnContext(bg, "failed to enforce storage limit after settings update", "err", err)
-				}
-			}
-			if s.stream != nil {
-				if err := s.stream.EnforceDebridCacheLimit(bg); err != nil {
-					adminLogger.WarnContext(bg, "failed to enforce debrid cache limit after settings update", "err", err)
-				}
-			}
-		}()
-	}
-
-	adminLogger.InfoContext(ctx, "admin updated runtime settings",
-		"nyaaUrl", updatedCfg.NyaaURL,
-		"defaultUncachedPolicy", updatedCfg.DefaultUncachedPolicy,
-		"defaultSort", updatedCfg.DefaultSort,
-		"defaultCategory", updatedCfg.DefaultCategory,
-		"storageLimitBytes", updatedCfg.StorageLimitBytes,
-		"debridCacheLimitBytes", updatedCfg.DebridCacheLimitBytes,
+	adminLogger.InfoContext(r.Context(), "admin updated runtime settings",
+		"nyaaUrl", updated.NyaaURL,
+		"defaultUncachedPolicy", updated.DefaultUncachedPolicy,
+		"defaultSort", updated.DefaultSort,
+		"defaultCategory", updated.DefaultCategory,
+		"storageLimitBytes", updated.StorageLimitBytes,
+		"debridCacheLimitBytes", updated.DebridCacheLimitBytes,
 		"debridEnabled", s.debrid != nil && s.debrid.Enabled(),
-		"cacheBypass", updatedCfg.CacheBypass,
-		"hideUncachedTorrents", updatedCfg.HideUncachedTorrents,
-		"dedupReleases", updatedCfg.DedupReleases,
-		"hideChapters", updatedCfg.HideChapters,
-		"logLevel", updatedCfg.LogLevel,
-		"logFormat", updatedCfg.LogFormat,
-		"adminAuthEnabled", updatedCfg.AdminKey != "",
-		"apiAuthEnabled", updatedCfg.APIToken != "",
+		"cacheBypass", updated.CacheBypass,
+		"hideUncachedTorrents", updated.HideUncachedTorrents,
+		"dedupReleases", updated.DedupReleases,
+		"hideChapters", updated.HideChapters,
+		"logLevel", updated.LogLevel,
+		"logFormat", updated.LogFormat,
+		"adminAuthEnabled", updated.AdminKey != "",
+		"apiAuthEnabled", updated.APIToken != "",
 	)
 	s.handleAdminGetSettings(w, r)
 }
@@ -1020,55 +792,6 @@ func (s *Server) buildServiceViews(cfg config.Config) []debridServiceView {
 	return views
 }
 
-func (s *Server) persistAndReloadServices(ctx context.Context, services []config.DebridServiceConfig) (config.Config, error) {
-	if err := s.store.SetSetting(ctx, "debrid_services", services); err != nil {
-		return config.Config{}, err
-	}
-	// Keep legacy torbox settings synchronized for backward compatibility.
-	for _, svc := range services {
-		if svc.ID == "torbox" {
-			_ = s.store.SetSetting(ctx, "torbox_api_key", strings.TrimSpace(svc.Credentials["apiKey"]))
-			_ = s.store.SetSetting(ctx, "torbox_enabled", svc.Enabled)
-		}
-	}
-	allSettings, err := s.store.GetAllSettings(ctx)
-	if err != nil {
-		return config.Config{}, err
-	}
-	current := s.getConfig()
-	updatedCfg := config.Load().ApplySettings(allSettings)
-	updatedCfg.Addr = current.Addr
-	updatedCfg.DataDir = current.DataDir
-	updatedCfg.DBPath = current.DBPath
-	updatedCfg.TorrentDir = current.TorrentDir
-	updatedCfg.RepoDir = current.RepoDir
-	updatedCfg.PublicURL = current.PublicURL
-	updatedCfg.AdminKey = current.AdminKey
-	updatedCfg.APIToken = current.APIToken
-	updatedCfg.AllowPrivateIndexer = current.AllowPrivateIndexer
-	updatedCfg.P2PDisabled = current.P2PDisabled
-	updatedCfg.LogColor = current.LogColor
-	updatedCfg.LogSensitiveInfo = current.LogSensitiveInfo
-	updatedCfg.LogViewerMaxMB = current.LogViewerMaxMB
-	updatedCfg.LogBufferMaxEntries = current.LogBufferMaxEntries
-	s.setConfig(updatedCfg)
-
-	if logMgr := s.logManager(); logMgr != nil {
-		logMgr.RegisterSecrets(updatedCfg.SensitiveSecrets()...)
-	}
-
-	if s.debrid != nil {
-		s.debrid.SetClients(debrid.BuildClients(updatedCfg, s.http))
-	}
-	if s.transfers != nil {
-		s.transfers.UpdateConfig(updatedCfg)
-	}
-	if s.stream != nil {
-		s.stream.UpdateConfig(updatedCfg)
-	}
-	return updatedCfg, nil
-}
-
 func (s *Server) handleAdminListServices(w http.ResponseWriter, _ *http.Request) {
 	cfg := s.getConfig()
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -1123,7 +846,7 @@ func (s *Server) handleAdminUpdateService(w http.ResponseWriter, r *http.Request
 		break
 	}
 
-	updatedCfg, err := s.persistAndReloadServices(r.Context(), services)
+	updatedCfg, err := s.rt.UpdateDebridServices(r.Context(), services)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -1248,7 +971,7 @@ func (s *Server) handleAdminReorderServices(w http.ResponseWriter, r *http.Reque
 		}
 	}
 
-	updatedCfg, err := s.persistAndReloadServices(r.Context(), reordered)
+	updatedCfg, err := s.rt.UpdateDebridServices(r.Context(), reordered)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return

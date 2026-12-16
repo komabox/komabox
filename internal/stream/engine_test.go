@@ -458,7 +458,6 @@ func TestStreamEngineDebridRangeAndP2PPlaceholder(t *testing.T) {
 	cfg := config.Load()
 	cfg.TorrentDir = filepath.Join(tmp, "cache")
 	cfg.DataDir = filepath.Join(tmp, "data")
-	cfg.TorBoxAPIKey = "test-key"
 
 	tb := debrid.NewTorBoxClient("https://api.example.test", "test-key", "komabox-test/0.1", httpClient)
 	debMgr := debrid.NewManager(tb, st)

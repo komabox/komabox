@@ -1017,3 +1017,35 @@ func TestGetManualMappingForAniListAndCategoryUpdate(t *testing.T) {
 		t.Fatalf("expected unknown hash to fail")
 	}
 }
+
+func TestSetSettingsAppliesSetAndDeleteAtomically(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatalf("Open failed: %v", err)
+	}
+	defer s.Close()
+	ctx := context.Background()
+
+	if err := s.SetSetting(ctx, "stale_key", "old"); err != nil {
+		t.Fatalf("SetSetting failed: %v", err)
+	}
+	if err := s.SetSettings(ctx, map[string]any{"a": 1, "b": "two"}, []string{"stale_key", "missing_key"}); err != nil {
+		t.Fatalf("SetSettings failed: %v", err)
+	}
+	all, err := s.GetAllSettings(ctx)
+	if err != nil {
+		t.Fatalf("GetAllSettings failed: %v", err)
+	}
+	if len(all) != 2 || string(all["a"]) != "1" || string(all["b"]) != `"two"` {
+		t.Fatalf("unexpected settings after SetSettings: %v", all)
+	}
+
+	// An unmarshalable value must abort before anything is written.
+	if err := s.SetSettings(ctx, map[string]any{"c": 3, "bad": make(chan int)}, []string{"a"}); err == nil {
+		t.Fatalf("expected marshal error")
+	}
+	all, _ = s.GetAllSettings(ctx)
+	if len(all) != 2 || string(all["a"]) != "1" {
+		t.Fatalf("failed SetSettings must not change anything, got %v", all)
+	}
+}

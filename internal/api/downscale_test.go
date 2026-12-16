@@ -102,7 +102,7 @@ func newDownscaleStreamRouter(t *testing.T, pageBytes []byte) (http.Handler, str
 
 	nyaaClient := nyaa.NewClient("https://mirror.example.test", "komabox-test/0.1", nil)
 	cat := catalog.NewService(st, nyaaClient, nil)
-	router := NewRouter(cfg, st, cat, eng)
+	router := NewRouter(testRuntime(t, cfg), st, cat, eng)
 
 	tok, err := catalog.EncodeReleaseToken(catalog.ReleaseTokenPayload{
 		InfoHash:  statuses[0].InfoHash,

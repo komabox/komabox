@@ -48,12 +48,10 @@ func TestHandleReposEndpoint(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	srv := &Server{
-		cfg: config.Config{
-			RepoDir:   dir,
-			PublicURL: "https://komabox.example.test",
-		},
-	}
+	srv := &Server{rt: testRuntime(t, config.Config{Bootstrap: config.Bootstrap{
+		RepoDir:   dir,
+		PublicURL: "https://komabox.example.test",
+	}})}
 	handler := srv.withAPIAuth(srv.handleRepos)
 
 	req := httptest.NewRequest(http.MethodGet, "http://internal.local/api/v1/repos", nil)
@@ -123,7 +121,7 @@ func TestHandleReposEndpointRequestHost(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(mihonDir, "index.min.json"), []byte(`{}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	srv := &Server{cfg: config.Config{RepoDir: dir}}
+	srv := &Server{rt: testRuntime(t, config.Config{Bootstrap: config.Bootstrap{RepoDir: dir}})}
 	handler := srv.withAPIAuth(srv.handleRepos)
 
 	for _, tc := range []struct {
@@ -163,7 +161,7 @@ func TestHandleReposEndpointRequestHost(t *testing.T) {
 }
 
 func TestHandleReposEndpointRequiresAPIToken(t *testing.T) {
-	srv := &Server{cfg: config.Config{APIToken: "secret-access-token"}}
+	srv := &Server{rt: testRuntime(t, config.Config{Bootstrap: config.Bootstrap{APIToken: "secret-access-token"}})}
 	handler := srv.withAPIAuth(srv.handleRepos)
 
 	req := httptest.NewRequest(http.MethodGet, "http://localhost/api/v1/repos", nil)
@@ -192,9 +190,7 @@ func TestHandleRepoFilePaperback08(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	srv := &Server{
-		cfg: config.Config{RepoDir: dir},
-	}
+	srv := &Server{rt: testRuntime(t, config.Config{Bootstrap: config.Bootstrap{RepoDir: dir}})}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /repo/{client}/{path...}", srv.handleRepoFile)

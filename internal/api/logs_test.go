@@ -17,6 +17,7 @@ import (
 
 	"github.com/komabox/komabox/internal/config"
 	"github.com/komabox/komabox/internal/logging"
+	"github.com/komabox/komabox/internal/reload"
 	"github.com/komabox/komabox/internal/store"
 )
 
@@ -51,10 +52,12 @@ func TestAdminLogsEndpointsAndRuntimeSettings(t *testing.T) {
 	cfg.LogFormat = "text"
 	cfg.LogViewerMaxMB = 2
 
+	rt := testRuntime(t, cfg)
+	reload.Subscribe(rt, reload.Targets{Logs: logMgr})
 	h := NewRouterWithDeps(Dependencies{
-		Config: cfg,
-		Store:  st,
-		Logs:   logMgr,
+		Runtime: rt,
+		Store:   st,
+		Logs:    logMgr,
 	})
 
 	// Unauthorized access to logs must be rejected.

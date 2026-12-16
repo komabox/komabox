@@ -51,7 +51,7 @@ func TestAdminStorageAnalyzeAndCleanup(t *testing.T) {
 		InfoHash: hash, State: "completed", StoragePath: externalDir, External: true, Pinned: true, SelectedFiles: []int{0},
 	})
 
-	router := withTestAdmin(NewRouterWithDeps(Dependencies{Config: cfg, Store: st, Storage: storageMgr}))
+	router := withTestAdmin(NewRouterWithDeps(Dependencies{Runtime: testRuntime(t, cfg), Store: st, Storage: storageMgr}))
 
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/admin/api/storage/analyze", nil))

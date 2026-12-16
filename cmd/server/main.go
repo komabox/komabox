@@ -21,6 +21,7 @@ import (
 	"github.com/komabox/komabox/internal/metadata"
 	"github.com/komabox/komabox/internal/nyaa"
 	"github.com/komabox/komabox/internal/p2p"
+	"github.com/komabox/komabox/internal/reload"
 	"github.com/komabox/komabox/internal/storage"
 	"github.com/komabox/komabox/internal/store"
 	"github.com/komabox/komabox/internal/stream"
@@ -91,15 +92,16 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	if settings, err := st.GetAllSettings(ctx); err != nil {
-		logger.Warn("failed to load runtime settings from sqlite", "err", err)
-	} else {
-		cfg = cfg.ApplySettings(settings)
-		if logMgr != nil {
-			logMgr.SetLevel(cfg.LogLevel)
-			logMgr.SetFormat(cfg.LogFormat)
-			logMgr.RegisterSecrets(cfg.SensitiveSecrets()...)
-		}
+	rt, err := config.NewRuntime(ctx, cfg, st)
+	if err != nil {
+		logging.Fatal(ctx, logger, "failed to load runtime settings from sqlite", "err", err)
+		os.Exit(1)
+	}
+	cfg = rt.Current()
+	if logMgr != nil {
+		logMgr.SetLevel(cfg.LogLevel)
+		logMgr.SetFormat(cfg.LogFormat)
+		logMgr.RegisterSecrets(cfg.SensitiveSecrets()...)
 	}
 
 	if err := os.MkdirAll(cfg.DebridCacheDir(), 0o700); err != nil {
@@ -164,8 +166,18 @@ func main() {
 	}
 	defer streamEng.Close()
 
+	reload.Subscribe(rt, reload.Targets{
+		Logs:     logMgr,
+		Nyaa:     nyaaClient,
+		Debrid:   debridMgr,
+		Transfer: transferMgr,
+		Storage:  storageMgr,
+		Stream:   streamEng,
+		HTTP:     httpClient,
+	})
+
 	handler := api.NewRouterWithDeps(api.Dependencies{
-		Config:     cfg,
+		Runtime:    rt,
 		Store:      st,
 		Catalog:    catalogSvc,
 		Stream:     streamEng,

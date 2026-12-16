@@ -354,9 +354,6 @@ export interface AdminSettings {
   seriesAdminMode: string;
   setupCompleted?: boolean;
   deleteUncachedProbe?: boolean;
-  torboxEnabled: boolean;
-  hasTorboxApiKey: boolean;
-  torboxApiKeyMasked: string;
   hasAdminKey: boolean;
   hasApiToken: boolean;
   logLevel: string;

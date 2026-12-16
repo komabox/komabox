@@ -42,7 +42,7 @@ var (
 
 // Dependencies bundles all backend services exposed by the HTTP router.
 type Dependencies struct {
-	Config     config.Config
+	Runtime    *config.Runtime
 	Store      *store.Store
 	Catalog    *catalog.Service
 	Stream     *stream.Engine
@@ -56,10 +56,9 @@ type Dependencies struct {
 	WebHandler http.Handler
 }
 
-// Server holds dependencies and mutable runtime config for the Komabox HTTP API.
+// Server holds dependencies and the runtime config owner for the Komabox HTTP API.
 type Server struct {
-	mu        sync.RWMutex
-	cfg       config.Config
+	rt        *config.Runtime
 	store     *store.Store
 	catalog   *catalog.Service
 	stream    *stream.Engine
@@ -77,9 +76,9 @@ type Server struct {
 }
 
 // NewRouter constructs the HTTP handler with REST API routes (used by tests and simple wiring).
-func NewRouter(cfg config.Config, st *store.Store, cat *catalog.Service, streamEngine *stream.Engine) http.Handler {
+func NewRouter(rt *config.Runtime, st *store.Store, cat *catalog.Service, streamEngine *stream.Engine) http.Handler {
 	return NewRouterWithDeps(Dependencies{
-		Config:  cfg,
+		Runtime: rt,
 		Store:   st,
 		Catalog: cat,
 		Stream:  streamEngine,
@@ -89,7 +88,7 @@ func NewRouter(cfg config.Config, st *store.Store, cat *catalog.Service, streamE
 // NewRouterWithDeps constructs the full HTTP handler including Admin API, extension repo host, and Web UI.
 func NewRouterWithDeps(deps Dependencies) http.Handler {
 	s := &Server{
-		cfg:       deps.Config,
+		rt:        deps.Runtime,
 		store:     deps.Store,
 		catalog:   deps.Catalog,
 		stream:    deps.Stream,
@@ -169,15 +168,7 @@ func NewRouterWithDeps(deps Dependencies) http.Handler {
 }
 
 func (s *Server) getConfig() config.Config {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return s.cfg
-}
-
-func (s *Server) setConfig(cfg config.Config) {
-	s.mu.Lock()
-	s.cfg = cfg
-	s.mu.Unlock()
+	return s.rt.Current()
 }
 
 func (s *Server) handleAuthCheck(w http.ResponseWriter, r *http.Request) {

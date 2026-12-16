@@ -23,7 +23,7 @@ func newLibraryTestRouter(t *testing.T, st *store.Store) http.Handler {
 	cfg.AdminKey = testAdminKey
 	cat := catalog.NewService(st, nil, stubEnricher{})
 	return withTestAdmin(NewRouterWithDeps(Dependencies{
-		Config:   cfg,
+		Runtime:  testRuntime(t, cfg),
 		Store:    st,
 		Catalog:  cat,
 		Metadata: stubEnricher{},

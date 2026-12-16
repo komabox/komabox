@@ -4,7 +4,6 @@
 package config
 
 import (
-	"encoding/json"
 	"path/filepath"
 	"testing"
 	"time"
@@ -53,9 +52,6 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.DebridCacheLimitBytes != 5*1024*1024*1024 {
 		t.Fatalf("unexpected default debrid cache limit: %d", cfg.DebridCacheLimitBytes)
 	}
-	if !cfg.TorBoxEnabled {
-		t.Fatalf("expected TorBoxEnabled default true")
-	}
 	if !cfg.HideUncachedTorrents || !cfg.DedupReleases || !cfg.HideChapters {
 		t.Fatalf("expected release filtering defaults enabled: hideUncached=%v dedupReleases=%v hideChapters=%v",
 			cfg.HideUncachedTorrents, cfg.DedupReleases, cfg.HideChapters)
@@ -69,7 +65,7 @@ func TestLoadDefaults(t *testing.T) {
 	}
 }
 
-func TestLoadFromEnvAndApplySettings(t *testing.T) {
+func TestLoadFromEnv(t *testing.T) {
 	t.Setenv("KOMABOX_DATA_DIR", "/tmp/komabox-test")
 	t.Setenv("KOMABOX_TORRENT_DIR", "/tmp/komabox-torrents")
 	t.Setenv("KOMABOX_ADMIN_KEY", "admin-secret")
@@ -91,81 +87,14 @@ func TestLoadFromEnvAndApplySettings(t *testing.T) {
 	if cfg.P2PSeedMaxDuration != 24*time.Hour {
 		t.Fatalf("expected 24h default seed duration, got %v", cfg.P2PSeedMaxDuration)
 	}
-
-	settings := map[string]json.RawMessage{
-		"nyaa_url":                  json.RawMessage(`"https://mirror.example.net/"`),
-		"api_token":                 json.RawMessage(`"should-not-override"`),
-		"default_uncached_policy":   json.RawMessage(`"hide"`),
-		"default_sort":              json.RawMessage(`"latest"`),
-		"default_category":          json.RawMessage(`"3_3"`),
-		"storage_limit_bytes":       json.RawMessage(`1073741824`),
-		"debrid_cache_limit_bytes":  json.RawMessage(`2147483648`),
-		"p2p_seed_ratio":            json.RawMessage(`0.5`),
-		"p2p_seed_max_duration_sec": json.RawMessage(`3600`),
-		"p2p_max_upload_bps":        json.RawMessage(`1048576`),
-		"cache_bypass":              json.RawMessage(`true`),
-		"hide_uncached_torrents":    json.RawMessage(`false`),
-		"dedup_releases":            json.RawMessage(`false`),
-		"hide_chapters":             json.RawMessage(`false`),
-		"series_admin_mode":         json.RawMessage(`"admin"`),
-		"torbox_api_key":            json.RawMessage(`"tb-secret-key"`),
-		"torbox_enabled":            json.RawMessage(`false`),
-		"log_level":                 json.RawMessage(`"debug"`),
-		"log_format":                json.RawMessage(`"json"`),
-	}
-	merged := cfg.ApplySettings(settings)
-	if merged.APIToken != "secret-token" {
-		t.Fatalf("expected APIToken to remain env-only %q, got %q", "secret-token", merged.APIToken)
-	}
-	if merged.NyaaURL != "https://mirror.example.net" {
-		t.Fatalf("unexpected merged NyaaURL: %q", merged.NyaaURL)
-	}
-	if merged.DefaultUncachedPolicy != UncachedPolicyHide {
-		t.Fatalf("expected hide policy, got %q", merged.DefaultUncachedPolicy)
-	}
-	if merged.DefaultSort != SortLatest {
-		t.Fatalf("expected latest default sort %q, got %q", SortLatest, merged.DefaultSort)
-	}
-	if merged.DefaultCategory != CategoryRaw {
-		t.Fatalf("expected raw default category, got %q", merged.DefaultCategory)
-	}
 	if got := NormalizeCategory("invalid"); got != CategoryEnglish {
 		t.Fatalf("expected invalid category to fall back to %q, got %q", CategoryEnglish, got)
 	}
-	if merged.StorageLimitBytes != 1073741824 {
-		t.Fatalf("unexpected storage limit: %d", merged.StorageLimitBytes)
+	if got := NormalizeSort("active"); got != SortLeechers {
+		t.Fatalf("expected active sort alias to map to %q, got %q", SortLeechers, got)
 	}
-	if merged.DebridCacheLimitBytes != 2147483648 {
-		t.Fatalf("unexpected debrid cache limit: %d", merged.DebridCacheLimitBytes)
-	}
-	if merged.P2PSeedRatio != 0.5 || merged.P2PSeedMaxDuration != time.Hour || merged.P2PMaxUploadBps != 1048576 {
-		t.Fatalf("unexpected P2P settings: %+v", merged)
-	}
-	if !merged.CacheBypass {
-		t.Fatalf("expected CacheBypass true after ApplySettings")
-	}
-	if merged.SeriesAdminMode != SeriesAdminModeAdmin {
-		t.Fatalf("expected SeriesAdminMode %q after ApplySettings, got %q", SeriesAdminModeAdmin, merged.SeriesAdminMode)
-	}
-	if merged.HideUncachedTorrents || merged.DedupReleases || merged.HideChapters {
-		t.Fatalf("expected release filtering settings disabled after ApplySettings: hideUncached=%v dedupReleases=%v hideChapters=%v",
-			merged.HideUncachedTorrents, merged.DedupReleases, merged.HideChapters)
-	}
-	if merged.TorBoxEnabled || merged.TorBoxAPIKey != "tb-secret-key" || merged.ActiveTorBoxAPIKey() != "" {
-		t.Fatalf("expected disabled TorBox to preserve key while returning empty active key: enabled=%v key=%q active=%q",
-			merged.TorBoxEnabled, merged.TorBoxAPIKey, merged.ActiveTorBoxAPIKey())
-	}
-	if merged.LogLevel != "debug" || merged.LogFormat != "json" {
-		t.Fatalf("expected runtime log overrides debug/json, got level=%q format=%q", merged.LogLevel, merged.LogFormat)
-	}
-	if secrets := merged.SensitiveSecrets(); len(secrets) < 3 {
-		t.Fatalf("expected at least 3 sensitive secrets, got %v", secrets)
-	}
-	zeroQuota := merged.ApplySettings(map[string]json.RawMessage{
-		"storage_limit_bytes": json.RawMessage(`0`),
-	})
-	if zeroQuota.StorageLimitBytes != 0 {
-		t.Fatalf("expected zero storage limit to disable auto-eviction, got %d", zeroQuota.StorageLimitBytes)
+	if secrets := cfg.SensitiveSecrets(); len(secrets) != 2 {
+		t.Fatalf("expected admin key and access token as secrets, got %v", secrets)
 	}
 }
 
@@ -206,42 +135,7 @@ func TestLoadPort(t *testing.T) {
 	})
 }
 
-func TestSetupCompletedDefaultsAndMigration(t *testing.T) {
-	base := Load()
-	if base.SetupCompleted {
-		t.Fatalf("expected SetupCompleted false on fresh Load")
-	}
-	if got := base.ApplySettings(map[string]json.RawMessage{}); got.SetupCompleted {
-		t.Fatalf("expected SetupCompleted false with empty settings")
-	}
-
-	// Existing install with nyaa_url configured should auto-mark setup completed.
-	existing := base.ApplySettings(map[string]json.RawMessage{
-		"nyaa_url": json.RawMessage(`"https://mirror.example.test"`),
-	})
-	if !existing.SetupCompleted {
-		t.Fatalf("expected SetupCompleted true when nyaa_url is already configured")
-	}
-
-	// Explicit setup_completed=true without nyaa_url (e.g. skipped setup).
-	skipped := base.ApplySettings(map[string]json.RawMessage{
-		"setup_completed": json.RawMessage(`true`),
-	})
-	if !skipped.SetupCompleted {
-		t.Fatalf("expected SetupCompleted true when explicitly saved")
-	}
-
-	// Explicit setup_completed=false overrides auto-detection.
-	reset := base.ApplySettings(map[string]json.RawMessage{
-		"nyaa_url":        json.RawMessage(`"https://mirror.example.test"`),
-		"setup_completed": json.RawMessage(`false`),
-	})
-	if reset.SetupCompleted {
-		t.Fatalf("expected explicit setup_completed=false to override nyaa_url detection")
-	}
-}
-
-func TestLoadHeadlessEnvSettingsAndDashboardPrecedence(t *testing.T) {
+func TestLoadHeadlessEnvSettings(t *testing.T) {
 	t.Setenv("KOMABOX_NYAA_URL", "https://env-mirror.example.test/")
 	t.Setenv("KOMABOX_TORBOX_API_KEY", "env-tb-key")
 	t.Setenv("KOMABOX_REALDEBRID_API_KEY", "env-rd-key")
@@ -268,7 +162,7 @@ func TestLoadHeadlessEnvSettingsAndDashboardPrecedence(t *testing.T) {
 	if len(cfg.DebridServices) != 2 || cfg.DebridServices[0].ID != "realdebrid" || cfg.DebridServices[1].ID != "torbox" {
 		t.Fatalf("unexpected env DebridServices order: %+v", cfg.DebridServices)
 	}
-	if cfg.DebridServices[0].Credentials["apiKey"] != "env-rd-key" || cfg.ActiveTorBoxAPIKey() != "env-tb-key" {
+	if cfg.DebridServices[0].Credentials["apiKey"] != "env-rd-key" || cfg.DebridServices[1].Credentials["apiKey"] != "env-tb-key" {
 		t.Fatalf("unexpected env debrid credentials: %+v", cfg.DebridServices)
 	}
 	if cfg.DefaultUncachedPolicy != UncachedPolicyDebrid || cfg.DefaultSort != SortLatest || cfg.DefaultCategory != CategoryRaw {
@@ -286,21 +180,5 @@ func TestLoadHeadlessEnvSettingsAndDashboardPrecedence(t *testing.T) {
 	if cfg.P2PSeedRatio != 2.5 || cfg.P2PSeedMaxDuration != 2*time.Hour ||
 		cfg.P2PMaxUploadBps != 5*1000*1000 || cfg.P2PMaxDownloadBps != 20*1024*1024 {
 		t.Fatalf("unexpected P2P env limits: %+v", cfg)
-	}
-
-	// Dashboard SQLite settings take precedence over .env values.
-	merged := cfg.ApplySettings(map[string]json.RawMessage{
-		"nyaa_url":                json.RawMessage(`"https://dashboard-mirror.example.test"`),
-		"default_uncached_policy": json.RawMessage(`"hide"`),
-		"storage_limit_bytes":     json.RawMessage(`123456`),
-	})
-	if merged.NyaaURL != "https://dashboard-mirror.example.test" ||
-		merged.DefaultUncachedPolicy != UncachedPolicyHide ||
-		merged.StorageLimitBytes != 123456 {
-		t.Fatalf("expected dashboard overrides to take precedence over .env, got %+v", merged)
-	}
-	// Unchanged .env settings remain intact.
-	if len(merged.DebridServices) != 2 || merged.P2PSeedRatio != 2.5 {
-		t.Fatalf("expected untouched .env settings to persist after partial ApplySettings: %+v", merged)
 	}
 }

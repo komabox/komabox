@@ -23,10 +23,10 @@ func withTestVersion(t *testing.T, v string) {
 	t.Cleanup(func() { version.Version = prev })
 }
 
-func newUpdateTestRouter(client *http.Client) http.Handler {
+func newUpdateTestRouter(t *testing.T, client *http.Client) http.Handler {
 	cfg := config.Load()
 	cfg.AdminKey = testAdminKey
-	return withTestAdmin(NewRouterWithDeps(Dependencies{Config: cfg, HTTPClient: client}))
+	return withTestAdmin(NewRouterWithDeps(Dependencies{Runtime: testRuntime(t, cfg), HTTPClient: client}))
 }
 
 func githubReleaseResponse(status int, body string) *http.Response {
@@ -45,7 +45,7 @@ func TestAdminUpdateCheckReportsNewerRelease(t *testing.T) {
 		gotReq = r
 		return githubReleaseResponse(http.StatusOK, `{"tag_name":"v1.3.0","html_url":"https://github.com/komabox/komabox/releases/tag/v1.3.0"}`), nil
 	})}
-	router := newUpdateTestRouter(client)
+	router := newUpdateTestRouter(t, client)
 
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/admin/api/update", nil))
@@ -86,7 +86,7 @@ func TestAdminUpdateCheckCachesUpstreamResponse(t *testing.T) {
 		calls.Add(1)
 		return githubReleaseResponse(http.StatusOK, `{"tag_name":"v1.3.0","html_url":"https://github.com/komabox/komabox/releases/tag/v1.3.0"}`), nil
 	})}
-	router := newUpdateTestRouter(client)
+	router := newUpdateTestRouter(t, client)
 
 	for i := 0; i < 2; i++ {
 		rec := httptest.NewRecorder()
@@ -121,7 +121,7 @@ func TestAdminUpdateCheckVersionComparison(t *testing.T) {
 			client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 				return githubReleaseResponse(http.StatusOK, `{"tag_name":"`+tc.latest+`","html_url":"https://github.com/komabox/komabox/releases/tag/`+tc.latest+`"}`), nil
 			})}
-			router := newUpdateTestRouter(client)
+			router := newUpdateTestRouter(t, client)
 			rec := httptest.NewRecorder()
 			router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/admin/api/update", nil))
 			if rec.Code != http.StatusOK {
@@ -148,7 +148,7 @@ func TestAdminUpdateCheckSkipsDevBuilds(t *testing.T) {
 		calls.Add(1)
 		return githubReleaseResponse(http.StatusOK, `{"tag_name":"v99.0.0","html_url":"https://github.com/komabox/komabox/releases/tag/v99.0.0"}`), nil
 	})}
-	router := newUpdateTestRouter(client)
+	router := newUpdateTestRouter(t, client)
 
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/admin/api/update", nil))
@@ -190,7 +190,7 @@ func TestAdminUpdateCheckFailsSoftOnUpstreamErrors(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			withTestVersion(t, "1.2.3")
-			router := newUpdateTestRouter(tc.client)
+			router := newUpdateTestRouter(t, tc.client)
 			rec := httptest.NewRecorder()
 			router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/admin/api/update", nil))
 			if rec.Code != http.StatusOK {

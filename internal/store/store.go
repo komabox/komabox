@@ -1167,6 +1167,45 @@ ON CONFLICT(key) DO UPDATE SET
 	return err
 }
 
+// SetSettings atomically persists set (JSON-encoded) and removes del within one transaction.
+func (s *Store) SetSettings(ctx context.Context, set map[string]any, del []string) error {
+	if len(set) == 0 && len(del) == 0 {
+		return nil
+	}
+	encoded := make(map[string]string, len(set))
+	for key, value := range set {
+		raw, err := json.Marshal(value)
+		if err != nil {
+			return fmt.Errorf("marshal setting %q: %w", key, err)
+		}
+		encoded[key] = string(raw)
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin settings tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	now := time.Now().UTC().Unix()
+	for key, raw := range encoded {
+		if _, err := tx.ExecContext(ctx, `
+INSERT INTO settings (key, value_json, updated_at)
+VALUES (?, ?, ?)
+ON CONFLICT(key) DO UPDATE SET
+	value_json = excluded.value_json,
+	updated_at = excluded.updated_at
+`, key, raw, now); err != nil {
+			return fmt.Errorf("save setting %q: %w", key, err)
+		}
+	}
+	for _, key := range del {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM settings WHERE key = ?`, key); err != nil {
+			return fmt.Errorf("delete setting %q: %w", key, err)
+		}
+	}
+	return tx.Commit()
+}
+
 // GetAllSettings returns all persisted settings keyed by setting name.
 func (s *Store) GetAllSettings(ctx context.Context) (map[string]json.RawMessage, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT key, value_json FROM settings`)

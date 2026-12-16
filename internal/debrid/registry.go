@@ -235,14 +235,5 @@ func BuildClients(cfg config.Config, httpClient *http.Client) []DebridClient {
 		}
 	}
 
-	// Legacy fallback if TorBoxAPIKey was set directly on Config without DebridServices populated.
-	if _, ok := seen["torbox"]; !ok {
-		if apiKey := cfg.ActiveTorBoxAPIKey(); apiKey != "" {
-			if cl := NewTorBoxClient(cfg.TorBoxURL, apiKey, cfg.UserAgent, httpClient); cl != nil && cl.Enabled() {
-				clients = append(clients, cl)
-			}
-		}
-	}
-
 	return clients
 }

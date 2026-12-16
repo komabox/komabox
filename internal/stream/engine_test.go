@@ -173,6 +173,175 @@ func TestStreamEngineDebridNestedBundleServesRequestedChapter(t *testing.T) {
 	}
 }
 
+func TestStreamEngineDebridResolveOutlivesShortGraceWindow(t *testing.T) {
+	tmp := t.TempDir()
+	st, err := store.Open(filepath.Join(tmp, "debrid-timeout.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	chapter := buildZIPBytes(t, map[string][]byte{"001.jpg": []byte("page-one")})
+	hash := "1212121212121212121212121212121212121212"
+	debClient := &stubStreamDebridClient{
+		cached:       map[string]debrid.CachedTorrent{hash: {Hash: hash, Name: "Sample Series"}},
+		cdnURL:       "https://cdn.example.test/sample.cbz",
+		resolveDelay: 80 * time.Millisecond,
+	}
+
+	cfg := config.Load()
+	cfg.DataDir = filepath.Join(tmp, "data")
+	cfg.TorrentDir = filepath.Join(tmp, "torrents")
+	eng := NewEngine(cfg, st, debrid.NewManager(debClient, st), nil, rangeCDNClient(chapter))
+	eng.graceWindow = 10 * time.Millisecond
+	defer eng.Close()
+
+	tok, _ := catalog.EncodeReleaseToken(catalog.ReleaseTokenPayload{
+		InfoHash:  hash,
+		FileIndex: 0,
+		Torrent:   "Sample Series v01.cbz",
+	})
+	res, err := eng.GetPages(context.Background(), tok, "p2p")
+	if err != nil || !res.Ready || res.PageCount != 1 {
+		t.Fatalf("expected slow debrid resolve to succeed despite short grace window, got %+v err=%v", res, err)
+	}
+}
+
+func TestStreamEngineCoalescesConcurrentDebridResolves(t *testing.T) {
+	tmp := t.TempDir()
+	st, err := store.Open(filepath.Join(tmp, "coalesce.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	chapter := buildZIPBytes(t, map[string][]byte{"001.jpg": []byte("page-one")})
+	hash := "1313131313131313131313131313131313131313"
+	gate := make(chan struct{})
+	entered := make(chan struct{}, 4)
+	debClient := &stubStreamDebridClient{
+		cached:         map[string]debrid.CachedTorrent{hash: {Hash: hash, Name: "Sample Series"}},
+		cdnURL:         "https://cdn.example.test/coalesce.cbz",
+		resolveGate:    gate,
+		resolveEntered: entered,
+	}
+
+	cfg := config.Load()
+	cfg.DataDir = filepath.Join(tmp, "data")
+	cfg.TorrentDir = filepath.Join(tmp, "torrents")
+	eng := NewEngine(cfg, st, debrid.NewManager(debClient, st), nil, rangeCDNClient(chapter))
+	defer eng.Close()
+
+	tok, _ := catalog.EncodeReleaseToken(catalog.ReleaseTokenPayload{
+		InfoHash:  hash,
+		FileIndex: 0,
+		Torrent:   "Sample Series v01.cbz",
+	})
+	type result struct {
+		res PagesResult
+		err error
+	}
+	results := make(chan result, 2)
+	for i := 0; i < 2; i++ {
+		go func() {
+			res, err := eng.GetPages(context.Background(), tok, "p2p")
+			results <- result{res: res, err: err}
+		}()
+	}
+	select {
+	case <-entered:
+	case <-time.After(time.Second):
+		t.Fatal("debrid resolve did not start")
+	}
+	time.Sleep(50 * time.Millisecond)
+	close(gate)
+	for i := 0; i < 2; i++ {
+		select {
+		case out := <-results:
+			if out.err != nil || !out.res.Ready || out.res.PageCount != 1 {
+				t.Fatalf("expected concurrent resolve to succeed, got %+v err=%v", out.res, out.err)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("timed out waiting for concurrent resolve")
+		}
+	}
+	if got := debClient.resolveCalls.Load(); got != 1 {
+		t.Fatalf("expected concurrent requests to share one debrid resolve, got %d", got)
+	}
+}
+
+func TestStreamEngineCachesDebridResolutionAcrossPlaceholderPolls(t *testing.T) {
+	tmp := t.TempDir()
+	st, err := store.Open(filepath.Join(tmp, "placeholder-cache.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	hash := "1414141414141414141414141414141414141414"
+	debClient := &stubStreamDebridClient{uncachedMode: true}
+	cfg := config.Load()
+	cfg.DataDir = filepath.Join(tmp, "data")
+	cfg.TorrentDir = filepath.Join(tmp, "torrents")
+	eng := NewEngine(cfg, st, debrid.NewManager(debClient, st), nil, &http.Client{})
+	defer eng.Close()
+
+	tok, _ := catalog.EncodeReleaseToken(catalog.ReleaseTokenPayload{
+		InfoHash:  hash,
+		FileIndex: 0,
+		Torrent:   "Sample Series v01.cbz",
+	})
+	for i := 0; i < 2; i++ {
+		res, err := eng.GetPages(context.Background(), tok, "debrid")
+		if err != nil || res.Ready || !res.IsPlaceholder {
+			t.Fatalf("expected placeholder on poll %d, got %+v err=%v", i, res, err)
+		}
+	}
+	if got := debClient.resolveCalls.Load(); got != 1 {
+		t.Fatalf("expected placeholder polling to reuse cached debrid resolution, got %d calls", got)
+	}
+}
+
+func TestStreamEngineRefreshesDebridResolutionAfterCacheTTL(t *testing.T) {
+	tmp := t.TempDir()
+	st, err := store.Open(filepath.Join(tmp, "placeholder-ttl.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	hash := "1515151515151515151515151515151515151515"
+	debClient := &stubStreamDebridClient{uncachedMode: true}
+	cfg := config.Load()
+	cfg.DataDir = filepath.Join(tmp, "data")
+	cfg.TorrentDir = filepath.Join(tmp, "torrents")
+	eng := NewEngine(cfg, st, debrid.NewManager(debClient, st), nil, &http.Client{})
+	eng.debridResolveTTL = 100 * time.Millisecond
+	defer eng.Close()
+
+	tok, _ := catalog.EncodeReleaseToken(catalog.ReleaseTokenPayload{
+		InfoHash:  hash,
+		FileIndex: 0,
+		Torrent:   "Sample Series v01.cbz",
+	})
+	if _, err := eng.GetPages(context.Background(), tok, "debrid"); err != nil {
+		t.Fatalf("first GetPages failed: %v", err)
+	}
+	if _, err := eng.GetPages(context.Background(), tok, "debrid"); err != nil {
+		t.Fatalf("second GetPages failed: %v", err)
+	}
+	if got := debClient.resolveCalls.Load(); got != 1 {
+		t.Fatalf("expected cached debrid resolution before TTL expiry, got %d calls", got)
+	}
+	time.Sleep(150 * time.Millisecond)
+	if _, err := eng.GetPages(context.Background(), tok, "debrid"); err != nil {
+		t.Fatalf("third GetPages failed: %v", err)
+	}
+	if got := debClient.resolveCalls.Load(); got != 2 {
+		t.Fatalf("expected debrid resolution refresh after TTL expiry, got %d calls", got)
+	}
+}
+
 func TestStreamEngineFallsBackToP2PWhenDebridArchiveIsUnreadable(t *testing.T) {
 	tmp := t.TempDir()
 	st, err := store.Open(filepath.Join(tmp, "unreadable.db"))
@@ -911,8 +1080,11 @@ type stubStreamDebridClient struct {
 	cached             map[string]debrid.CachedTorrent
 	cdnURL             string
 	resolveErr         error
-	resolveCalls       int
-	lastAllowUncached  bool
+	resolveDelay       time.Duration
+	resolveGate        <-chan struct{}
+	resolveEntered     chan<- struct{}
+	resolveCalls       atomic.Int32
+	lastAllowUncached  atomic.Bool
 	uncachedMode       bool
 }
 
@@ -936,9 +1108,31 @@ func (s *stubStreamDebridClient) CheckCached(_ context.Context, hashes []string)
 func (s *stubStreamDebridClient) ListUserTorrents(_ context.Context) ([]debrid.UserTorrent, error) {
 	return nil, nil
 }
-func (s *stubStreamDebridClient) ResolveOrQueueFile(_ context.Context, _, _, _ string, allowUncached bool) (debrid.ResolveResult, error) {
-	s.resolveCalls++
-	s.lastAllowUncached = allowUncached
+func (s *stubStreamDebridClient) ResolveOrQueueFile(ctx context.Context, _, _, _ string, allowUncached bool) (debrid.ResolveResult, error) {
+	s.resolveCalls.Add(1)
+	s.lastAllowUncached.Store(allowUncached)
+	if s.resolveEntered != nil {
+		select {
+		case s.resolveEntered <- struct{}{}:
+		default:
+		}
+	}
+	if s.resolveGate != nil {
+		select {
+		case <-s.resolveGate:
+		case <-ctx.Done():
+			return debrid.ResolveResult{}, ctx.Err()
+		}
+	}
+	if s.resolveDelay > 0 {
+		timer := time.NewTimer(s.resolveDelay)
+		select {
+		case <-timer.C:
+		case <-ctx.Done():
+			timer.Stop()
+			return debrid.ResolveResult{}, ctx.Err()
+		}
+	}
 	if s.resolveErr != nil {
 		return debrid.ResolveResult{}, s.resolveErr
 	}
@@ -1077,8 +1271,8 @@ func TestBatchTorrentLocalV1DoesNotTriggerP2PForDebridV2(t *testing.T) {
 	if err != nil || !resV1.Ready || resV1.PageCount != 2 {
 		t.Fatalf("expected v1 ready from local storage, got %+v err=%v", resV1, err)
 	}
-	if debClient.resolveCalls != 0 {
-		t.Fatalf("expected v1 to serve locally without calling Debrid, got resolveCalls=%d", debClient.resolveCalls)
+	if debClient.resolveCalls.Load() != 0 {
+		t.Fatalf("expected v1 to serve locally without calling Debrid, got resolveCalls=%d", debClient.resolveCalls.Load())
 	}
 
 	// 2. Opening v2 (not on disk) resolves via Debrid without adding file 1 to P2P selected_files.
@@ -1091,8 +1285,8 @@ func TestBatchTorrentLocalV1DoesNotTriggerP2PForDebridV2(t *testing.T) {
 	if err != nil || !resV2.Ready || resV2.PageCount != 2 {
 		t.Fatalf("expected v2 ready from Debrid, got %+v err=%v", resV2, err)
 	}
-	if debClient.resolveCalls != 1 {
-		t.Fatalf("expected v2 to resolve via Debrid, got resolveCalls=%d", debClient.resolveCalls)
+	if debClient.resolveCalls.Load() != 1 {
+		t.Fatalf("expected v2 to resolve via Debrid, got resolveCalls=%d", debClient.resolveCalls.Load())
 	}
 	rec, err := st.GetP2PTorrent(ctx, batchHash)
 	if err != nil || rec == nil {
@@ -1171,8 +1365,8 @@ func TestStreamEngineProbeProviderOnPlay(t *testing.T) {
 	if err != nil || !res.Ready || res.PageCount != 2 {
 		t.Fatalf("expected probe provider to resolve release, got %+v err=%v", res, err)
 	}
-	if debClient.resolveCalls != 1 {
-		t.Fatalf("expected 1 ResolveOrQueueFile call, got %d", debClient.resolveCalls)
+	if debClient.resolveCalls.Load() != 1 {
+		t.Fatalf("expected 1 ResolveOrQueueFile call, got %d", debClient.resolveCalls.Load())
 	}
 
 	// When probe returns ErrNotCached, Engine falls through cleanly (here to p2p=nil error, not a debrid crash).
@@ -1222,7 +1416,7 @@ func TestStreamEngineProbeRetentionToggle(t *testing.T) {
 	if _, err := eng.GetPages(context.Background(), tokDelete, "p2p"); err == nil || !strings.Contains(err.Error(), "p2p engine is not available") {
 		t.Fatalf("expected fallthrough to p2p after deleting probe, got err=%v", err)
 	}
-	if debClient.lastAllowUncached {
+	if debClient.lastAllowUncached.Load() {
 		t.Fatalf("expected allowUncached=false when DeleteUncachedProbe=true")
 	}
 	hashes, err := st.ListDebridDownloadHashes(context.Background())
@@ -1246,7 +1440,7 @@ func TestStreamEngineProbeRetentionToggle(t *testing.T) {
 	if _, err := eng.GetPages(context.Background(), tokKeep, "p2p"); err == nil || !strings.Contains(err.Error(), "p2p engine is not available") {
 		t.Fatalf("expected fallthrough to p2p after keeping probe queued, got err=%v", err)
 	}
-	if !debClient.lastAllowUncached {
+	if !debClient.lastAllowUncached.Load() {
 		t.Fatalf("expected allowUncached=true when DeleteUncachedProbe=false")
 	}
 	hashes, err = st.ListDebridDownloadHashes(context.Background())

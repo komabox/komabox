@@ -270,7 +270,7 @@ func (c *TorBoxClient) fetchUserTorrents(ctx context.Context, includeFiles, bypa
 }
 
 func (c *TorBoxClient) findUserTorrentByHash(ctx context.Context, targetHash string) (torboxTorrent, bool, error) {
-	items, err := c.fetchUserTorrents(ctx, false, true)
+	items, err := c.fetchUserTorrents(ctx, true, true)
 	if err != nil {
 		return torboxTorrent{}, false, err
 	}

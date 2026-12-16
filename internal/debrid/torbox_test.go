@@ -79,6 +79,43 @@ func TestTorBoxManagerCheckCachedAndResolve(t *testing.T) {
 	}
 }
 
+func TestTorBoxResolveFetchesFilesInSingleMylistCall(t *testing.T) {
+	hash := "3333333333333333333333333333333333333333"
+	var mylistCalls int
+	httpClient := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			switch r.URL.Path {
+			case "/v1/api/torrents/mylist":
+				mylistCalls++
+				withFiles := r.URL.Query().Get("files") == "true"
+				if r.URL.Query().Get("id") != "" {
+					if withFiles {
+						return jsonResp(`{"success":true,"data":{"id":77,"hash":"3333333333333333333333333333333333333333","name":"Sample","download_present":true,"download_state":"cached","progress":1,"files":[{"id":1,"name":"Sample/v01.cbz","short_name":"v01.cbz","size":1024}]}}`), nil
+					}
+					return jsonResp(`{"success":true,"data":{"id":77,"hash":"3333333333333333333333333333333333333333","name":"Sample","download_present":true,"download_state":"cached","progress":1}}`), nil
+				}
+				if withFiles {
+					return jsonResp(`{"success":true,"data":[{"id":77,"hash":"3333333333333333333333333333333333333333","name":"Sample","download_present":true,"download_state":"cached","progress":1,"files":[{"id":1,"name":"Sample/v01.cbz","short_name":"v01.cbz","size":1024}]}]}`), nil
+				}
+				return jsonResp(`{"success":true,"data":[{"id":77,"hash":"3333333333333333333333333333333333333333","name":"Sample","download_present":true,"download_state":"cached","progress":1}]}`), nil
+			case "/v1/api/torrents/requestdl":
+				return jsonResp(`{"success":true,"data":"https://cdn.example.test/sample-v01.cbz"}`), nil
+			default:
+				return jsonResp(`{"success":false,"detail":"unexpected endpoint"}`), nil
+			}
+		}),
+	}
+
+	tb := NewTorBoxClient("https://api.example.test", "tb-test-key", "komabox-test/0.1", httpClient)
+	res, err := tb.ResolveOrQueueFile(context.Background(), "magnet:?xt=urn:btih:"+hash, hash, "Sample/v01.cbz", false)
+	if err != nil || !res.Ready || res.URL != "https://cdn.example.test/sample-v01.cbz" {
+		t.Fatalf("unexpected resolve result: %+v err=%v", res, err)
+	}
+	if mylistCalls != 1 {
+		t.Fatalf("expected a single mylist call including files, got %d", mylistCalls)
+	}
+}
+
 type stubDebridClient struct {
 	name               string
 	enabled            bool

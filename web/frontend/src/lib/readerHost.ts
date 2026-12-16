@@ -11,6 +11,46 @@ export interface ReaderPathOptions {
   page?: number;
 }
 
+export interface ReaderNavState {
+  backTo?: string;
+  browseFrom?: string;
+  chapterLabel?: string;
+  seriesTitle?: string;
+}
+
+/** Build a reader link state object containing only non-empty navigation values. */
+export function buildReaderNavState(input: {
+  backTo?: string;
+  browseFrom?: string;
+  chapterLabel?: string;
+  seriesTitle?: string;
+}): ReaderNavState {
+  const out: ReaderNavState = {};
+  if (input.backTo?.trim()) out.backTo = input.backTo.trim();
+  if (input.browseFrom?.trim()) out.browseFrom = input.browseFrom.trim();
+  if (input.chapterLabel?.trim()) out.chapterLabel = input.chapterLabel.trim();
+  if (input.seriesTitle?.trim()) out.seriesTitle = input.seriesTitle.trim();
+  return out;
+}
+
+/** Build a series page URL for the admin or public reader-facing shell. */
+export function buildSeriesPath(
+  seriesId: string,
+  options: { uncached?: string; category?: string } = {},
+  mode: "admin" | "public" = "public",
+): string {
+  if (!seriesId) return mode === "admin" ? "/admin/browse" : "/browse";
+  const qs = new URLSearchParams();
+  if (options.uncached) qs.set("uncached", options.uncached);
+  if (options.category) qs.set("category", options.category);
+  const query = qs.toString();
+  const base =
+    mode === "admin"
+      ? `/admin/series/${encodeURIComponent(seriesId)}`
+      : `/manga/${encodeURIComponent(seriesId)}`;
+  return `${base}${query ? `?${query}` : ""}`;
+}
+
 function readerPathQuery(opts: ReaderPathOptions): string {
   const qs = new URLSearchParams();
   if (opts.seriesId) qs.set("series", opts.seriesId);

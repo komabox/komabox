@@ -28,6 +28,7 @@ import { useApp } from "../context/AppContext";
 import { adminApi } from "../lib/transport";
 import { useDocumentTitle } from "../lib/documentTitle";
 import { fmtCategory, fmtReleaseChapterLabel } from "../lib/format";
+import { buildAdminReadPath, buildReaderNavState } from "../lib/readerHost";
 import { groupReleasesByTorrent, type TorrentGroup, type TorrentSortBy } from "../lib/releaseGrouping";
 import { CATEGORY_OPTIONS, DEFAULT_OPTION_LABEL, sharedUncachedPolicyLabel } from "../lib/catalogLabels";
 import { useSeriesData } from "../lib/seriesData";
@@ -138,17 +139,17 @@ export function SeriesPage() {
     setSearchParams(next, { replace: true });
   };
 
-  const readerQS = useMemo(() => {
-    const qs = new URLSearchParams();
-    if (uncached) qs.set("uncached", uncached);
-    if (decodedId) qs.set("series", decodedId);
-    if (category) qs.set("category", category);
-    // Match the file list the reader was opened from: the Files tab uses the
-    // filtered default, while "Show all files" and the torrents view use all.
-    if (viewMode === "torrents" || showAllFiles) qs.set("view", "all");
-    const s = qs.toString();
-    return s ? `?${s}` : "";
-  }, [uncached, decodedId, category, viewMode, showAllFiles]);
+  const readerPathOptions = useMemo(
+    () => ({
+      seriesId: decodedId,
+      uncached,
+      category,
+      // Match the file list the reader was opened from: the Files tab uses the
+      // filtered default, while "Show all files" and the torrents view use all.
+      viewAll: viewMode === "torrents" || showAllFiles,
+    }),
+    [uncached, decodedId, category, viewMode, showAllFiles],
+  );
 
   const renderTorrentActions = (g: TorrentGroup) => {
     if (!g.infoHash || (g.totalCount > 0 && g.localCount >= g.totalCount)) {
@@ -209,13 +210,13 @@ export function SeriesPage() {
           </button>
         )}
         <Link
-          to={`/admin/reader/${encodeURIComponent(r.releaseToken)}${readerQS}`}
-          state={{
+          to={buildAdminReadPath(r.releaseToken, readerPathOptions)}
+          state={buildReaderNavState({
             backTo: `${location.pathname}${location.search}`,
             browseFrom: backTo,
             chapterLabel: fmtReleaseChapterLabel(r),
             seriesTitle: detail?.title,
-          }}
+          })}
           className="inline-flex items-center gap-1.5 rounded-lg bg-brand-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-brand-500"
         >
           <BookOpen className="h-3.5 w-3.5" />

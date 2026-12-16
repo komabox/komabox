@@ -7,8 +7,8 @@ import { ChevronLeft, ChevronRight, RefreshCw, Search } from "lucide-react";
 import { ReaderProgressCard } from "../components/ReaderProgressCard";
 import { ReaderSeriesCard } from "../components/ReaderSeriesCard";
 import { useReaderAuth } from "../context/ReaderAuthContext";
-import { catalogDefaultSortLabel, useCatalogQuery } from "../lib/catalogQuery";
-import { CATEGORY_OPTIONS, DEFAULT_OPTION_LABEL, SORT_OPTIONS } from "../lib/catalogLabels";
+import { useCatalogQuery } from "../lib/catalogQuery";
+import { CATEGORY_OPTIONS, DEFAULT_OPTION_LABEL, SORT_OPTIONS, sortLabel } from "../lib/catalogLabels";
 import { useDocumentTitle } from "../lib/documentTitle";
 import { fmtCategory } from "../lib/format";
 import { listReadingProgress } from "../lib/readingProgress";
@@ -46,7 +46,7 @@ export function ReaderBrowsePage() {
   const defaultCategoryLabel = capabilities?.defaultCategory
     ? fmtCategory(capabilities.defaultCategory)
     : "";
-  const defaultSortLabel = catalogDefaultSortLabel(capabilities?.defaultSort);
+  const defaultSortLabel = sortLabel(capabilities?.defaultSort);
 
   if (isContinue) {
     return (

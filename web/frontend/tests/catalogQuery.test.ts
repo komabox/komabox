@@ -1,10 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {
-  buildCatalogEndpoint,
-  catalogDefaultSortLabel,
-  parseCatalogQuery,
-} from "../src/lib/catalogQuery.ts";
+import { parseCatalogQuery } from "../src/lib/catalogQuery.ts";
+import { sortLabel } from "../src/lib/catalogLabels.ts";
+import { buildCatalogEndpoint } from "../src/lib/transport.ts";
 
 test("parseCatalogQuery reads URL params with defaults", () => {
   assert.deepEqual(parseCatalogQuery(new URLSearchParams("")), {
@@ -47,11 +45,11 @@ test("buildCatalogEndpoint builds browse/search URLs consistently", () => {
   );
 });
 
-test("catalogDefaultSortLabel unifies reader/admin labels", () => {
-  assert.equal(catalogDefaultSortLabel("id"), "Latest");
-  assert.equal(catalogDefaultSortLabel("seeders"), "Popular");
-  assert.equal(catalogDefaultSortLabel("leechers"), "Active");
-  assert.equal(catalogDefaultSortLabel("downloads"), "Most Completed");
-  assert.equal(catalogDefaultSortLabel(undefined), "");
-  assert.equal(catalogDefaultSortLabel("recent"), "Recently Added");
+test("sortLabel unifies reader/admin labels", () => {
+  assert.equal(sortLabel("id"), "Latest");
+  assert.equal(sortLabel("seeders"), "Popular");
+  assert.equal(sortLabel("leechers"), "Active");
+  assert.equal(sortLabel("downloads"), "Most Completed");
+  assert.equal(sortLabel(undefined), "");
+  assert.equal(sortLabel("recent"), "Recently Added");
 });

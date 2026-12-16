@@ -240,7 +240,6 @@ export function subscribeUnauthorized(listener: UnauthorizedListener): () => voi
 export function reportUnauthorized(input: { path: string; code?: string }): void {
   const event = classifyUnauthorized(input.path, input.code);
   if (event.scope === "access" && state.reader.tokenRequired) {
-    let gateOpen = true;
     let gateMessage: string;
     if (event.reason === "invalid") {
       gateMessage = INVALID_ACCESS_TOKEN_MESSAGE;
@@ -251,8 +250,8 @@ export function reportUnauthorized(input: { path: string; code?: string }): void
     } else {
       gateMessage = ACCESS_TOKEN_REQUIRED_MESSAGE;
     }
-    if (gateOpen !== state.reader.gateOpen || gateMessage !== state.reader.gateMessage) {
-      state = { ...state, reader: { ...state.reader, gateOpen, gateMessage } };
+    if (!state.reader.gateOpen || gateMessage !== state.reader.gateMessage) {
+      state = { ...state, reader: { ...state.reader, gateOpen: true, gateMessage } };
       emit();
     }
   }
@@ -358,7 +357,7 @@ export function ensureCapabilities(
   return promise;
 }
 
-export function invalidateCapabilities(options: { refetch?: boolean } = {}): void {
+function resetCapabilitiesSnapshot(): boolean {
   const hadSnapshot = capabilitiesCache !== null || capabilitiesInflight !== null;
   capabilitiesCache = null;
   capabilitiesInflight = null;
@@ -367,6 +366,11 @@ export function invalidateCapabilities(options: { refetch?: boolean } = {}): voi
     state = { ...state, capabilities: null };
     emit();
   }
+  return hadSnapshot;
+}
+
+export function invalidateCapabilities(options: { refetch?: boolean } = {}): void {
+  const hadSnapshot = resetCapabilitiesSnapshot();
   if (options.refetch !== false && hadSnapshot && lastCapabilitiesRequest) {
     void ensureCapabilities(lastCapabilitiesRequest);
   }
@@ -375,13 +379,7 @@ export function invalidateCapabilities(options: { refetch?: boolean } = {}): voi
 export function refreshCapabilities(
   options: CapabilitiesOptions = {},
 ): Promise<HealthzResponse | null> {
-  capabilitiesCache = null;
-  capabilitiesInflight = null;
-  capabilitiesRequestSeq++;
-  if (state.capabilities !== null) {
-    state = { ...state, capabilities: null };
-    emit();
-  }
+  resetCapabilitiesSnapshot();
   return ensureCapabilities(options);
 }
 

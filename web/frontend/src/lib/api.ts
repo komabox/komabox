@@ -33,6 +33,8 @@ export interface ApiFetchInit extends RequestInit {
    * success. Defaults to the request pathname; "all" clears the entire cache; false skips.
    */
   invalidateCache?: readonly string[] | "all" | false;
+  /** For non-GET requests, drop the session capabilities snapshot after success. */
+  invalidateCapabilities?: boolean;
 }
 
 const MAX_JSON_CACHE_ENTRIES = 150;
@@ -92,6 +94,7 @@ export async function apiFetch(path: string, init: ApiFetchInit = {}): Promise<R
     bypassCache: _bypass,
     accessTokenOnly,
     invalidateCache: _invalidate,
+    invalidateCapabilities: _invalidateCaps,
     ...fetchInit
   } = init;
   const headers = new Headers(fetchInit.headers);
@@ -119,11 +122,6 @@ function invalidateAfterMutation(path: string, invalidateCache: ApiFetchInit["in
   }
   if (invalidateCache === false) return;
   invalidateApiCache(path.split("?")[0]);
-}
-
-function mutationInvalidatesCapabilities(path: string): boolean {
-  const pathname = path.split("?")[0];
-  return pathname === "/admin/api/settings" || pathname.startsWith("/admin/api/services");
 }
 
 export async function apiJSON<T>(path: string, init: ApiFetchInit = {}): Promise<T> {
@@ -172,7 +170,7 @@ export async function apiJSON<T>(path: string, init: ApiFetchInit = {}): Promise
       jsonCache.set(key, { data, fetchedAt: Date.now() });
     } else if (!isGet) {
       invalidateAfterMutation(path, init.invalidateCache);
-      if (mutationInvalidatesCapabilities(path)) {
+      if (init.invalidateCapabilities) {
         invalidateCapabilities();
       }
     }

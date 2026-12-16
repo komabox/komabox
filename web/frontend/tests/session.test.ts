@@ -20,6 +20,7 @@ import {
   type UnauthorizedEvent,
 } from "../src/lib/session.ts";
 import { ApiError, apiJSON } from "../src/lib/api.ts";
+import { adminApi } from "../src/lib/transport.ts";
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -181,6 +182,38 @@ test("invalidateCapabilities clears the snapshot and refetches for active consum
   );
 });
 
+test("capabilities invalidation is explicit at the typed transport seam", async () => {
+  resetSessionForTests();
+  let healthzCalls = 0;
+  await withFetch(
+    async (input, init) => {
+      const url = String(input);
+      const method = (init?.method || "GET").toUpperCase();
+      if (url === "/healthz") {
+        healthzCalls++;
+        return jsonResponse(healthzBody());
+      }
+      if (url === "/admin/api/settings" && method === "PUT") {
+        return jsonResponse({ ok: true });
+      }
+      throw new Error(`unexpected fetch ${method} ${url}`);
+    },
+    async () => {
+      await ensureCapabilities();
+      assert.equal(healthzCalls, 1);
+
+      // A generic apiJSON mutation must not know admin route semantics.
+      await apiJSON("/admin/api/settings", { method: "PUT", body: "{}", skipAuthPrompt: true });
+      await ensureCapabilities();
+      assert.equal(healthzCalls, 1);
+
+      await adminApi.updateSettings({ cacheBypass: true }, { skipAuthPrompt: true });
+      await ensureCapabilities();
+      assert.equal(healthzCalls, 2);
+    },
+  );
+});
+
 test("successful settings and services mutations invalidate capabilities", async () => {
   resetSessionForTests();
   let healthzCalls = 0;
@@ -203,10 +236,10 @@ test("successful settings and services mutations invalidate capabilities", async
     async () => {
       await ensureCapabilities();
       assert.equal(healthzCalls, 1);
-      await apiJSON("/admin/api/settings", { method: "PUT", body: "{}" });
+      await adminApi.updateSettings({ cacheBypass: true }, { skipAuthPrompt: true });
       await ensureCapabilities();
       assert.equal(healthzCalls, 2);
-      await apiJSON("/admin/api/services/torbox", { method: "PUT", body: "{}" });
+      await adminApi.updateService("torbox", { enabled: true }, { skipAuthPrompt: true });
       await ensureCapabilities();
       assert.equal(healthzCalls, 3);
     },

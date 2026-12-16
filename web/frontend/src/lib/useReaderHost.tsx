@@ -13,9 +13,12 @@ import { formatReaderTitle, useDocumentTitle } from "./documentTitle";
 import { fmtReleaseChapterLabel } from "./format";
 import {
   buildAdminReadPath,
+  buildReaderNavState,
   buildReadPath,
+  buildSeriesPath,
   orderReleases,
   parseReaderRouteParams,
+  type ReaderNavState,
 } from "./readerHost";
 import {
   findReadingProgressByRelease,
@@ -25,13 +28,6 @@ import {
 import { canGoBackInApp } from "./useBackNavigation";
 import { useWebReaderDownscale, withDownscaleParam } from "./useWebReaderPrefs";
 import type { ReleaseItem } from "../types/api";
-
-export interface ReaderNavState {
-  backTo?: string;
-  browseFrom?: string;
-  chapterLabel?: string;
-  seriesTitle?: string;
-}
 
 /** Host labels already include volume/chapter numbers, so show the name as-is. */
 export const READER_MESSAGES = { chapterLabel: "{name}" };
@@ -499,12 +495,12 @@ export function ReaderHost({
       const path =
         mode === "admin" ? buildAdminReadPath(ref.id, opts) : buildReadPath(ref.id, opts);
       navigate(path, {
-        state: {
-          ...(navState?.backTo ? { backTo: navState.backTo } : {}),
-          ...(navState?.browseFrom ? { browseFrom: navState.browseFrom } : {}),
-          ...(label ? { chapterLabel: label } : {}),
-          ...(seriesTitle ? { seriesTitle } : {}),
-        },
+        state: buildReaderNavState({
+          backTo: navState?.backTo,
+          browseFrom: navState?.browseFrom,
+          chapterLabel: label,
+          seriesTitle,
+        }),
       });
     },
     [
@@ -532,25 +528,12 @@ export function ReaderHost({
       );
       return;
     }
-    if (seriesId) {
-      const qs = uncached ? `?uncached=${encodeURIComponent(uncached)}` : "";
-      navigate(`/admin/series/${encodeURIComponent(seriesId)}${qs}`);
-      return;
-    }
-    navigate("/admin/browse");
-  }, [navigate, navState?.backTo, navState?.browseFrom, seriesId, uncached]);
+    navigate(buildSeriesPath(seriesId, { uncached, category }, mode));
+  }, [navigate, navState?.backTo, navState?.browseFrom, seriesId, uncached, category, mode]);
 
   const bookHref = useMemo(() => {
     if (!seriesId) return undefined;
-    const qs = new URLSearchParams();
-    if (uncached) qs.set("uncached", uncached);
-    if (category) qs.set("category", category);
-    const query = qs.toString();
-    const base =
-      mode === "admin"
-        ? `/admin/series/${encodeURIComponent(seriesId)}`
-        : `/manga/${encodeURIComponent(seriesId)}`;
-    return `${base}${query ? `?${query}` : ""}`;
+    return buildSeriesPath(seriesId, { uncached, category }, mode);
   }, [mode, seriesId, uncached, category]);
 
   const openBookDetails = useCallback(
@@ -599,7 +582,7 @@ export function ReaderHost({
       {...(mode === "public" ? { homeHref: "/", onHome: openHome } : {})}
       bookHref={bookHref}
       onBook={bookHref ? openBookDetails : undefined}
-      onNotify={(message, level) => onNotify(message, level)}
+      onNotify={onNotify}
       onError={(error) => onNotify(error.message, "error")}
     />
   );

@@ -4,6 +4,7 @@ import {
   buildCredentialPayload,
   clearedCredentialPayload,
   hasCredentialDraft,
+  moveServiceInOrder,
 } from "../src/lib/debridEditor.ts";
 import type { DebridServiceView } from "../src/types/api.ts";
 
@@ -42,4 +43,16 @@ test("hasCredentialDraft detects any non-blank field draft", () => {
 
 test("clearedCredentialPayload blanks every configured field key", () => {
   assert.deepEqual(clearedCredentialPayload(service), { apiKey: "", account: "" });
+});
+
+test("moveServiceInOrder moves within a filtered group without disturbing unrelated order", () => {
+  assert.deepEqual(
+    moveServiceInOrder(["torbox", "realdebrid", "premiumize"], "torbox", "premiumize", 1),
+    ["realdebrid", "premiumize", "torbox"],
+  );
+  assert.deepEqual(
+    moveServiceInOrder(["realdebrid", "premiumize", "torbox"], "torbox", "premiumize", -1),
+    ["realdebrid", "torbox", "premiumize"],
+  );
+  assert.equal(moveServiceInOrder(["torbox"], "missing", "torbox", 1), null);
 });

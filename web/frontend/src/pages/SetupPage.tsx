@@ -11,15 +11,13 @@ import {
   Cloud,
   Filter,
   Globe,
-  Loader2,
-  Save,
   Sparkles,
 } from "lucide-react";
 import { ClientRepoCard } from "../components/ClientRepoCard";
-import { DebridCredentialFields } from "../components/DebridCredentialFields";
 import { IndexerUrlField } from "../components/IndexerUrlField";
 import { ServerUrlRow } from "../components/ServerUrlRow";
 import { DeleteUncachedProbeToggle } from "../components/DeleteUncachedProbeToggle";
+import { DebridServiceForm } from "../components/DebridServiceForm";
 import { OnDemandHideWarning } from "../components/OnDemandHideWarning";
 import {
   UntestedProviderBadge,
@@ -81,7 +79,6 @@ export function SetupPage() {
     verifyService,
     saveCredentials,
     toggleEnabled,
-    hasCredentialDraft,
   } = useDebridServiceEditor({ notify, confirm, refreshOverview });
 
   const loadInitialData = useCallback(async () => {
@@ -158,58 +155,27 @@ export function SetupPage() {
         </div>
 
         {expanded && (
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
+          <DebridServiceForm
+            service={svc}
+            draft={draft}
+            visibleSecrets={visibleSecrets}
+            testResult={serviceTests[svc.id]}
+            busy={busy}
+            testing={testingServiceId === svc.id}
+            saveDisabled={busy}
+            saveLabel="Save & Enable"
+            savingLabel="Saving..."
+            className="space-y-3 border-t border-neutral-800/80 p-3.5"
+            onSubmit={() =>
               void saveCredentials(svc, {
                 collapse: true,
                 successMessage: `${svc.name} saved & enabled`,
-              });
-            }}
-            className="space-y-3 border-t border-neutral-800/80 p-3.5"
-          >
-            <DebridCredentialFields
-              service={svc}
-              draft={draft}
-              visibleSecrets={visibleSecrets}
-              testResult={serviceTests[svc.id]}
-              onFieldChange={(fieldKey, value) => setFieldDraft(svc.id, fieldKey, value)}
-              onToggleSecret={(fieldKey) => toggleSecret(svc.id, fieldKey)}
-            />
-
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-              <span />
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  disabled={
-                    testingServiceId === svc.id ||
-                    busy ||
-                    (!svc.configured && !hasCredentialDraft(svc, draft))
-                  }
-                  onClick={() => void verifyService(svc)}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-700 bg-neutral-800 px-3 py-1.5 text-xs font-medium text-neutral-200 hover:border-neutral-500 disabled:opacity-50"
-                >
-                  {testingServiceId === svc.id ? (
-                    <>
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      Checking...
-                    </>
-                  ) : (
-                    "Verify"
-                  )}
-                </button>
-                <button
-                  type="submit"
-                  disabled={busy}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-brand-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-brand-500 disabled:opacity-60"
-                >
-                  <Save className="h-3.5 w-3.5" />
-                  {busy ? "Saving..." : "Save & Enable"}
-                </button>
-              </div>
-            </div>
-          </form>
+              })
+            }
+            onVerify={() => void verifyService(svc)}
+            onFieldChange={(fieldKey, value) => setFieldDraft(svc.id, fieldKey, value)}
+            onToggleSecret={(fieldKey) => toggleSecret(svc.id, fieldKey)}
+          />
         )}
       </div>
     );

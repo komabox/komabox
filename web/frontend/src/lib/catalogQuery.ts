@@ -4,9 +4,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { DEFAULT_PAGE_CACHE_TTL_MS, peekCachedJSON } from "./api.ts";
 import { buildCatalogEndpoint, clientApi, type TransportOptions } from "./transport.ts";
-export { buildCatalogEndpoint };
 import type { BrowseResult } from "../types/api";
-import { sortLabel } from "./catalogLabels.ts";
 
 export interface CatalogQueryValues {
   q: string;
@@ -27,10 +25,6 @@ export function parseCatalogQuery(searchParams: URLSearchParams): CatalogQueryVa
   };
 }
 
-
-export function catalogDefaultSortLabel(raw?: string): string {
-  return sortLabel(raw);
-}
 
 export interface CatalogResultOptions {
   accessTokenOnly?: boolean;

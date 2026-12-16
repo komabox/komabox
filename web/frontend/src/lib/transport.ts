@@ -145,19 +145,6 @@ export function buildLogsEndpoint(
   return `/admin/api/logs${suffix}${query ? `?${query}` : ""}`;
 }
 
-export const apiPaths = {
-  catalog: buildCatalogEndpoint,
-  series: buildSeriesDetailEndpoint,
-  releases: buildSeriesReleasesEndpoint,
-  releaseSeries: buildReleaseSeriesEndpoint,
-  indexerSearch: buildIndexerSearchEndpoint,
-  downloads: buildDownloadsEndpoint,
-  library: buildLibraryEndpoint,
-  logs: (params: URLSearchParams) => buildLogsEndpoint(params),
-  logsStream: (params: URLSearchParams) => buildLogsEndpoint(params, "/stream"),
-  logsExport: (params: URLSearchParams) => buildLogsEndpoint(params, "/export"),
-};
-
 const INVALIDATE = {
   settings: ["/admin/api/settings", "/admin/api/overview"],
   services: ["/admin/api/services", "/admin/api/settings", "/admin/api/overview"],
@@ -272,6 +259,7 @@ export const adminApi = {
       method: "PUT",
       body: patch,
       invalidate: INVALIDATE.settings,
+      invalidateCapabilities: true,
     });
   },
   listServices(options: TransportOptions = {}) {
@@ -283,6 +271,7 @@ export const adminApi = {
       method: "PUT",
       body,
       invalidate: INVALIDATE.services,
+      invalidateCapabilities: true,
     });
   },
   testService(id: string, credentials: Record<string, string> = {}, options: TransportOptions = {}) {
@@ -300,6 +289,7 @@ export const adminApi = {
       method: "PUT",
       body: { order },
       invalidate: INVALIDATE.services,
+      invalidateCapabilities: true,
     });
   },
   listDownloads(params: { refresh?: boolean } = {}, options: TransportOptions = {}) {

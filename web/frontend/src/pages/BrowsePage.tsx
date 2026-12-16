@@ -6,8 +6,8 @@ import { Link, useLocation, useNavigate, useSearchParams } from "react-router-do
 import { ChevronLeft, ChevronRight, Search, Terminal } from "lucide-react";
 import { useApp } from "../context/AppContext";
 import { SeriesCard } from "../components/SeriesCard";
-import { catalogDefaultSortLabel, useCatalogQuery } from "../lib/catalogQuery";
-import { CATEGORY_OPTIONS, DEFAULT_OPTION_LABEL, SORT_OPTIONS } from "../lib/catalogLabels";
+import { useCatalogQuery } from "../lib/catalogQuery";
+import { CATEGORY_OPTIONS, DEFAULT_OPTION_LABEL, SORT_OPTIONS, sortLabel } from "../lib/catalogLabels";
 import { useDocumentTitle } from "../lib/documentTitle";
 import { ANILIST_LOGO_URL, fmtCatalogSource, fmtCategory, fmtDate } from "../lib/format";
 
@@ -45,7 +45,7 @@ export function BrowsePage() {
   const defaultCategoryLabel = capabilities?.defaultCategory
     ? fmtCategory(capabilities.defaultCategory)
     : "";
-  const defaultSortLabel = catalogDefaultSortLabel(capabilities?.defaultSort);
+  const defaultSortLabel = sortLabel(capabilities?.defaultSort);
 
   const explorerLink = `/admin/explorer?${new URLSearchParams({
     endpoint: q.trim() ? "search" : "browse",

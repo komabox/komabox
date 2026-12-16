@@ -7,13 +7,11 @@ import {
   ArrowUp,
   ChevronDown,
   Cloud,
-  Loader2,
-  Save,
   Settings2,
   Trash2,
 } from "lucide-react";
-import { DebridCredentialFields } from "../components/DebridCredentialFields";
 import { DeleteUncachedProbeToggle } from "../components/DeleteUncachedProbeToggle";
+import { DebridServiceForm } from "../components/DebridServiceForm";
 import { OnDemandHideWarning } from "../components/OnDemandHideWarning";
 import {
   UntestedProviderBadge,
@@ -245,31 +243,34 @@ export function ServicesPage() {
 
         {/* Expandable Configuration Drawer */}
         {expanded && (
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
+          <DebridServiceForm
+            service={service}
+            draft={serviceDraft}
+            visibleSecrets={visibleSecrets}
+            testResult={testResults[service.id]}
+            busy={isBusy}
+            testing={testingId === service.id}
+            saveDisabled={isBusy || !hasDraftValue}
+            saveLabel="Save Credentials"
+            savingLabel="Saving..."
+            className="space-y-4 border-t border-neutral-800 bg-neutral-950/50 p-4"
+            onSubmit={() =>
               void saveCredentials(service, {
                 successMessage: `${service.name} credentials saved & enabled`,
-              });
-            }}
-            className="space-y-4 border-t border-neutral-800 bg-neutral-950/50 p-4"
-          >
-            <DebridCredentialFields
-              service={service}
-              draft={serviceDraft}
-              visibleSecrets={visibleSecrets}
-              testResult={testResults[service.id]}
-              onFieldChange={(fieldKey, value) => setFieldDraft(service.id, fieldKey, value)}
-              onToggleSecret={(fieldKey) => toggleSecret(service.id, fieldKey)}
-            />
-
-            <p className="text-[11px] text-neutral-500">
-              Stored in SQLite runtime settings and hot-reloaded immediately without restarting Komabox.
-            </p>
-
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                {service.configured && (
+              })
+            }
+            onVerify={() => void verifyService(service)}
+            onFieldChange={(fieldKey, value) => setFieldDraft(service.id, fieldKey, value)}
+            onToggleSecret={(fieldKey) => toggleSecret(service.id, fieldKey)}
+            notice={
+              <p className="text-[11px] text-neutral-500">
+                Stored in SQLite runtime settings and hot-reloaded immediately without restarting
+                Komabox.
+              </p>
+            }
+            leadingActions={
+              service.configured ? (
+                <div>
                   <button
                     type="button"
                     disabled={isBusy}
@@ -279,49 +280,24 @@ export function ServicesPage() {
                     <Trash2 className="h-3.5 w-3.5" />
                     Remove Credentials
                   </button>
-                )}
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  disabled={
-                    testingId === service.id ||
-                    isBusy ||
-                    (!service.configured && !hasDraftValue)
-                  }
-                  onClick={() => void verifyService(service)}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-700 bg-neutral-800 px-3 py-1.5 text-xs font-medium text-neutral-200 hover:border-neutral-500 disabled:opacity-50"
-                >
-                  {testingId === service.id ? (
-                    <>
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      Checking...
-                    </>
-                  ) : (
-                    "Verify"
-                  )}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setExpandedId(null);
-                    clearDraft(service.id);
-                  }}
-                  className="rounded-lg border border-neutral-700 bg-neutral-800 px-3 py-1.5 text-xs text-neutral-200 hover:border-neutral-500"
-                >
-                  Close
-                </button>
-                <button
-                  type="submit"
-                  disabled={isBusy || !hasDraftValue}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-brand-600 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-brand-500 disabled:opacity-50"
-                >
-                  <Save className="h-3.5 w-3.5" />
-                  {isBusy ? "Saving..." : "Save Credentials"}
-                </button>
-              </div>
-            </div>
-          </form>
+                </div>
+              ) : (
+                <span />
+              )
+            }
+            trailingActions={
+              <button
+                type="button"
+                onClick={() => {
+                  setExpandedId(null);
+                  clearDraft(service.id);
+                }}
+                className="rounded-lg border border-neutral-700 bg-neutral-800 px-3 py-1.5 text-xs text-neutral-200 hover:border-neutral-500"
+              >
+                Close
+              </button>
+            }
+          />
         )}
       </div>
     );

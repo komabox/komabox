@@ -35,3 +35,19 @@ export function clearedCredentialPayload(
   }
   return cleared;
 }
+
+/** Move movedId before/after targetId while preserving the relative order of all other IDs. */
+export function moveServiceInOrder(
+  order: readonly string[],
+  movedId: string,
+  targetId: string,
+  delta: -1 | 1,
+): string[] | null {
+  if (!order.includes(movedId) || !order.includes(targetId)) return null;
+  const next = [...order];
+  const from = next.indexOf(movedId);
+  next.splice(from, 1);
+  const targetIndex = next.indexOf(targetId);
+  next.splice(delta < 0 ? targetIndex : targetIndex + 1, 0, movedId);
+  return next;
+}

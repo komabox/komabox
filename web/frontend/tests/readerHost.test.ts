@@ -2,7 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   buildAdminReadPath,
+  buildReaderNavState,
   buildReadPath,
+  buildSeriesPath,
   orderReleases,
   parseReaderRouteParams,
 } from "../src/lib/readerHost.ts";
@@ -46,6 +48,39 @@ test("buildReadPath and buildAdminReadPath share query encoding", () => {
   );
   assert.equal(buildReadPath("tok"), "/read/tok");
   assert.equal(buildReadPath("tok", { page: 0 }), "/read/tok");
+});
+
+test("buildSeriesPath and buildReaderNavState share reader link semantics", () => {
+  assert.equal(
+    buildSeriesPath("al:777", { uncached: "p2p", category: "3_1" }, "admin"),
+    "/admin/series/al%3A777?uncached=p2p&category=3_1",
+  );
+  assert.equal(
+    buildSeriesPath("al:777", { uncached: "p2p", category: "3_1" }, "public"),
+    "/manga/al%3A777?uncached=p2p&category=3_1",
+  );
+  assert.equal(buildSeriesPath("", {}, "admin"), "/admin/browse");
+  assert.equal(buildSeriesPath("", {}, "public"), "/browse");
+  assert.deepEqual(
+    buildReaderNavState({
+      backTo: "/admin/series/al%3A777",
+      chapterLabel: " ",
+      seriesTitle: "",
+    }),
+    { backTo: "/admin/series/al%3A777" },
+  );
+  assert.deepEqual(
+    buildReaderNavState({
+      browseFrom: "/admin/browse",
+      chapterLabel: "Ch. 1",
+      seriesTitle: "Sample Series",
+    }),
+    {
+      browseFrom: "/admin/browse",
+      chapterLabel: "Ch. 1",
+      seriesTitle: "Sample Series",
+    },
+  );
 });
 
 test("parseReaderRouteParams parses route state with safe page fallback", () => {

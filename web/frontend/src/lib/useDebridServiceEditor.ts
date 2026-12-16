@@ -6,6 +6,7 @@ import {
   buildCredentialPayload,
   clearedCredentialPayload,
   hasCredentialDraft,
+  moveServiceInOrder,
 } from "./debridEditor.ts";
 import { adminApi } from "./transport.ts";
 import type { DebridServiceView, ServiceTestResult } from "../types/api";
@@ -226,11 +227,13 @@ export function useDebridServiceEditor({
       if (targetIdx < 0 || targetIdx >= group.length) return;
       const movedId = group[groupIdx].id;
       const targetId = group[targetIdx].id;
-      const nextOrder = services.map((s) => s.id);
-      const a = nextOrder.indexOf(movedId);
-      const b = nextOrder.indexOf(targetId);
-      if (a < 0 || b < 0) return;
-      [nextOrder[a], nextOrder[b]] = [nextOrder[b], nextOrder[a]];
+      const nextOrder = moveServiceInOrder(
+        services.map((service) => service.id),
+        movedId,
+        targetId,
+        delta,
+      );
+      if (!nextOrder) return;
       setBusyId(movedId);
       try {
         const res = await adminApi.reorderServices(nextOrder);

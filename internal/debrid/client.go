@@ -30,23 +30,6 @@ const (
 // ErrNotCached is returned when a torrent is not cached on a provider and uncached queuing is disabled.
 var ErrNotCached = errors.New("torrent not cached on debrid provider")
 
-type keepUncachedProbeCtxKey struct{}
-
-// WithKeepUncachedProbe returns a context instructing on-demand probe providers to leave
-// uncached torrents queued on the provider instead of immediately deleting them during a probe.
-func WithKeepUncachedProbe(ctx context.Context) context.Context {
-	return context.WithValue(ctx, keepUncachedProbeCtxKey{}, true)
-}
-
-// KeepUncachedProbeFromContext reports whether on-demand probes should keep uncached torrents queued.
-func KeepUncachedProbeFromContext(ctx context.Context) bool {
-	if ctx == nil {
-		return false
-	}
-	v, _ := ctx.Value(keepUncachedProbeCtxKey{}).(bool)
-	return v
-}
-
 // CachedFile describes a file inside a Debrid-cached torrent.
 type CachedFile struct {
 	ID   string `json:"id"`
@@ -117,11 +100,12 @@ type torrentDeleter interface {
 // Manager coordinates one or more priority-ordered DebridClients with provider-scoped SQLite caching
 // and satisfies catalog.DebridChecker.
 type Manager struct {
-	mu      sync.RWMutex
-	clients []DebridClient
-	store   *store.Store
-	nowFn   func() time.Time
-	utCache userTorrentsCache
+	mu           sync.RWMutex
+	clients      []DebridClient
+	store        *store.Store
+	nowFn        func() time.Time
+	utCache      userTorrentsCache
+	resolveCache resolveCache
 }
 
 // NewManager wraps a single DebridClient with SQLite debrid_cache persistence.
@@ -164,6 +148,7 @@ func (m *Manager) SetClients(clients []DebridClient) {
 	m.clients = filtered
 	m.mu.Unlock()
 	m.invalidateUserTorrentsCache()
+	m.resolveCache.clear()
 }
 
 func (m *Manager) invalidateUserTorrentsCache() {
@@ -406,13 +391,16 @@ func (m *Manager) saveProbeCache(ctx context.Context, providerKey, normHash stri
 // ResolveOrQueueFile resolves a direct CDN URL from the highest-priority provider that has the torrent cached,
 // or queues an uncached torrent on the highest-priority provider if allowUncached is true.
 func (m *Manager) ResolveOrQueueFile(ctx context.Context, magnet, infoHash, filePath string, allowUncached bool) (ResolveResult, error) {
+	return m.resolveOrQueueFile(ctx, magnet, infoHash, filePath, allowUncached, false)
+}
+
+func (m *Manager) resolveOrQueueFile(ctx context.Context, magnet, infoHash, filePath string, allowUncached, keepProbe bool) (ResolveResult, error) {
 	clients := m.enabledClients()
 	if len(clients) == 0 {
 		return ResolveResult{}, nil
 	}
 
 	normHash := strings.ToLower(strings.TrimSpace(infoHash))
-	keepProbe := KeepUncachedProbeFromContext(ctx)
 	var lastErr error
 	var queuedProbeRes *ResolveResult
 

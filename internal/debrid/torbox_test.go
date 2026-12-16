@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -219,14 +220,24 @@ func TestMultiProviderPriorityAndScopedCache(t *testing.T) {
 }
 
 func TestListUserTorrentsCacheAndStaleWhileRevalidate(t *testing.T) {
+	var nowMu sync.Mutex
 	now := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+	advance := func(d time.Duration) {
+		nowMu.Lock()
+		now = now.Add(d)
+		nowMu.Unlock()
+	}
 	client := &stubDebridClient{
 		name:     "ProviderA",
 		enabled:  true,
 		torrents: []UserTorrent{{ID: "1", Hash: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", Name: "Sample Vol. 1", Ready: true, Progress: 1}},
 	}
 	mgr := NewManager(client, nil)
-	mgr.nowFn = func() time.Time { return now }
+	mgr.nowFn = func() time.Time {
+		nowMu.Lock()
+		defer nowMu.Unlock()
+		return now
+	}
 
 	// 1. Cold call hits provider.
 	items, err := mgr.ListUserTorrents(context.Background())
@@ -235,7 +246,7 @@ func TestListUserTorrentsCacheAndStaleWhileRevalidate(t *testing.T) {
 	}
 
 	// 2. When all torrents are ready (idle), cache stays fresh for userTorrentsIdleFreshTTL (30s).
-	now = now.Add(userTorrentsIdleFreshTTL - time.Second)
+	advance(userTorrentsIdleFreshTTL - time.Second)
 	items, err = mgr.ListUserTorrents(context.Background())
 	if err != nil || len(items) != 1 || client.listCalls.Load() != 1 {
 		t.Fatalf("expected idle cache hit, got calls=%d len=%d err=%v", client.listCalls.Load(), len(items), err)
@@ -243,7 +254,7 @@ func TestListUserTorrentsCacheAndStaleWhileRevalidate(t *testing.T) {
 
 	// 3. Past idle fresh TTL (within stale window), returns cached result immediately and refreshes in background.
 	client.torrents = []UserTorrent{{ID: "2", Hash: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", Name: "Sample Vol. 2", Ready: false, Progress: 0.4}}
-	now = now.Add(2 * time.Second)
+	advance(2 * time.Second)
 	items, err = mgr.ListUserTorrents(context.Background())
 	if err != nil || len(items) != 1 {
 		t.Fatalf("expected stale cache return, got len=%d err=%v", len(items), err)
@@ -257,12 +268,12 @@ func TestListUserTorrentsCacheAndStaleWhileRevalidate(t *testing.T) {
 	}
 
 	// 4. Now that an active (!Ready) torrent is cached, fresh TTL drops to userTorrentsActiveFreshTTL (5s).
-	now = now.Add(userTorrentsActiveFreshTTL - time.Second)
+	advance(userTorrentsActiveFreshTTL - time.Second)
 	items, err = mgr.ListUserTorrents(context.Background())
 	if err != nil || len(items) != 1 || items[0].ID != "2" || client.listCalls.Load() != 2 {
 		t.Fatalf("expected active cache hit, got calls=%d items=%+v err=%v", client.listCalls.Load(), items, err)
 	}
-	now = now.Add(2 * time.Second)
+	advance(2 * time.Second)
 	if _, err := mgr.ListUserTorrents(context.Background()); err != nil {
 		t.Fatalf("ListUserTorrents failed: %v", err)
 	}

@@ -35,7 +35,13 @@ func (s *Server) buildLibraryEntries(ctx context.Context) ([]catalog.LibraryEntr
 		return nil, err
 	}
 	statusByHash := map[string]p2p.TransferStatus{}
-	if s.p2p != nil {
+	if s.transfers != nil {
+		if statuses, err := s.transfers.ListStatus(ctx); err == nil {
+			for _, st := range statuses {
+				statusByHash[strings.ToLower(strings.TrimSpace(st.InfoHash))] = st
+			}
+		}
+	} else if s.p2p != nil {
 		if statuses, err := s.p2p.ListStatus(ctx); err == nil {
 			for _, st := range statuses {
 				statusByHash[strings.ToLower(strings.TrimSpace(st.InfoHash))] = st

@@ -26,6 +26,7 @@ import (
 	"github.com/komabox/komabox/internal/p2p"
 	"github.com/komabox/komabox/internal/store"
 	"github.com/komabox/komabox/internal/stream"
+	"github.com/komabox/komabox/internal/transfer"
 	"github.com/komabox/komabox/internal/version"
 )
 
@@ -49,6 +50,7 @@ type Dependencies struct {
 	Metadata   metadata.MetadataEnricher
 	Debrid     *debrid.Manager
 	P2P        *p2p.Manager
+	Transfers  *transfer.Manager
 	Logs       *logging.Manager
 	HTTPClient *http.Client
 	WebHandler http.Handler
@@ -65,6 +67,7 @@ type Server struct {
 	metadata  metadata.MetadataEnricher
 	debrid    *debrid.Manager
 	p2p       *p2p.Manager
+	transfers *transfer.Manager
 	logs      *logging.Manager
 	http      *http.Client
 	startedAt time.Time
@@ -94,6 +97,7 @@ func NewRouterWithDeps(deps Dependencies) http.Handler {
 		metadata:  deps.Metadata,
 		debrid:    deps.Debrid,
 		p2p:       deps.P2P,
+		transfers: deps.Transfers,
 		logs:      deps.Logs,
 		http:      deps.HTTPClient,
 		startedAt: time.Now().UTC(),

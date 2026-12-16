@@ -23,6 +23,7 @@ import (
 	"github.com/komabox/komabox/internal/p2p"
 	"github.com/komabox/komabox/internal/store"
 	"github.com/komabox/komabox/internal/stream"
+	"github.com/komabox/komabox/internal/transfer"
 	"github.com/komabox/komabox/internal/version"
 	"github.com/komabox/komabox/web"
 )
@@ -142,11 +143,21 @@ func main() {
 	}
 	go p2pMgr.RunMaintenance(ctx)
 
+	transferMgr := transfer.NewManager(cfg, st, debridMgr, p2pMgr, nyaaClient, httpClient)
+	defer func() {
+		if err := transferMgr.Close(); err != nil {
+			logger.Error("failed to close transfer manager", "err", err)
+		}
+	}()
+
 	catalogSvc := catalog.NewService(st, nyaaClient, anilistClient)
 	catalogSvc.SetDebridChecker(debridMgr)
-	catalogSvc.SetLocalChecker(p2pMgr)
+	catalogSvc.SetLocalChecker(transferMgr)
 
 	streamEng := stream.NewEngine(cfg, st, debridMgr, p2pMgr, httpClient)
+	streamEng.SetBeforeP2P(func(hash string) {
+		transferMgr.StopDebridJob(hash)
+	})
 	defer streamEng.Close()
 
 	handler := api.NewRouterWithDeps(api.Dependencies{
@@ -158,6 +169,7 @@ func main() {
 		Metadata:   anilistClient,
 		Debrid:     debridMgr,
 		P2P:        p2pMgr,
+		Transfers:  transferMgr,
 		Logs:       logMgr,
 		HTTPClient: httpClient,
 		WebHandler: web.Handler(),

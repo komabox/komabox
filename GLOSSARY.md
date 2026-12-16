@@ -1,0 +1,23 @@
+# Komabox Domain Glossary
+
+Shared domain terms used across Komabox's backend modules, web admin/reader UI, client extensions, and architectural reviews.
+
+## Core Content & Catalog
+
+- **Torrent**: A BitTorrent release identified by a 40-character lowercase hex `infoHash` (typically indexed from Nyaa or adopted from local disk), containing one or more files.
+- **Release**: A readable unit within a Torrent — either a single archive file (`.cbz`, `.zip`, `.cbr`, `.rar`, identified by `file:<index>`) or a directory of loose images (`dir:<path>`), addressed externally via a signed/encoded `releaseToken`.
+- **Series**: A logical manga work grouping one or more Torrents, identified either by canonical AniList metadata (`al:<id>`) or a normalized Nyaa slug fallback (`nyaa:<slug>`).
+- **Library**: The set of local (completed or adopted) Torrents managed in `TorrentDir`, organized by Series with optional category, display-title, cover, per-torrent match, and release-number overrides.
+- **Title Mapping**: A series-level mapping (`title_mappings`) linking a normalized series title key to an AniList ID, optional fallback display title (for unmatched series), custom cover URL, and `manual_override` lock.
+- **Torrent Match**: A per-torrent override (`torrent_mappings`) binding a single `infoHash` to a specific AniList ID (or `0` for explicitly unmatched), taking precedence over Title Mapping and automatic matching.
+
+## Transfers, Streaming & Storage
+
+- **Uncached Policy**: The server-wide rule governing Torrents not currently cached on a Debrid Provider (`p2p`, `debrid`, or `hide`), clamped to `debrid` when P2P is disabled.
+- **Debrid Provider**: An external cloud-caching service (`TorBox`, `Real-Debrid`, `AllDebrid`, `Premiumize`, `Debrid-Link`) accessed through the `DebridClient` adapter seam.
+- **Debrid Resolution**: The policy-aware, coalesced lookup and optional queuing of a Torrent file on configured Debrid Providers (handling cache checks, probe-on-play providers, uncached probe retention, and download-history recording).
+- **Transfer**: A managed local download lifecycle for a Torrent into `TorrentDir`, coordinated by `internal/transfer` under the active Uncached Policy using either a Debrid-to-local HTTPS writer or the P2P Swarm — with strict per-`infoHash` single-writer mutual exclusion.
+- **P2P Swarm**: The embedded `anacrolix/torrent` BitTorrent engine (`internal/p2p`) responsible for peer networking, selective per-file piece priorities, piece-prioritized streaming (`reader_at`), and seeding limits.
+- **Local Torrent Storage**: The on-disk inventory and filesystem invariant owner (`internal/storage`) for `TorrentDir` — handling path confinement, `.part` file promotion, completion verification, explicit adoption (`Scan`), startup pruning (`PruneMissing`), integrity analysis/cleanup, pin-based retention, and real-disk LRU eviction.
+- **Debrid RAR Cache**: The bounded internal disk cache (`DataDir/debrid`) owned by `internal/stream` for full `.cbr`/`.rar` archives fetched from Debrid Providers (which cannot be streamed over HTTP Range requests), including background download progress, LRU eviction, and manual purge.
+- **Reader Host**: The frontend integration layer (`web/frontend`) that translates Komabox `/api/v1` releases and routes for the external `komabox-reader` package.

@@ -25,6 +25,7 @@ import (
 	"github.com/komabox/komabox/internal/p2p"
 	"github.com/komabox/komabox/internal/store"
 	"github.com/komabox/komabox/internal/stream"
+	"github.com/komabox/komabox/internal/transfer"
 	"github.com/komabox/komabox/web"
 )
 
@@ -472,6 +473,8 @@ func TestAdminAPIRepoHostAndWebUI(t *testing.T) {
 	eng := stream.NewEngine(cfg, st, debMgr, p2pMgr, nil)
 	defer eng.Close()
 
+	transferMgr := transfer.NewManager(cfg, st, debMgr, p2pMgr, nyaaClient, nil)
+	defer transferMgr.Close()
 	router := withTestAdmin(NewRouterWithDeps(Dependencies{
 		Config:     cfg,
 		Store:      st,
@@ -481,6 +484,7 @@ func TestAdminAPIRepoHostAndWebUI(t *testing.T) {
 		Metadata:   stubEnricher{},
 		Debrid:     debMgr,
 		P2P:        p2pMgr,
+		Transfers:  transferMgr,
 		WebHandler: web.Handler(),
 	}))
 
@@ -2055,13 +2059,17 @@ func TestP2PDisabledBlocksUncachedFallbackAndAdminDownload(t *testing.T) {
 	eng := stream.NewEngine(cfg, st, debrid.NewManager(nil, st), p2pMgr, nil)
 	defer eng.Close()
 
+	debDisabled := debrid.NewManager(nil, st)
+	transferDisabled := transfer.NewManager(cfg, st, debDisabled, p2pMgr, nil, nil)
+	defer transferDisabled.Close()
 	router := withTestAdmin(NewRouterWithDeps(Dependencies{
-		Config:  cfg,
-		Store:   st,
-		Catalog: catalog.NewService(st, nyaa.NewClient("https://mirror.example.test", "test/1", nil), nil),
-		Stream:  eng,
-		Debrid:  debrid.NewManager(nil, st),
-		P2P:     p2pMgr,
+		Config:    cfg,
+		Store:     st,
+		Catalog:   catalog.NewService(st, nyaa.NewClient("https://mirror.example.test", "test/1", nil), nil),
+		Stream:    eng,
+		Debrid:    debDisabled,
+		P2P:       p2pMgr,
+		Transfers: transferDisabled,
 	}))
 
 	// Settings and overview report p2pDisabled=true and clamp defaultUncachedPolicy away from "p2p" to "debrid".

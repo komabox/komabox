@@ -33,11 +33,10 @@ import (
 var logger = logging.Module("stream")
 
 const (
-	defaultGraceWindow          = 6 * time.Second
-	defaultDebridResolveTimeout = 20 * time.Second
-	placeholderPageCount        = 100
-	rarDownloadRetryDelay       = 30 * time.Second
-	rarProgressMinInterval      = 500 * time.Millisecond
+	defaultGraceWindow     = 6 * time.Second
+	placeholderPageCount   = 100
+	rarDownloadRetryDelay  = 30 * time.Second
+	rarProgressMinInterval = 500 * time.Millisecond
 )
 
 // PageInfo describes one streamable page in a release.
@@ -74,7 +73,7 @@ type Engine struct {
 	graceWindow      time.Duration
 	debridTimeout    time.Duration
 	debridResolveTTL time.Duration
-	debridResolves   debridResolveCache
+	beforeP2P        func(infoHash string)
 	nonceSeq         atomic.Uint64
 
 	downloadsMu  sync.Mutex
@@ -112,6 +111,23 @@ func (e *Engine) UpdateConfig(cfg config.Config) {
 	e.mu.Unlock()
 }
 
+// SetBeforeP2P registers a hook invoked before starting a P2P stream fallback for an infoHash,
+// ensuring single-writer exclusivity against any active Debrid-to-local download.
+func (e *Engine) SetBeforeP2P(fn func(infoHash string)) {
+	e.mu.Lock()
+	e.beforeP2P = fn
+	e.mu.Unlock()
+}
+
+func (e *Engine) runBeforeP2P(infoHash string) {
+	e.mu.RLock()
+	fn := e.beforeP2P
+	e.mu.RUnlock()
+	if fn != nil {
+		fn(infoHash)
+	}
+}
+
 func (e *Engine) getConfig() config.Config {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
@@ -143,8 +159,8 @@ func NewEngine(
 			Jar:           httpClient.Jar,
 		},
 		graceWindow:      defaultGraceWindow,
-		debridTimeout:    defaultDebridResolveTimeout,
-		debridResolveTTL: defaultDebridResolveCacheTTL,
+		debridTimeout:    debrid.DefaultResolveTimeout,
+		debridResolveTTL: debrid.DefaultResolveCacheTTL,
 	}
 }
 
@@ -368,35 +384,19 @@ func (e *Engine) resolveArchive(ctx context.Context, releaseToken, uncachedOverr
 	// 2. Try Debrid if configured (skip redundant check on P2P placeholder status refreshes).
 	skipDebrid := hasNonce && quickP2PProbe && p2pRec != nil && policy == config.UncachedPolicyP2P
 	if !skipDebrid && e.debrid != nil && e.debrid.Enabled() {
-		key := debridResolveKey{
-			infoHash:      payload.InfoHash,
-			filePath:      filePath,
-			allowUncached: policy == config.UncachedPolicyDebrid,
-			keepProbe:     policy == config.UncachedPolicyP2P && !cfg.DeleteUncachedProbe,
-		}
-		outcome := e.debridResolves.resolve(ctx, key, e.debridResolveTTL, func(resolveCtx context.Context) debridResolveOutcome {
-			debridCtx, cancel := context.WithTimeout(resolveCtx, e.debridTimeout)
-			defer cancel()
-			cachedMap, checkErr := e.debrid.CheckCached(debridCtx, []string{payload.InfoHash})
-			isCached := checkErr == nil && cachedMap[payload.InfoHash]
-			if !(isCached || e.debrid.HasProbeProvider() || policy == config.UncachedPolicyDebrid) {
-				return debridResolveOutcome{}
-			}
-			probeCtx := debridCtx
-			if key.keepProbe {
-				probeCtx = debrid.WithKeepUncachedProbe(debridCtx)
-			}
-			res, resErr := e.debrid.ResolveOrQueueFile(probeCtx, magnet, payload.InfoHash, filePath, key.allowUncached)
-			providerName := res.Provider
-			if providerName == "" {
-				providerName = e.debrid.ProviderName()
-			}
-			return debridResolveOutcome{res: res, provider: providerName, attempted: true, err: resErr}
+		outcome := e.debrid.Resolve(ctx, debrid.ResolveRequest{
+			Magnet:              magnet,
+			InfoHash:            payload.InfoHash,
+			FilePath:            filePath,
+			Policy:              policy,
+			DeleteUncachedProbe: cfg.DeleteUncachedProbe,
+			Timeout:             e.debridTimeout,
+			CoalesceTTL:         e.debridResolveTTL,
 		})
-		if outcome.attempted {
-			res := outcome.res
-			resErr := outcome.err
-			providerName := outcome.provider
+		if outcome.Attempted {
+			res := outcome.Result
+			resErr := outcome.Err
+			providerName := outcome.Provider
 			if resErr != nil {
 				if errors.Is(resErr, debrid.ErrNotCached) {
 					logger.DebugContext(ctx, "release not cached on debrid providers", "title", displayTitle, "infoHash", payload.InfoHash, "policy", policy)
@@ -408,9 +408,6 @@ func (e *Engine) resolveArchive(ctx context.Context, releaseToken, uncachedOverr
 				}
 			}
 			if resErr == nil {
-				if e.store != nil {
-					_ = e.store.RecordDebridDownload(ctx, payload.InfoHash, time.Now().UTC())
-				}
 				if !res.Ready {
 					if policy == config.UncachedPolicyP2P {
 						logger.InfoContext(ctx, "probe kept uncached torrent queued on debrid, falling back to p2p", "title", displayTitle, "provider", providerName, "infoHash", payload.InfoHash, "state", res.State, "progress", res.Progress)
@@ -487,6 +484,7 @@ func (e *Engine) resolveArchive(ctx context.Context, releaseToken, uncachedOverr
 	if e.p2p == nil {
 		return resolvedArchive{}, errors.New("p2p engine is not available")
 	}
+	e.runBeforeP2P(payload.InfoHash)
 	var (
 		arc       archive.PageArchive
 		p2pStatus p2p.TransferStatus

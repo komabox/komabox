@@ -7,7 +7,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -25,6 +24,7 @@ import (
 	"github.com/komabox/komabox/internal/nyaa"
 	"github.com/komabox/komabox/internal/p2p"
 	"github.com/komabox/komabox/internal/store"
+	"github.com/komabox/komabox/internal/transfer"
 )
 
 type downloadView struct {
@@ -115,18 +115,18 @@ func (s *Server) handleAdminDownloads(w http.ResponseWriter, r *http.Request) {
 		debErr      string
 	)
 
-	if s.p2p != nil {
+	if s.transfers != nil {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			statuses, err := s.p2p.ListStatus(ctx)
+			statuses, err := s.transfers.ListStatus(ctx)
 			if err != nil {
 				p2pErr = err
 				return
 			}
 			views := make([]downloadView, 0, len(statuses))
 			for _, st := range statuses {
-				files := s.p2p.ListTorrentFiles(ctx, st.InfoHash)
+				files := s.transfers.ListTorrentFiles(ctx, st.InfoHash)
 				seriesID := ""
 				if s.catalog != nil {
 					seriesID = s.catalog.ResolveSeriesForTorrent(ctx, st.InfoHash, st.Name)
@@ -192,183 +192,9 @@ func (s *Server) handleAdminDownloads(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-type localDownloadParams struct {
-	InfoHash         string
-	FallbackTitle    string
-	FileIndices      []int
-	DirPrefix        string
-	AllFiles         bool
-	ReplaceSelection bool
-	Pinned           bool
-}
-
-// startLocalDownloadByPolicy is the single source of truth for starting, resuming, or updating
-// file selections on local downloads, routing to Debrid or P2P strictly by the server's uncached policy.
-func (s *Server) startLocalDownloadByPolicy(ctx context.Context, params localDownloadParams) (string, p2p.TransferStatus, error) {
-	if s.p2p == nil {
-		return "", p2p.TransferStatus{}, errors.New("p2p engine unavailable")
-	}
-	infoHash := strings.ToLower(strings.TrimSpace(params.InfoHash))
-	if !nyaa.IsValidInfoHash(infoHash) {
-		return "", p2p.TransferStatus{}, errors.New("valid 40-char hex infoHash is required")
-	}
-
-	var (
-		torrentTitle string
-		rawMetainfo  []byte
-		files        []store.TorrentFileRecord
-	)
-	if s.store != nil {
-		if meta, err := s.store.GetTorrentByInfoHash(ctx, infoHash); err == nil && meta != nil {
-			torrentTitle = meta.Title
-			rawMetainfo = meta.RawMetainfo
-			if len(rawMetainfo) == 0 && meta.NyaaID > 0 && s.nyaa != nil {
-				torrentURL := fmt.Sprintf("/download/%d.torrent", meta.NyaaID)
-				if mi, raw, dlErr := s.nyaa.FetchMetainfo(ctx, torrentURL); dlErr == nil && len(raw) > 0 {
-					rawMetainfo = raw
-					_ = s.store.SaveTorrentMetainfo(ctx, infoHash, raw)
-					if mi != nil && len(mi.Files) > 0 {
-						recs := make([]store.TorrentFileRecord, 0, len(mi.Files))
-						for _, f := range mi.Files {
-							recs = append(recs, store.TorrentFileRecord{
-								InfoHash:         infoHash,
-								FileIndex:        f.Index,
-								Path:             f.Path,
-								Size:             f.Size,
-								ParsedVolume:     f.Meta.Volume,
-								ParsedChapter:    f.Meta.Chapter,
-								GroupName:        f.Meta.Group,
-								NormalizedSeries: f.Meta.NormalizedTitle,
-								IsArchive:        f.IsArchive,
-							})
-						}
-						_ = s.store.ReplaceTorrentFiles(ctx, infoHash, recs)
-						files = recs
-					}
-				}
-			}
-		}
-		if len(files) == 0 {
-			files, _ = s.store.GetTorrentFiles(ctx, infoHash)
-		}
-	}
-	if torrentTitle == "" {
-		torrentTitle = params.FallbackTitle
-	}
-	if torrentTitle == "" {
-		torrentTitle = infoHash
-	}
-
-	magnet := nyaa.BuildMagnet(infoHash, torrentTitle)
-	policy := s.getConfig().EffectiveUncachedPolicy()
-
-	// Follow server policy: use Debrid directly when enabled and cached (or when policy is debrid).
-	if s.debrid != nil && s.debrid.Enabled() {
-		cachedMap, checkErr := s.debrid.CheckCached(ctx, []string{infoHash})
-		isCached := checkErr == nil && cachedMap[infoHash]
-		allowUncached := policy == config.UncachedPolicyDebrid
-		canUseDebrid := (isCached || allowUncached || s.debrid.HasProbeProvider()) && (len(files) > 0 || len(rawMetainfo) > 0)
-
-		if canUseDebrid && !isCached && !allowUncached && s.debrid.HasProbeProvider() {
-			probePath := ""
-			if len(files) > 0 {
-				probePath = files[0].Path
-				if len(params.FileIndices) > 0 {
-					for _, f := range files {
-						if f.FileIndex == params.FileIndices[0] {
-							probePath = f.Path
-							break
-						}
-					}
-				}
-			}
-			probeCtx := ctx
-			if policy == config.UncachedPolicyP2P && !s.getConfig().DeleteUncachedProbe {
-				probeCtx = debrid.WithKeepUncachedProbe(ctx)
-			}
-			probeRes, probeErr := s.debrid.ResolveOrQueueFile(probeCtx, magnet, infoHash, probePath, false)
-			if probeErr != nil {
-				if !errors.Is(probeErr, debrid.ErrNotCached) {
-					adminLogger.WarnContext(ctx, "debrid probe failed before local download", "infoHash", infoHash, "err", probeErr)
-				}
-				canUseDebrid = false
-			} else if !probeRes.Ready {
-				if s.store != nil {
-					_ = s.store.RecordDebridDownload(context.WithoutCancel(ctx), infoHash, time.Now().UTC())
-				}
-				canUseDebrid = false
-			}
-		}
-
-		if canUseDebrid {
-			st, err := s.p2p.StartDebridDownload(ctx, p2p.DebridDownloadRequest{
-				InfoHash:         infoHash,
-				Title:            torrentTitle,
-				Magnet:           magnet,
-				RawMetainfo:      rawMetainfo,
-				Files:            files,
-				TargetIndices:    params.FileIndices,
-				DirPrefix:        params.DirPrefix,
-				AllFiles:         params.AllFiles,
-				ReplaceSelection: params.ReplaceSelection,
-				AllowUncached:    allowUncached,
-				Pinned:           params.Pinned,
-				Provider:         s.debrid.ProviderName(),
-				HTTPClient:       s.http,
-				Resolver: func(dlCtx context.Context, mag, hash, filePath string, allowUnc bool) (p2p.DebridFileResult, error) {
-					res, resErr := s.debrid.ResolveOrQueueFile(dlCtx, mag, hash, filePath, allowUnc)
-					if resErr != nil {
-						return p2p.DebridFileResult{}, resErr
-					}
-					return p2p.DebridFileResult{
-						Provider: res.Provider,
-						Ready:    res.Ready,
-						URL:      res.URL,
-						Progress: res.Progress,
-						State:    res.State,
-					}, nil
-				},
-				OnDebridQueued: func(dlCtx context.Context, hash string) {
-					if s.store != nil {
-						_ = s.store.RecordDebridDownload(context.WithoutCancel(dlCtx), hash, time.Now().UTC())
-					}
-				},
-			})
-			if err != nil {
-				return "", p2p.TransferStatus{}, err
-			}
-			return "debrid", st, nil
-		}
-	} else if policy == config.UncachedPolicyDebrid {
-		return "", p2p.TransferStatus{}, errors.New("debrid-only policy selected but no debrid provider is configured")
-	}
-
-	if policy == config.UncachedPolicyHide {
-		return "", p2p.TransferStatus{}, errors.New("torrent is uncached and server policy is set to hide")
-	}
-	if s.getConfig().P2PDisabled {
-		return "", p2p.TransferStatus{}, errors.New("p2p downloading is disabled (KOMABOX_P2P_DISABLED=true)")
-	}
-
-	st, err := s.p2p.StartP2PDownload(ctx, p2p.P2PDownloadRequest{
-		InfoHash:         infoHash,
-		Magnet:           magnet,
-		RawMetainfo:      rawMetainfo,
-		FileIndices:      params.FileIndices,
-		DirPrefix:        params.DirPrefix,
-		AllFiles:         params.AllFiles,
-		ReplaceSelection: params.ReplaceSelection,
-		Pinned:           params.Pinned,
-	})
-	if err != nil {
-		return "", p2p.TransferStatus{}, err
-	}
-	return "p2p", st, nil
-}
-
 func (s *Server) handleAdminStartDownload(w http.ResponseWriter, r *http.Request) {
-	if s.p2p == nil {
-		writeError(w, http.StatusServiceUnavailable, "p2p engine unavailable")
+	if s.transfers == nil {
+		writeError(w, http.StatusServiceUnavailable, "transfer engine unavailable")
 		return
 	}
 	var body struct {
@@ -389,7 +215,7 @@ func (s *Server) handleAdminStartDownload(w http.ResponseWriter, r *http.Request
 		pinned = *body.Pinned
 	}
 
-	params := localDownloadParams{
+	req := transfer.StartRequest{
 		InfoHash:    strings.ToLower(strings.TrimSpace(body.InfoHash)),
 		FileIndices: body.FileIndices,
 		DirPrefix:   strings.TrimSpace(body.DirPrefix),
@@ -403,35 +229,35 @@ func (s *Server) handleAdminStartDownload(w http.ResponseWriter, r *http.Request
 			writeError(w, http.StatusBadRequest, "invalid releaseToken: "+err.Error())
 			return
 		}
-		params.InfoHash = strings.ToLower(strings.TrimSpace(payload.InfoHash))
-		params.FallbackTitle = payload.Torrent
+		req.InfoHash = strings.ToLower(strings.TrimSpace(payload.InfoHash))
+		req.FallbackTitle = payload.Torrent
 		if payload.DirPrefix != "" {
-			params.DirPrefix = payload.DirPrefix
-			params.FileIndices = nil
-			params.AllFiles = false
+			req.DirPrefix = payload.DirPrefix
+			req.FileIndices = nil
+			req.AllFiles = false
 		} else if payload.FileIndex >= 0 {
-			params.FileIndices = []int{payload.FileIndex}
-			params.DirPrefix = ""
-			params.AllFiles = false
+			req.FileIndices = []int{payload.FileIndex}
+			req.DirPrefix = ""
+			req.AllFiles = false
 		}
 	}
 
-	if params.InfoHash == "" {
+	if req.InfoHash == "" {
 		writeError(w, http.StatusBadRequest, "infoHash or releaseToken is required")
 		return
 	}
 
-	source, st, err := s.startLocalDownloadByPolicy(r.Context(), params)
+	source, st, err := s.transfers.Start(r.Context(), req)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	adminLogger.InfoContext(r.Context(), "admin started local download",
-		"infoHash", params.InfoHash,
+		"infoHash", req.InfoHash,
 		"source", source,
 		"pinned", pinned,
-		"allFiles", params.AllFiles,
-		"fileCount", len(params.FileIndices),
+		"allFiles", req.AllFiles,
+		"fileCount", len(req.FileIndices),
 	)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status":   "ok",
@@ -441,11 +267,11 @@ func (s *Server) handleAdminStartDownload(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Server) handleAdminPause(w http.ResponseWriter, r *http.Request) {
-	if s.p2p == nil {
-		writeError(w, http.StatusServiceUnavailable, "p2p engine unavailable")
+	if s.transfers == nil {
+		writeError(w, http.StatusServiceUnavailable, "transfer engine unavailable")
 		return
 	}
-	if err := s.p2p.PauseTorrent(r.Context(), r.PathValue("infoHash")); err != nil {
+	if err := s.transfers.Pause(r.Context(), r.PathValue("infoHash")); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -453,38 +279,20 @@ func (s *Server) handleAdminPause(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleAdminResume(w http.ResponseWriter, r *http.Request) {
-	if s.p2p == nil {
-		writeError(w, http.StatusServiceUnavailable, "p2p engine unavailable")
+	if s.transfers == nil {
+		writeError(w, http.StatusServiceUnavailable, "transfer engine unavailable")
 		return
 	}
-	ctx := r.Context()
-	hash := strings.ToLower(strings.TrimSpace(r.PathValue("infoHash")))
-	if s.store != nil {
-		if rec, err := s.store.GetP2PTorrent(ctx, hash); err == nil && rec != nil {
-			source, st, dlErr := s.startLocalDownloadByPolicy(ctx, localDownloadParams{
-				InfoHash:         hash,
-				FileIndices:      rec.SelectedFiles,
-				AllFiles:         len(rec.SelectedFiles) == 0,
-				ReplaceSelection: len(rec.SelectedFiles) > 0,
-				Pinned:           rec.Pinned,
-			})
-			if dlErr != nil {
-				writeError(w, http.StatusBadRequest, dlErr.Error())
-				return
-			}
-			writeJSON(w, http.StatusOK, map[string]any{
-				"status":   "resumed",
-				"source":   source,
-				"download": st,
-			})
-			return
-		}
-	}
-	if err := s.p2p.ResumeTorrent(ctx, hash); err != nil {
+	source, st, err := s.transfers.Resume(r.Context(), r.PathValue("infoHash"))
+	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"status": "resumed"})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"status":   "resumed",
+		"source":   source,
+		"download": st,
+	})
 }
 
 func (s *Server) handleAdminPin(w http.ResponseWriter, r *http.Request) {
@@ -515,8 +323,8 @@ func (s *Server) handleAdminPin(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleAdminSetFiles(w http.ResponseWriter, r *http.Request) {
-	if s.p2p == nil {
-		writeError(w, http.StatusServiceUnavailable, "p2p engine unavailable")
+	if s.transfers == nil {
+		writeError(w, http.StatusServiceUnavailable, "transfer engine unavailable")
 		return
 	}
 	var body struct {
@@ -526,55 +334,30 @@ func (s *Server) handleAdminSetFiles(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid json body")
 		return
 	}
-	ctx := r.Context()
-	hash := strings.ToLower(strings.TrimSpace(r.PathValue("infoHash")))
-	if s.store != nil {
-		rec, err := s.store.GetP2PTorrent(ctx, hash)
-		if err != nil || rec == nil {
-			writeError(w, http.StatusBadRequest, fmt.Sprintf("torrent %s not found", hash))
-			return
-		}
-		if len(body.SelectedFiles) == 0 {
-			_ = s.p2p.PauseTorrent(ctx, hash)
-			if err := s.p2p.SetSelectedFiles(ctx, hash, []int{}); err != nil {
-				writeError(w, http.StatusBadRequest, err.Error())
-				return
-			}
-			writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "selectedFiles": []int{}})
-			return
-		}
-		source, st, dlErr := s.startLocalDownloadByPolicy(ctx, localDownloadParams{
-			InfoHash:         hash,
-			FileIndices:      body.SelectedFiles,
-			ReplaceSelection: true,
-			Pinned:           rec.Pinned,
-		})
-		if dlErr != nil {
-			writeError(w, http.StatusBadRequest, dlErr.Error())
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]any{
-			"status":        "ok",
-			"source":        source,
-			"selectedFiles": st.SelectedFiles,
-			"download":      st,
-		})
-		return
-	}
-	if err := s.p2p.SetSelectedFiles(ctx, hash, body.SelectedFiles); err != nil {
+	source, st, err := s.transfers.SetSelectedFiles(r.Context(), r.PathValue("infoHash"), body.SelectedFiles)
+	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "selectedFiles": body.SelectedFiles})
+	if len(body.SelectedFiles) == 0 {
+		writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "selectedFiles": []int{}})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"status":        "ok",
+		"source":        source,
+		"selectedFiles": st.SelectedFiles,
+		"download":      st,
+	})
 }
 
 func (s *Server) handleAdminRemove(w http.ResponseWriter, r *http.Request) {
-	if s.p2p == nil {
-		writeError(w, http.StatusServiceUnavailable, "p2p engine unavailable")
+	if s.transfers == nil {
+		writeError(w, http.StatusServiceUnavailable, "transfer engine unavailable")
 		return
 	}
 	deleteFiles := strings.EqualFold(r.URL.Query().Get("deleteFiles"), "true")
-	if err := s.p2p.RemoveTorrent(r.Context(), r.PathValue("infoHash"), deleteFiles); err != nil {
+	if err := s.transfers.Remove(r.Context(), r.PathValue("infoHash"), deleteFiles); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -1072,8 +855,12 @@ func (s *Server) handleAdminUpdateSettings(w http.ResponseWriter, r *http.Reques
 	if s.debrid != nil {
 		s.debrid.SetClients(debrid.BuildClients(updatedCfg, s.http))
 	}
-	if s.p2p != nil {
+	if s.transfers != nil {
+		s.transfers.UpdateConfig(updatedCfg)
+	} else if s.p2p != nil {
 		s.p2p.UpdateConfig(updatedCfg)
+	}
+	if s.p2p != nil {
 		bg := context.WithoutCancel(ctx)
 		go func() {
 			if err := s.p2p.EnforceStorageLimit(bg); err != nil {
@@ -1261,6 +1048,9 @@ func (s *Server) persistAndReloadServices(ctx context.Context, services []config
 
 	if s.debrid != nil {
 		s.debrid.SetClients(debrid.BuildClients(updatedCfg, s.http))
+	}
+	if s.transfers != nil {
+		s.transfers.UpdateConfig(updatedCfg)
 	}
 	if s.stream != nil {
 		s.stream.UpdateConfig(updatedCfg)

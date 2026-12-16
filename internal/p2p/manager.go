@@ -97,7 +97,6 @@ type Manager struct {
 	pending     map[string][]pendingSelection
 	infoWaiters map[string]bool
 	readers     map[string]int
-	debridJobs  map[string]*debridDownloadJob
 	wakeCh      chan struct{}
 
 	usageMu     sync.Mutex
@@ -298,7 +297,6 @@ func (m *Manager) Close() error {
 	if m == nil {
 		return nil
 	}
-	m.cancelAllDebridJobs()
 	if m.client != nil {
 		m.client.Close()
 	}
@@ -849,6 +847,24 @@ func (m *Manager) onTorrentGotInfo(ctx context.Context, t *torrent.Torrent, hash
 		}
 	}
 	m.applyPendingSelections(ctx, t, hash)
+}
+
+// TorrentDir returns the configured managed torrent directory path.
+func (m *Manager) TorrentDir() string {
+	return m.torrentDir()
+}
+
+// InvalidateUsageCache forces the next StorageUsage call to re-measure disk usage.
+func (m *Manager) InvalidateUsageCache() {
+	m.invalidateUsageCache()
+}
+
+// HasActiveReaders reports whether any streaming reader holds a lease for infoHash.
+func (m *Manager) HasActiveReaders(infoHash string) bool {
+	if m == nil {
+		return false
+	}
+	return m.readerCount(strings.ToLower(strings.TrimSpace(infoHash))) > 0
 }
 
 func (m *Manager) torrentDir() string {
@@ -1477,13 +1493,6 @@ func (m *Manager) CheckReleaseAvailability(ctx context.Context, infoHash string,
 		return catalog.LocalReleaseState{}
 	}
 
-	if job := m.getDebridJob(hash); job != nil {
-		rootName := filepath.Base(filepath.Clean(job.storagePath))
-		if st, ok := job.fileAvailability(fileIndex, dirPrefix, rootName); ok {
-			return st
-		}
-	}
-
 	var rec *store.P2PTorrentRecord
 	if m.store != nil {
 		rec, _ = m.store.GetP2PTorrent(ctx, hash)
@@ -1990,10 +1999,6 @@ func (m *Manager) ListStatus(ctx context.Context) ([]TransferStatus, error) {
 
 	out := make([]TransferStatus, 0, len(recs))
 	for _, r := range recs {
-		if job := m.getDebridJob(r.InfoHash); job != nil {
-			out = append(out, job.snapshot(r.SelectedFiles, r.LastAccessed))
-			continue
-		}
 		if t, ok := live[r.InfoHash]; ok {
 			st := m.snapshotForTorrentWithRecord(ctx, t, &r)
 			out = append(out, st)
@@ -2122,7 +2127,7 @@ func (m *Manager) SetPinned(ctx context.Context, infoHash string, pinned bool) e
 // PauseTorrent halts data transfers for infoHash in the active BitTorrent client.
 func (m *Manager) PauseTorrent(ctx context.Context, infoHash string) error {
 	hash := strings.ToLower(strings.TrimSpace(infoHash))
-	foundLive := m.cancelDebridJob(hash, true, false)
+	foundLive := false
 	for _, t := range m.client.Torrents() {
 		if strings.EqualFold(t.InfoHash().HexString(), hash) {
 			t.DisallowDataDownload()
@@ -2219,7 +2224,6 @@ func (m *Manager) ResumeTorrent(ctx context.Context, infoHash string) error {
 // the tracked files are deleted as long as they live inside TorrentDir, regardless of pin status.
 func (m *Manager) RemoveTorrent(ctx context.Context, infoHash string, deleteFiles bool) error {
 	hash := strings.ToLower(strings.TrimSpace(infoHash))
-	m.cancelDebridJobAndWait(hash, false, true)
 	var liveName string
 	for _, t := range m.client.Torrents() {
 		if strings.EqualFold(t.InfoHash().HexString(), hash) {

@@ -17,6 +17,13 @@ export interface HealthzResponse {
   indexerConfigured?: boolean;
 }
 
+export interface UpdateCheckResponse {
+  currentVersion: string;
+  latestVersion?: string;
+  updateAvailable: boolean;
+  releaseUrl?: string;
+}
+
 export interface CacheStats {
   torrentsCount: number;
   metainfoCount: number;

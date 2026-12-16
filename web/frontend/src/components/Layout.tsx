@@ -4,6 +4,7 @@
 import { useEffect, useState } from "react";
 import { Link, Navigate, NavLink, Outlet, useLocation } from "react-router-dom";
 import {
+  ArrowUp,
   Cloud,
   Compass,
   Download,
@@ -18,9 +19,10 @@ import {
   X,
 } from "lucide-react";
 import { useApp } from "../context/AppContext";
-import { fetchHealthz } from "../lib/api";
+import { apiJSON, fetchHealthz } from "../lib/api";
 import { useDocumentTitle } from "../lib/documentTitle";
 import { fmtDuration, fmtProviderName } from "../lib/format";
+import type { UpdateCheckResponse } from "../types/api";
 
 const navItems = [
   { to: "/admin", label: "Dashboard", icon: Home, end: true },
@@ -82,7 +84,8 @@ export function Layout() {
   const { overview, overviewUpdatedAt, overviewError, authRequired, adminDisabled, authRevision } = useApp();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
-  const [buildInfo, setBuildInfo] = useState<{ version?: string; commit?: string } | null>(null);
+  const [buildInfo, setBuildInfo] = useState<{ version?: string } | null>(null);
+  const [updateInfo, setUpdateInfo] = useState<UpdateCheckResponse | null>(null);
   const location = useLocation();
   const isReaderRoute = location.pathname.startsWith("/admin/reader/");
   const isSeriesRoute = location.pathname.startsWith("/admin/series/");
@@ -100,8 +103,18 @@ export function Layout() {
 
   useEffect(() => {
     let cancelled = false;
+    setUpdateInfo(null);
     void fetchHealthz().then((h) => {
-      if (!cancelled && h) setBuildInfo({ version: h.version, commit: h.commit });
+      if (cancelled || !h) return;
+      setBuildInfo({ version: h.version });
+      if (!h.version || h.version === "dev") return;
+      void apiJSON<UpdateCheckResponse>("/admin/api/update")
+        .then((u) => {
+          if (!cancelled && u.updateAvailable && u.releaseUrl) setUpdateInfo(u);
+        })
+        .catch(() => {
+          // Update checks fail silently.
+        });
     });
     return () => {
       cancelled = true;
@@ -214,14 +227,30 @@ export function Layout() {
             {buildInfo?.version && (
               <div className="flex items-center justify-between">
                 <span>Version</span>
-                <span
-                  className="truncate pl-2 text-neutral-300"
-                  title={buildInfo.commit ? `Commit ${buildInfo.commit}` : undefined}
-                >
-                  {buildInfo.version === "dev" ? "dev" : `v${buildInfo.version}`}
-                  {buildInfo.commit &&
-                    buildInfo.commit !== "unknown" &&
-                    ` · ${buildInfo.commit.slice(0, 7)}`}
+                <span className="flex items-center gap-1.5 pl-2">
+                  <span className="truncate text-neutral-300">
+                    {buildInfo.version === "dev" ? "dev" : `v${buildInfo.version}`}
+                  </span>
+                  {updateInfo?.updateAvailable && updateInfo.releaseUrl && (
+                    <a
+                      href={updateInfo.releaseUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      title={
+                        updateInfo.latestVersion
+                          ? `Update available: v${updateInfo.latestVersion}`
+                          : "Update available"
+                      }
+                      aria-label={
+                        updateInfo.latestVersion
+                          ? `Update available: v${updateInfo.latestVersion}`
+                          : "Update available"
+                      }
+                      className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full border border-brand-500/40 bg-brand-500/15 text-brand-300 transition-colors hover:bg-brand-500/25 hover:text-white"
+                    >
+                      <ArrowUp className="h-2.5 w-2.5" />
+                    </a>
+                  )}
                 </span>
               </div>
             )}

@@ -68,6 +68,9 @@ type Server struct {
 	logs      *logging.Manager
 	http      *http.Client
 	startedAt time.Time
+
+	updateMu    sync.Mutex
+	updateCache *updateCacheEntry
 }
 
 // NewRouter constructs the HTTP handler with REST API routes (used by tests and simple wiring).
@@ -116,6 +119,7 @@ func NewRouterWithDeps(deps Dependencies) http.Handler {
 	// Admin dashboard API.
 	mux.HandleFunc("GET /admin/api/auth-check", s.withAdminAuth(s.handleAuthCheck))
 	mux.HandleFunc("GET /admin/api/overview", s.withAdminAuth(s.handleAdminOverview))
+	mux.HandleFunc("GET /admin/api/update", s.withAdminAuth(s.handleAdminUpdateCheck))
 	mux.HandleFunc("GET /admin/api/downloads", s.withAdminAuth(s.handleAdminDownloads))
 	mux.HandleFunc("POST /admin/api/downloads", s.withAdminAuth(s.handleAdminStartDownload))
 	mux.HandleFunc("POST /admin/api/downloads/{infoHash}/pause", s.withAdminAuth(s.handleAdminPause))

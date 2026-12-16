@@ -100,20 +100,27 @@ func TestManagerResolveCoalescesAndSurvivesLeaderCancel(t *testing.T) {
 		waiterCh <- mgr.Resolve(context.Background(), req)
 	}()
 
-	// Wait until the waiter has joined the in-flight entry (it cannot call the client twice),
-	// then cancel the leader and release the singleflight work.
+	// Cancel the leader before releasing: leader must return context.Canceled immediately
+	// without pinning the HTTP goroutine, while the waiter still receives the shared outcome.
+	time.Sleep(15 * time.Millisecond)
 	cancelLeader()
-	close(release)
-
-	for name, ch := range map[string]chan ResolveOutcome{"leader": leaderCh, "waiter": waiterCh} {
-		select {
-		case out := <-ch:
-			if out.Err != nil || !out.Attempted || !out.Result.Ready || out.Result.URL != "https://cdn.example.test/shared.cbz" {
-				t.Fatalf("expected %s to receive shared outcome, got %+v", name, out)
-			}
-		case <-time.After(time.Second):
-			t.Fatalf("timed out waiting for %s", name)
+	select {
+	case out := <-leaderCh:
+		if !errors.Is(out.Err, context.Canceled) {
+			t.Fatalf("expected canceled leader to return context.Canceled, got %+v", out)
 		}
+	case <-time.After(time.Second):
+		t.Fatalf("timed out waiting for canceled leader to return")
+	}
+
+	close(release)
+	select {
+	case out := <-waiterCh:
+		if out.Err != nil || !out.Attempted || !out.Result.Ready || out.Result.URL != "https://cdn.example.test/shared.cbz" {
+			t.Fatalf("expected waiter to receive shared outcome, got %+v", out)
+		}
+	case <-time.After(time.Second):
+		t.Fatalf("timed out waiting for waiter")
 	}
 	if got := client.resolveCalls.Load(); got != 1 {
 		t.Fatalf("expected 1 underlying resolve call, got %d", got)
@@ -256,14 +263,10 @@ func TestManagerResolvePanicRecoveryAndProbeRetention(t *testing.T) {
 		DeleteUncachedProbe: false, // keep probe queued on provider
 	}
 
-	func() {
-		defer func() {
-			if recover() == nil {
-				t.Fatal("expected panic on first Resolve")
-			}
-		}()
-		mgr.Resolve(context.Background(), req)
-	}()
+	first := mgr.Resolve(context.Background(), req)
+	if first.Err == nil || !first.Attempted {
+		t.Fatalf("expected error outcome on first panicked Resolve, got %+v", first)
+	}
 
 	// Entry must recover cleanly after panic and pass allowUncached=true (keepProbe) to probe provider.
 	out := mgr.Resolve(context.Background(), req)
@@ -272,5 +275,123 @@ func TestManagerResolvePanicRecoveryAndProbeRetention(t *testing.T) {
 	}
 	if !lastAllow.Load() {
 		t.Fatalf("expected keepProbe to pass allowUncached=true to probe provider")
+	}
+}
+
+func TestManagerCanServeLocal(t *testing.T) {
+	hashCached := "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+	hashProbeReady := "ffffffffffffffffffffffffffffffffffffffff"
+	hashUncached := "1234567890123456789012345678901234567890"
+
+	cacheClient := &gatedResolveClient{
+		name:               "cache-prov",
+		supportsCacheCheck: true,
+		cached:             map[string]CachedTorrent{hashCached: {Hash: hashCached}},
+	}
+	probeClient := &gatedResolveClient{
+		name:               "probe-prov",
+		supportsCacheCheck: false,
+		resolveFn: func(_ context.Context, _, infoHash, _ string, _ bool) (ResolveResult, error) {
+			if infoHash == hashProbeReady {
+				return ResolveResult{Provider: "probe-prov", Ready: true, URL: "https://cdn.example.test/ready.cbz"}, nil
+			}
+			return ResolveResult{}, ErrNotCached
+		},
+	}
+
+	mgr := NewMultiManager([]DebridClient{cacheClient, probeClient}, nil)
+
+	if !mgr.CanServeLocal(context.Background(), ResolveRequest{InfoHash: hashUncached, Policy: config.UncachedPolicyDebrid}) {
+		t.Fatalf("debrid-only policy must always report CanServeLocal=true")
+	}
+	if !mgr.CanServeLocal(context.Background(), ResolveRequest{InfoHash: hashCached, Policy: config.UncachedPolicyP2P}) {
+		t.Fatalf("cached hash must report CanServeLocal=true")
+	}
+	if !mgr.CanServeLocal(context.Background(), ResolveRequest{InfoHash: hashProbeReady, FilePath: "v01.cbz", Policy: config.UncachedPolicyP2P}) {
+		t.Fatalf("probe-ready hash must report CanServeLocal=true")
+	}
+	if mgr.CanServeLocal(context.Background(), ResolveRequest{InfoHash: hashUncached, FilePath: "v01.cbz", Policy: config.UncachedPolicyP2P}) {
+		t.Fatalf("uncached hash under p2p policy must report CanServeLocal=false")
+	}
+}
+
+type stubUserTorrentClient struct {
+	name   string
+	listFn func(ctx context.Context) ([]UserTorrent, error)
+}
+
+func (c *stubUserTorrentClient) Name() string             { return c.name }
+func (c *stubUserTorrentClient) Enabled() bool            { return true }
+func (c *stubUserTorrentClient) SupportsCacheCheck() bool { return true }
+func (c *stubUserTorrentClient) CheckCached(context.Context, []string) (map[string]CachedTorrent, error) {
+	return nil, nil
+}
+func (c *stubUserTorrentClient) ListUserTorrents(ctx context.Context) ([]UserTorrent, error) {
+	return c.listFn(ctx)
+}
+func (c *stubUserTorrentClient) ResolveOrQueueFile(context.Context, string, string, string, bool) (ResolveResult, error) {
+	return ResolveResult{}, ErrNotCached
+}
+
+func TestManagerListUserTorrentsLeaderCancelAndInvalidation(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var calls atomic.Int32
+
+	cl := &stubUserTorrentClient{
+		name: "stub",
+		listFn: func(ctx context.Context) ([]UserTorrent, error) {
+			n := calls.Add(1)
+			if n == 1 {
+				close(started)
+				<-release
+				if ctx.Err() != nil {
+					return nil, ctx.Err()
+				}
+				return []UserTorrent{{ID: "1", Hash: "aaaa", Name: "Stale"}}, nil
+			}
+			return []UserTorrent{{ID: "2", Hash: "bbbb", Name: "Fresh"}}, nil
+		},
+	}
+
+	mgr := NewManager(cl, nil)
+
+	leaderCtx, cancelLeader := context.WithCancel(context.Background())
+	leaderErrCh := make(chan error, 1)
+	go func() {
+		_, err := mgr.ListUserTorrents(leaderCtx)
+		leaderErrCh <- err
+	}()
+	<-started
+
+	waiterResCh := make(chan []UserTorrent, 1)
+	waiterErrCh := make(chan error, 1)
+	go func() {
+		items, err := mgr.ListUserTorrents(context.Background())
+		waiterResCh <- items
+		waiterErrCh <- err
+	}()
+	time.Sleep(20 * time.Millisecond)
+
+	// Cancel leader; leader must return immediately while waiter still gets flight result.
+	cancelLeader()
+	if err := <-leaderErrCh; !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected leader context.Canceled, got %v", err)
+	}
+	// Invalidate cache while flight 1 is still in progress; flight 1 must not repopulate cache.
+	mgr.invalidateUserTorrentsCache()
+	close(release)
+
+	if err := <-waiterErrCh; err != nil {
+		t.Fatalf("expected waiter to succeed despite leader cancel, got %v", err)
+	}
+	if items := <-waiterResCh; len(items) != 1 || items[0].Name != "Stale" {
+		t.Fatalf("unexpected waiter items: %+v", items)
+	}
+
+	// Next call must fetch fresh items rather than returning stale flight-1 cache.
+	fresh, err := mgr.ListUserTorrents(context.Background())
+	if err != nil || len(fresh) != 1 || fresh[0].Name != "Fresh" {
+		t.Fatalf("expected invalidated cache to fetch Fresh, got %+v err=%v", fresh, err)
 	}
 }

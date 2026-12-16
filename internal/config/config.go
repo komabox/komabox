@@ -6,6 +6,7 @@ package config
 
 import (
 	"context"
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -38,7 +39,18 @@ const (
 	defaultDebridCacheLimitBytes = 5 * 1024 * 1024 * 1024 // 5 GiB
 	defaultLogViewerMaxMB        = 20
 	defaultLogBufferMaxEntries   = 5000
+	maxDurationSeconds           = math.MaxInt64 / int64(time.Second)
 )
+
+func secondsToDuration(sec int64) time.Duration {
+	if sec <= 0 {
+		return 0
+	}
+	if sec >= maxDurationSeconds {
+		return time.Duration(maxDurationSeconds) * time.Second
+	}
+	return time.Duration(sec) * time.Second
+}
 
 // DebridServiceConfig holds persisted runtime configuration for a single debrid provider.
 type DebridServiceConfig struct {
@@ -158,7 +170,7 @@ func Load() Config {
 		StorageLimitBytes:     envByteSize("KOMABOX_STORAGE_LIMIT_BYTES", 0),
 		DebridCacheLimitBytes: envByteSize("KOMABOX_DEBRID_CACHE_LIMIT_BYTES", defaultDebridCacheLimitBytes),
 		P2PSeedRatio:          envNonNegativeFloat("KOMABOX_P2P_SEED_RATIO", 1.0),
-		P2PSeedMaxDuration:    time.Duration(envNonNegativeInt64("KOMABOX_P2P_SEED_MAX_DURATION_SEC", int64((24*time.Hour).Seconds()))) * time.Second,
+		P2PSeedMaxDuration:    secondsToDuration(envNonNegativeInt64("KOMABOX_P2P_SEED_MAX_DURATION_SEC", int64((24*time.Hour).Seconds()))),
 		P2PMaxUploadBps:       envByteSize("KOMABOX_P2P_MAX_UPLOAD_BPS", 0),
 		P2PMaxDownloadBps:     envByteSize("KOMABOX_P2P_MAX_DOWNLOAD_BPS", 0),
 		CacheBypass:           envBool("KOMABOX_CACHE_BYPASS", false),
@@ -184,7 +196,7 @@ var envDebridProviders = []struct {
 	{id: "debridlink", envKey: "KOMABOX_DEBRIDLINK_API_KEY"},
 }
 
-// DefaultDebridProviderOrder returns the env-configured provider priority order.
+// DefaultDebridProviderOrder returns the default provider priority order.
 func DefaultDebridProviderOrder() []string {
 	out := make([]string, 0, len(envDebridProviders))
 	for _, provider := range envDebridProviders {
@@ -232,17 +244,6 @@ func loadEnvDebridServices() []DebridServiceConfig {
 		}
 	}
 	return services
-}
-
-// DebridService looks up a configured debrid service by provider ID (case-insensitive).
-func (c Config) DebridService(id string) (DebridServiceConfig, bool) {
-	target := strings.ToLower(strings.TrimSpace(id))
-	for _, svc := range c.DebridServices {
-		if strings.ToLower(strings.TrimSpace(svc.ID)) == target {
-			return svc, true
-		}
-	}
-	return DebridServiceConfig{}, false
 }
 
 // EffectiveUncachedPolicy returns the active uncached policy, automatically clamping away

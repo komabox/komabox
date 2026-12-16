@@ -6,19 +6,60 @@ package stream
 import (
 	"context"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/komabox/komabox/internal/archive"
+	"github.com/komabox/komabox/internal/nyaa"
+	"github.com/komabox/komabox/internal/storage"
 )
+
+func (e *Engine) debridRARCachePath(infoHash, filePath string) (string, bool) {
+	normHash := strings.ToLower(strings.TrimSpace(infoHash))
+	if !nyaa.IsValidInfoHash(normHash) {
+		return "", false
+	}
+	baseName := storage.SanitizeEntryName(path.Base(strings.ReplaceAll(filePath, "\\", "/")), normHash+".cbr")
+	cacheDir := strings.TrimSpace(e.getConfig().DebridCacheDir())
+	if cacheDir == "" {
+		return "", false
+	}
+	return storage.ResolveContainedNewPath(cacheDir, filepath.Join(cacheDir, normHash, baseName))
+}
+
+func (e *Engine) hasDebridRARActivity(infoHash, filePath string) bool {
+	ext := strings.ToLower(path.Ext(filePath))
+	if ext != ".cbr" && ext != ".rar" {
+		return false
+	}
+	dst, ok := e.debridRARCachePath(infoHash, filePath)
+	if !ok {
+		return false
+	}
+	e.downloadsMu.Lock()
+	_, active := e.rarDownloads[dst]
+	e.downloadsMu.Unlock()
+	if active {
+		return true
+	}
+	_, err := os.Stat(dst)
+	return err == nil
+}
 
 // startDebridRARDownload starts (or joins) a background RAR/CBR cache download.
 // A nil progress result means the archive is already cached on disk.
 func (e *Engine) startDebridRARDownload(providerName, infoHash, dst, cdnURL string, maxBytes int64) (*rarDownloadProgress, error) {
 	now := time.Now()
 	e.downloadsMu.Lock()
+	// Prune expired failed download records so rarDownloads stays bounded.
+	for k, v := range e.rarDownloads {
+		if k != dst && v.finished && v.err != nil && now.Sub(v.finishedAt) >= rarDownloadRetryDelay {
+			delete(e.rarDownloads, k)
+		}
+	}
 	if _, err := os.Stat(dst); err == nil {
 		e.downloadsMu.Unlock()
 		return nil, nil
@@ -52,12 +93,16 @@ func (e *Engine) startDebridRARDownload(providerName, infoHash, dst, cdnURL stri
 }
 
 func (e *Engine) runRARDownload(providerName, infoHash, dst, cdnURL string, maxBytes int64, entry *rarCacheDownload) {
-	err := archive.DownloadToFileWithLimitProgress(context.Background(), e.downloadHTTP, cdnURL, dst, maxBytes, func(written, total int64) {
+	dlCtx := e.bgCtx
+	if dlCtx == nil {
+		dlCtx = context.Background()
+	}
+	err := archive.DownloadToFileWithLimitProgress(dlCtx, e.downloadHTTP, cdnURL, dst, maxBytes, func(written, total int64) {
 		e.updateRARProgress(entry, written, total)
 	})
 	if err == nil {
 		e.invalidateDebridCacheBytes()
-		_ = e.EnforceDebridCacheLimit(context.Background())
+		_ = e.EnforceDebridCacheLimit(dlCtx)
 	}
 
 	e.downloadsMu.Lock()
@@ -101,12 +146,36 @@ func rarProgressSnapshot(entry *rarCacheDownload) *rarDownloadProgress {
 const debridCacheUsageTTL = 10 * time.Second
 
 func (e *Engine) invalidateDebridCacheBytes() {
-	if e == nil {
-		return
-	}
 	e.rarUsageMu.Lock()
 	e.rarUsageAt = time.Time{}
 	e.rarUsageMu.Unlock()
+}
+
+func (e *Engine) evictCachedRARPath(targetPath string) {
+	if e == nil || e.archives == nil {
+		return
+	}
+	cleanTarget := filepath.Clean(targetPath)
+	e.archives.DeleteFunc(func(_ string, arc archive.PageArchive) bool {
+		rar, ok := arc.(*archive.RARArchive)
+		return ok && filepath.Clean(rar.FilePath()) == cleanTarget
+	})
+}
+
+func (e *Engine) evictCachedRARUnderDir(dir string) {
+	if e == nil || e.archives == nil {
+		return
+	}
+	cleanDir := filepath.Clean(dir)
+	prefix := cleanDir + string(filepath.Separator)
+	e.archives.DeleteFunc(func(_ string, arc archive.PageArchive) bool {
+		rar, ok := arc.(*archive.RARArchive)
+		if !ok {
+			return false
+		}
+		p := filepath.Clean(rar.FilePath())
+		return p == cleanDir || strings.HasPrefix(p, prefix)
+	})
 }
 
 // DebridCacheBytes returns the actual on-disk size of the internal Debrid RAR cache (DataDir/debrid),
@@ -149,11 +218,15 @@ func (e *Engine) EnforceDebridCacheLimit(_ context.Context) error {
 	if e == nil {
 		return nil
 	}
+	e.rarEvictMu.Lock()
+	defer e.rarEvictMu.Unlock()
+
 	cfg := e.getConfig()
 	limit := cfg.DebridCacheLimitBytes
 	if limit <= 0 {
 		return nil
 	}
+	cacheDir := filepath.Clean(cfg.DebridCacheDir())
 	type cacheFile struct {
 		path string
 		size int64
@@ -161,8 +234,11 @@ func (e *Engine) EnforceDebridCacheLimit(_ context.Context) error {
 	}
 	var files []cacheFile
 	var total int64
-	_ = filepath.WalkDir(cfg.DebridCacheDir(), func(p string, d os.DirEntry, err error) error {
+	_ = filepath.WalkDir(cacheDir, func(p string, d os.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
+			return nil
+		}
+		if strings.HasSuffix(strings.ToLower(d.Name()), ".part") {
 			return nil
 		}
 		info, statErr := d.Info()
@@ -184,9 +260,13 @@ func (e *Engine) EnforceDebridCacheLimit(_ context.Context) error {
 		if now.Sub(f.mod) < 10*time.Minute {
 			continue
 		}
+		e.evictCachedRARPath(f.path)
 		if err := os.Remove(f.path); err == nil {
 			total -= f.size
 			evicted = true
+			if parent := filepath.Dir(f.path); filepath.Clean(parent) != cacheDir {
+				_ = os.Remove(parent) // succeeds only if empty
+			}
 			logger.Info("debrid cache limit eviction", "path", f.path, "freedBytes", f.size, "limitBytes", limit)
 		}
 	}
@@ -196,19 +276,28 @@ func (e *Engine) EnforceDebridCacheLimit(_ context.Context) error {
 	return nil
 }
 
-// PurgeDebridCache removes all internal Debrid RAR cache files under DataDir/debrid.
+// PurgeDebridCache removes all internal Debrid RAR cache files under DataDir/debrid
+// and evicts any cached RARArchive handles referencing them.
 func (e *Engine) PurgeDebridCache() error {
 	if e == nil {
 		return nil
 	}
+	e.rarEvictMu.Lock()
+	defer e.rarEvictMu.Unlock()
+
 	dir := strings.TrimSpace(e.getConfig().DebridCacheDir())
 	if dir == "" {
 		return nil
 	}
+	e.evictCachedRARUnderDir(dir)
+	e.downloadsMu.Lock()
+	e.rarDownloads = nil
+	e.downloadsMu.Unlock()
+
 	if err := os.RemoveAll(dir); err != nil {
 		return err
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
 	e.invalidateDebridCacheBytes()

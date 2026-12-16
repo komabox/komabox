@@ -39,7 +39,7 @@ func (s *Service) UpdateTorrentCategory(ctx context.Context, infoHash, category 
 		return err
 	}
 	if rec == nil {
-		return errors.New("torrent not found")
+		return ErrTorrentNotFound
 	}
 	oldNorm := parseNormalizedTorrent(*rec).norm
 	if err := s.store.UpdateTorrentCategory(ctx, hash, cat); err != nil {
@@ -196,6 +196,9 @@ func librarySeriesIDForMapping(m store.TitleMappingRecord) (string, int) {
 // scope=all, mapping-only rows from title_mappings.
 func (s *Service) ListLibrary(ctx context.Context, entries []LibraryEntry, q LibraryQuery) (LibraryPage, error) {
 	resolver := s.newResolver(ctx, resolverOptions{prefetchMappings: true})
+	if resolver.loadErr != nil {
+		return LibraryPage{}, resolver.loadErr
+	}
 
 	groups := make(map[string]*libraryGroup)
 	var order []string
@@ -234,6 +237,9 @@ func (s *Service) ListLibrary(ctx context.Context, entries []LibraryEntry, q Lib
 		hash := strings.ToLower(strings.TrimSpace(e.InfoHash))
 		mapping := resolver.mappingForNorm(norm)
 		ref := resolver.localSeriesRef(hash, norm)
+		if mapping != nil && mapping.AniListID != ref.AniListID {
+			mapping = nil
+		}
 		g := ensureGroup(ref.ID, ref.AniListID)
 		addKey(g, norm)
 		title := strings.TrimSpace(meta.SeriesTitle)
@@ -346,62 +352,27 @@ func (s *Service) ListLibrary(ctx context.Context, entries []LibraryEntry, q Lib
 func (s *Service) finalizeLibraryGroup(g *libraryGroup, resolver *seriesResolver) LibrarySeries {
 	normalizedKeys := append([]string(nil), g.keys...)
 	torrents := g.torrents
-	if torrents == nil {
-		torrents = make([]LibraryTorrent, 0)
-	}
-
-	keyMappings := make([]store.TitleMappingRecord, 0, len(g.keys))
-	manual := false
-	hasMapping := false
-	for _, key := range g.keys {
-		m := resolver.mappingForNorm(key)
-		if m == nil {
-			continue
-		}
-		if g.anilistID > 0 && m.AniListID != g.anilistID {
-			continue
-		}
-		keyMappings = append(keyMappings, *m)
-		hasMapping = true
-		if m.ManualOverride {
-			manual = true
-		}
-	}
-
-	var preferred *store.TitleMappingRecord
-	if g.anilistID > 0 {
-		preferred = resolver.preferredMappingForAniList(g.anilistID)
-	} else {
-		preferred = selectPreferredMapping(keyMappings, false)
-	}
-	preferredCover := ""
-	preferredDisplay := ""
-	if preferred != nil {
-		preferredCover = strings.TrimSpace(preferred.CustomCoverURL)
-		preferredDisplay = strings.TrimSpace(preferred.DisplayTitle)
-	}
 
 	if g.anilistID > 0 {
+		pres := resolver.presentationForAniList(g.anilistID)
 		cached := resolver.cachedMetadata(g.anilistID)
 		anilistTitle := ""
-		canonicalTitle := ""
 		metaCover := ""
 		if cached != nil {
 			anilistTitle = cached.Title
-			canonicalTitle = cached.Title
 			metaCover = cached.CoverURL
 		}
-		title := strings.TrimSpace(canonicalTitle)
+		title := strings.TrimSpace(anilistTitle)
 		if title == "" {
-			title = preferredDisplay
+			title = pres.DisplayTitle
 		}
 		if title == "" {
 			title = g.fallbackTitle
 		}
-		if title == "" && len(g.keys) > 0 {
+		if title == "" {
 			title = g.keys[0]
 		}
-		cover := preferredCover
+		cover := pres.CustomCoverURL
 		if cover == "" {
 			cover = metaCover
 		}
@@ -412,23 +383,36 @@ func (s *Service) finalizeLibraryGroup(g *libraryGroup, resolver *seriesResolver
 			AniListID:      g.anilistID,
 			Title:          title,
 			AniListTitle:   anilistTitle,
-			DisplayTitle:   preferredDisplay,
-			CustomCoverURL: preferredCover,
+			DisplayTitle:   pres.DisplayTitle,
+			CustomCoverURL: pres.CustomCoverURL,
 			CoverURL:       cover,
 			Matched:        true,
-			ManualOverride: manual,
-			HasMapping:     hasMapping,
+			ManualOverride: pres.ManualOverride,
+			HasMapping:     pres.HasMapping,
 			TorrentCount:   len(torrents),
 			TotalBytes:     g.totalBytes,
 			Torrents:       torrents,
 		}
 	}
 
-	title := preferredDisplay
+	keyMappings := make([]store.TitleMappingRecord, 0, len(g.keys))
+	for _, key := range g.keys {
+		m := resolver.mappingForNorm(key)
+		if m == nil {
+			continue
+		}
+		if m.AniListID > 0 {
+			continue
+		}
+		keyMappings = append(keyMappings, *m)
+	}
+	pres := seriesPresentationForAniList(keyMappings)
+
+	title := pres.DisplayTitle
 	if title == "" {
 		title = g.fallbackTitle
 	}
-	if title == "" && len(g.keys) > 0 {
+	if title == "" {
 		title = g.keys[0]
 	}
 	return LibrarySeries{
@@ -436,12 +420,12 @@ func (s *Service) finalizeLibraryGroup(g *libraryGroup, resolver *seriesResolver
 		NormalizedKey:  g.keys[0],
 		NormalizedKeys: normalizedKeys,
 		Title:          title,
-		DisplayTitle:   preferredDisplay,
-		CustomCoverURL: preferredCover,
-		CoverURL:       preferredCover,
+		DisplayTitle:   pres.DisplayTitle,
+		CustomCoverURL: pres.CustomCoverURL,
+		CoverURL:       pres.CustomCoverURL,
 		Matched:        false,
-		ManualOverride: manual,
-		HasMapping:     hasMapping,
+		ManualOverride: pres.ManualOverride,
+		HasMapping:     pres.HasMapping,
 		TorrentCount:   len(torrents),
 		TotalBytes:     g.totalBytes,
 		Torrents:       torrents,

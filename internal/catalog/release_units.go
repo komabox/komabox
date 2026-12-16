@@ -25,6 +25,12 @@ var (
 
 var releaseUnitNumberRe = regexp.MustCompile(`^\d{1,4}(?:\.\d{1,2})?$`)
 
+var nonSeriesFolderNorms = map[string]bool{
+	"extra": true, "extras": true, "bonus": true, "omake": true,
+	"special": true, "specials": true, "cover": true, "covers": true,
+	"art": true, "artbook": true, "artbooks": true,
+}
+
 // ReleaseUnit describes one archive file or loose-image chapter folder with its
 // parser-derived numbers, explicit overrides, and effective numbers.
 type ReleaseUnit struct {

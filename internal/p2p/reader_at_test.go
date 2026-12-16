@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/anacrolix/torrent/bencode"
 	"github.com/anacrolix/torrent/metainfo"
@@ -215,5 +216,111 @@ func TestTorrentDirArchiveReadsSortedImages(t *testing.T) {
 	_ = rc.Close()
 	if string(body) != "page-two" {
 		t.Fatalf("unexpected page 1 body: %q", body)
+	}
+}
+
+func TestTorrentDirArchiveNaturalSortOrder(t *testing.T) {
+	tmp := t.TempDir()
+	torrentDir := filepath.Join(tmp, "torrents")
+	rootDir := filepath.Join(torrentDir, "Natural Sort Series")
+	if err := os.MkdirAll(rootDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"page10.png", "page2.png", "page1.png", "page20.png"} {
+		if err := os.WriteFile(filepath.Join(rootDir, name), []byte(name), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	infoHash, raw := buildVerifiedLocalMetainfo(t, rootDir, 16384)
+
+	st, err := store.Open(filepath.Join(tmp, "dir-natural.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	cfg := config.Load()
+	cfg.TorrentDir = torrentDir
+	cfg.DataDir = filepath.Join(tmp, "data")
+	mgr, err := NewManager(cfg, st, storage.NewManager(cfg, st), Options{DisableNetwork: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mgr.Close()
+
+	ctx := context.Background()
+	tor, err := mgr.addOrGetTorrent(ctx, infoHash, "", raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-tor.GotInfo()
+
+	arc, err := newTorrentDirArchive(tor.Files())
+	if err != nil {
+		t.Fatalf("newTorrentDirArchive: %v", err)
+	}
+	defer arc.Close()
+
+	want := []string{"page1.png", "page2.png", "page10.png", "page20.png"}
+	if arc.PageCount() != len(want) {
+		t.Fatalf("expected %d pages, got %d", len(want), arc.PageCount())
+	}
+	for i, w := range want {
+		got, err := arc.PageName(i)
+		if err != nil || got != w {
+			t.Fatalf("page %d: want %q, got %q (err=%v)", i, w, got, err)
+		}
+	}
+}
+
+func TestTorrentFileReaderAtCloseCancelsBlockedRead(t *testing.T) {
+	tmp := t.TempDir()
+	st, err := store.Open(filepath.Join(tmp, "reader-cancel.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	cfg := config.Load()
+	cfg.TorrentDir = filepath.Join(tmp, "torrents")
+	cfg.DataDir = filepath.Join(tmp, "data")
+	mgr, err := NewManager(cfg, st, storage.NewManager(cfg, st), Options{DisableNetwork: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mgr.Close()
+
+	infoHash, raw := makeTestBatchMetainfo()
+	ctx := context.Background()
+	tor, err := mgr.addOrGetTorrent(ctx, infoHash, "", raw)
+	if err != nil {
+		t.Fatalf("addOrGetTorrent: %v", err)
+	}
+	<-tor.GotInfo()
+
+	rdr := newTorrentFileReaderAt(context.Background(), tor, tor.Files()[0])
+	// Simulate detaching from an initial grace window context.
+	rdr.SetContext(context.Background())
+
+	readDone := make(chan error, 1)
+	go func() {
+		buf := make([]byte, 16)
+		_, readErr := rdr.ReadAt(buf, 0)
+		readDone <- readErr
+	}()
+
+	time.Sleep(50 * time.Millisecond)
+	if err := rdr.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+
+	select {
+	case readErr := <-readDone:
+		if readErr == nil {
+			t.Fatalf("expected blocked ReadAt to fail after Close")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatalf("ReadAt remained blocked after Close()")
 	}
 }

@@ -5,8 +5,10 @@ package catalog
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/komabox/komabox/internal/metadata"
 	"github.com/komabox/komabox/internal/store"
@@ -187,8 +189,8 @@ func TestUpdateTorrentCategoryUpdatesStore(t *testing.T) {
 	if err := svc.UpdateTorrentCategory(ctx, h1, "bad"); err == nil {
 		t.Fatalf("expected invalid category error")
 	}
-	if err := svc.UpdateTorrentCategory(ctx, "ffffffffffffffffffffffffffffffffffffffff", "3_1"); err == nil {
-		t.Fatalf("expected unknown hash error")
+	if err := svc.UpdateTorrentCategory(ctx, "ffffffffffffffffffffffffffffffffffffffff", "3_1"); !errors.Is(err, ErrTorrentNotFound) {
+		t.Fatalf("expected ErrTorrentNotFound for unknown hash, got %v", err)
 	}
 }
 
@@ -487,5 +489,227 @@ func TestListLibraryAllScopeIncludesMappingOnlyEntriesWithoutDuplicates(t *testi
 	}
 	if !mergedKeys["browse only sample"] || !mergedKeys["browse sample alt"] {
 		t.Fatalf("expected merged normalized keys, got %v", merged.NormalizedKeys)
+	}
+}
+
+func TestListLibraryExplicitUnmatchDoesNotLeakMatchedMapping(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "catalog-library-unmatch-leak.db"))
+	if err != nil {
+		t.Fatalf("Open store failed: %v", err)
+	}
+	defer st.Close()
+
+	ctx := context.Background()
+	hUnmatched := "5151515151515151515151515151515151515151"
+	hMatched := "5252525252525252525252525252525252525252"
+	hOther := "5353535353535353535353535353535353535353"
+
+	if err := st.UpsertTorrents(ctx, []store.TorrentRecord{
+		{InfoHash: hUnmatched, Title: "Sample Series Vol. 01", Category: "3_1", Size: 100},
+		{InfoHash: hMatched, Title: "Sample Series Vol. 02", Category: "3_1", Size: 100},
+		{InfoHash: hOther, Title: "Sample Series Vol. 03", Category: "3_1", Size: 100},
+	}); err != nil {
+		t.Fatalf("UpsertTorrents failed: %v", err)
+	}
+	if err := st.UpsertMetadata(ctx, store.MetadataRecord{
+		AniListID: 555,
+		Title:     "Canonical Five",
+		CoverURL:  "https://img.example.test/555.jpg",
+		ExpiresAt: 1<<62 - 1,
+	}); err != nil {
+		t.Fatalf("UpsertMetadata failed: %v", err)
+	}
+	if err := st.UpsertTitleMapping(ctx, store.TitleMappingRecord{
+		NormalizedTitle: "sample series",
+		AniListID:       555,
+		ManualOverride:  true,
+		DisplayTitle:    "Matched Display Title",
+		CustomCoverURL:  "https://img.example.test/leaked-cover.jpg",
+		UpdatedAt:       100,
+	}); err != nil {
+		t.Fatalf("UpsertTitleMapping failed: %v", err)
+	}
+	if err := st.UpsertTorrentMapping(ctx, store.TorrentMappingRecord{
+		InfoHash:  hUnmatched,
+		AniListID: 0,
+		UpdatedAt: 100,
+	}); err != nil {
+		t.Fatalf("UpsertTorrentMapping unmatch failed: %v", err)
+	}
+	if err := st.UpsertTorrentMapping(ctx, store.TorrentMappingRecord{
+		InfoHash:  hOther,
+		AniListID: 777,
+		UpdatedAt: 100,
+	}); err != nil {
+		t.Fatalf("UpsertTorrentMapping other failed: %v", err)
+	}
+
+	svc := NewService(st, nil, nil)
+	entries := []LibraryEntry{
+		{InfoHash: hUnmatched, Title: "Sample Series Vol. 01", Category: "3_1", Size: 100, State: "completed"},
+		{InfoHash: hMatched, Title: "Sample Series Vol. 02", Category: "3_1", Size: 100, State: "completed"},
+		{InfoHash: hOther, Title: "Sample Series Vol. 03", Category: "3_1", Size: 100, State: "completed"},
+	}
+	page, err := svc.ListLibrary(ctx, entries, LibraryQuery{Scope: "local"})
+	if err != nil {
+		t.Fatalf("ListLibrary failed: %v", err)
+	}
+	byID := map[string]LibrarySeries{}
+	for _, item := range page.Items {
+		byID[item.ID] = item
+	}
+
+	unmatched, ok := byID[FormatNyaaSeriesID("sample series")]
+	if !ok {
+		t.Fatalf("expected unmatched group, got %+v", page.Items)
+	}
+	if unmatched.Matched || unmatched.HasMapping || unmatched.ManualOverride {
+		t.Fatalf("expected explicitly unmatched group not to inherit matched flags, got %+v", unmatched)
+	}
+	if unmatched.CustomCoverURL != "" || unmatched.CoverURL != "" || unmatched.DisplayTitle != "" {
+		t.Fatalf("expected explicitly unmatched group not to leak matched cover/display title, got %+v", unmatched)
+	}
+	if unmatched.Title != "Sample Series" {
+		t.Fatalf("expected parsed series title %q, got %q", "Sample Series", unmatched.Title)
+	}
+
+	other, ok := byID["al:777"]
+	if !ok {
+		t.Fatalf("expected overridden al:777 group, got %+v", page.Items)
+	}
+	if other.Title == "Matched Display Title" || other.HasMapping || other.ManualOverride || other.CustomCoverURL != "" {
+		t.Fatalf("expected al:777 override not to inherit al:555 mapping presentation, got %+v", other)
+	}
+}
+
+func TestListLibraryTorrentOverrideMatchesGetSeriesPresentation(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "catalog-library-override-consistency.db"))
+	if err != nil {
+		t.Fatalf("Open store failed: %v", err)
+	}
+	defer st.Close()
+
+	ctx := context.Background()
+	h1 := "5454545454545454545454545454545454545454"
+	if err := st.UpsertTorrents(ctx, []store.TorrentRecord{{
+		InfoHash: h1,
+		Title:    "Sample Series Vol. 01",
+		Category: "3_1",
+		Size:     100,
+	}}); err != nil {
+		t.Fatalf("UpsertTorrents failed: %v", err)
+	}
+	if err := st.UpsertMetadata(ctx, store.MetadataRecord{
+		AniListID: 777,
+		Title:     "Official Seven",
+		CoverURL:  "https://img.example.test/777.jpg",
+		ExpiresAt: 1<<62 - 1,
+	}); err != nil {
+		t.Fatalf("UpsertMetadata failed: %v", err)
+	}
+	if err := st.UpsertTitleMapping(ctx, store.TitleMappingRecord{
+		NormalizedTitle: "different alias key",
+		AniListID:       777,
+		ManualOverride:  true,
+		CustomCoverURL:  "https://img.example.test/custom-777.jpg",
+		UpdatedAt:       200,
+	}); err != nil {
+		t.Fatalf("UpsertTitleMapping failed: %v", err)
+	}
+	if err := st.UpsertTorrentMapping(ctx, store.TorrentMappingRecord{
+		InfoHash:  h1,
+		AniListID: 777,
+		UpdatedAt: 100,
+	}); err != nil {
+		t.Fatalf("UpsertTorrentMapping failed: %v", err)
+	}
+
+	svc := NewService(st, nil, nil)
+	detail, err := svc.GetSeries(ctx, "al:777")
+	if err != nil {
+		t.Fatalf("GetSeries failed: %v", err)
+	}
+	page, err := svc.ListLibrary(ctx, []LibraryEntry{{
+		InfoHash: h1,
+		Title:    "Sample Series Vol. 01",
+		Category: "3_1",
+		Size:     100,
+		State:    "completed",
+	}}, LibraryQuery{Scope: "local"})
+	if err != nil {
+		t.Fatalf("ListLibrary failed: %v", err)
+	}
+	if len(page.Items) != 1 || page.Items[0].ID != "al:777" {
+		t.Fatalf("expected single al:777 group, got %+v", page.Items)
+	}
+	item := page.Items[0]
+	if item.ManualOverride != detail.ManualOverride || !item.ManualOverride {
+		t.Fatalf("expected ManualOverride consistent with GetSeries (library=%v detail=%v)", item.ManualOverride, detail.ManualOverride)
+	}
+	if item.CoverURL != detail.CoverURL || item.CustomCoverURL != "https://img.example.test/custom-777.jpg" {
+		t.Fatalf("expected CustomCoverURL/CoverURL consistent with GetSeries: library=%+v detail=%+v", item, detail)
+	}
+	if !item.HasMapping {
+		t.Fatalf("expected HasMapping=true for al:777 with alias mapping, got %+v", item)
+	}
+}
+
+func TestListLibraryPropagatesStoreError(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "catalog-library-closed.db"))
+	if err != nil {
+		t.Fatalf("Open store failed: %v", err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatalf("Close store failed: %v", err)
+	}
+
+	svc := NewService(st, nil, nil)
+	if _, err := svc.ListLibrary(context.Background(), nil, LibraryQuery{Scope: "local"}); err == nil {
+		t.Fatalf("expected ListLibrary to propagate store read error")
+	}
+}
+
+func TestNormalizeMappingKeysAndNowFnTimestamps(t *testing.T) {
+	keys := NormalizeMappingKeys([]string{"  Sample Key ", "", "SAMPLE KEY", "Other Key", "other key"})
+	if len(keys) != 2 || keys[0] != "sample key" || keys[1] != "other key" {
+		t.Fatalf("unexpected NormalizeMappingKeys output: %v", keys)
+	}
+
+	st, err := store.Open(filepath.Join(t.TempDir(), "catalog-nowfn.db"))
+	if err != nil {
+		t.Fatalf("Open store failed: %v", err)
+	}
+	defer st.Close()
+
+	ctx := context.Background()
+	h1 := "5656565656565656565656565656565656565656"
+	if err := st.UpsertTorrents(ctx, []store.TorrentRecord{{
+		InfoHash: h1,
+		Title:    "Sample Series Vol. 01",
+		Category: "3_1",
+	}}); err != nil {
+		t.Fatalf("UpsertTorrents failed: %v", err)
+	}
+
+	fixed := time.Unix(1712345678, 0).UTC()
+	svc := NewService(st, nil, nil)
+	svc.nowFn = func() time.Time { return fixed }
+
+	if err := svc.UpdateTorrentMatch(ctx, h1, 555); err != nil {
+		t.Fatalf("UpdateTorrentMatch failed: %v", err)
+	}
+	tm, err := st.GetTorrentMapping(ctx, h1)
+	if err != nil || tm == nil || tm.UpdatedAt != fixed.Unix() {
+		t.Fatalf("expected UpdateTorrentMatch to use svc.nowFn(), got %+v err=%v", tm, err)
+	}
+
+	if err := svc.SaveManualTitleMappings(ctx, []string{"Key One", "KEY ONE", "Key Two"}, 555, "Custom", "https://img.example.test/c.jpg"); err != nil {
+		t.Fatalf("SaveManualTitleMappings failed: %v", err)
+	}
+	for _, k := range []string{"key one", "key two"} {
+		m, err := st.GetTitleMapping(ctx, k)
+		if err != nil || m == nil || m.AniListID != 555 || !m.ManualOverride || m.UpdatedAt != fixed.Unix() {
+			t.Fatalf("expected saved manual mapping for %q, got %+v err=%v", k, m, err)
+		}
 	}
 }

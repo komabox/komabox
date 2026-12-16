@@ -150,7 +150,7 @@ func TestStreamEngineDebridNestedBundleServesRequestedChapter(t *testing.T) {
 		cdnURL: "https://cdn.example.test/bundle.zip",
 	}
 
-	eng := NewEngine(cfg, st, debrid.NewManager(debClient, st), nil, rangeCDNClient(bundle))
+	eng := NewEngine(cfg, st, nil, debrid.NewManager(debClient, st), nil, rangeCDNClient(bundle))
 	eng.graceWindow = 100 * time.Millisecond
 	defer eng.Close()
 
@@ -193,7 +193,7 @@ func TestStreamEngineDebridResolveOutlivesShortGraceWindow(t *testing.T) {
 	cfg := config.Load()
 	cfg.DataDir = filepath.Join(tmp, "data")
 	cfg.TorrentDir = filepath.Join(tmp, "torrents")
-	eng := NewEngine(cfg, st, debrid.NewManager(debClient, st), nil, rangeCDNClient(chapter))
+	eng := NewEngine(cfg, st, nil, debrid.NewManager(debClient, st), nil, rangeCDNClient(chapter))
 	eng.graceWindow = 10 * time.Millisecond
 	defer eng.Close()
 
@@ -230,7 +230,7 @@ func TestStreamEngineCoalescesConcurrentDebridResolves(t *testing.T) {
 	cfg := config.Load()
 	cfg.DataDir = filepath.Join(tmp, "data")
 	cfg.TorrentDir = filepath.Join(tmp, "torrents")
-	eng := NewEngine(cfg, st, debrid.NewManager(debClient, st), nil, rangeCDNClient(chapter))
+	eng := NewEngine(cfg, st, nil, debrid.NewManager(debClient, st), nil, rangeCDNClient(chapter))
 	defer eng.Close()
 
 	tok, _ := catalog.EncodeReleaseToken(catalog.ReleaseTokenPayload{
@@ -284,7 +284,7 @@ func TestStreamEngineCachesDebridResolutionAcrossPlaceholderPolls(t *testing.T) 
 	cfg := config.Load()
 	cfg.DataDir = filepath.Join(tmp, "data")
 	cfg.TorrentDir = filepath.Join(tmp, "torrents")
-	eng := NewEngine(cfg, st, debrid.NewManager(debClient, st), nil, &http.Client{})
+	eng := NewEngine(cfg, st, nil, debrid.NewManager(debClient, st), nil, &http.Client{})
 	defer eng.Close()
 
 	tok, _ := catalog.EncodeReleaseToken(catalog.ReleaseTokenPayload{
@@ -316,7 +316,7 @@ func TestStreamEngineRefreshesDebridResolutionAfterCacheTTL(t *testing.T) {
 	cfg := config.Load()
 	cfg.DataDir = filepath.Join(tmp, "data")
 	cfg.TorrentDir = filepath.Join(tmp, "torrents")
-	eng := NewEngine(cfg, st, debrid.NewManager(debClient, st), nil, &http.Client{})
+	eng := NewEngine(cfg, st, nil, debrid.NewManager(debClient, st), nil, &http.Client{})
 	eng.debridResolveTTL = 100 * time.Millisecond
 	defer eng.Close()
 
@@ -363,13 +363,14 @@ func TestStreamEngineFallsBackToP2PWhenDebridArchiveIsUnreadable(t *testing.T) {
 		cdnURL: "https://cdn.example.test/bundle.zip",
 	}
 
-	p2pMgr, err := p2p.NewManager(cfg, st, storage.NewManager(cfg, st), p2p.Options{DisableNetwork: true})
+	storageMgr := storage.NewManager(cfg, st)
+	p2pMgr, err := p2p.NewManager(cfg, st, storageMgr, p2p.Options{DisableNetwork: true})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer p2pMgr.Close()
 
-	eng := NewEngine(cfg, st, debrid.NewManager(debClient, st), p2pMgr, rangeCDNClient(bundle))
+	eng := NewEngine(cfg, st, storageMgr, debrid.NewManager(debClient, st), p2pMgr, rangeCDNClient(bundle))
 	eng.graceWindow = 50 * time.Millisecond
 	defer eng.Close()
 
@@ -461,13 +462,14 @@ func TestStreamEngineDebridRangeAndP2PPlaceholder(t *testing.T) {
 
 	tb := debrid.NewTorBoxClient("https://api.example.test", "test-key", "komabox-test/0.1", httpClient)
 	debMgr := debrid.NewManager(tb, st)
-	p2pMgr, err := p2p.NewManager(cfg, st, storage.NewManager(cfg, st), p2p.Options{DisableNetwork: true})
+	storageMgr := storage.NewManager(cfg, st)
+	p2pMgr, err := p2p.NewManager(cfg, st, storageMgr, p2p.Options{DisableNetwork: true})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer p2pMgr.Close()
 
-	eng := NewEngine(cfg, st, debMgr, p2pMgr, httpClient)
+	eng := NewEngine(cfg, st, storageMgr, debMgr, p2pMgr, httpClient)
 	eng.graceWindow = 100 * time.Millisecond
 	defer eng.Close()
 
@@ -764,13 +766,14 @@ func newDebridRAREngine(t *testing.T, rarBytes []byte, hash string, httpClient *
 		cached: map[string]debrid.CachedTorrent{hash: {Hash: hash, Name: "Sample Series v01.rar"}},
 		cdnURL: "https://cdn.example.test/archive.rar",
 	}
-	p2pMgr, err := p2p.NewManager(cfg, st, storage.NewManager(cfg, st), p2p.Options{DisableNetwork: true})
+	storageMgr := storage.NewManager(cfg, st)
+	p2pMgr, err := p2p.NewManager(cfg, st, storageMgr, p2p.Options{DisableNetwork: true})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = p2pMgr.Close() })
 
-	eng := NewEngine(cfg, st, debrid.NewManager(debClient, st), p2pMgr, httpClient)
+	eng := NewEngine(cfg, st, storageMgr, debrid.NewManager(debClient, st), p2pMgr, httpClient)
 	eng.graceWindow = 200 * time.Millisecond
 	t.Cleanup(func() { eng.Close() })
 
@@ -1168,7 +1171,8 @@ func TestBatchTorrentLocalV1DoesNotTriggerP2PForDebridV2(t *testing.T) {
 	cfg.DataDir = tmp
 	cfg.TorrentDir = filepath.Join(tmp, "torrents")
 
-	p2pMgr, err := p2p.NewManager(cfg, st, storage.NewManager(cfg, st), p2p.Options{DisableNetwork: true})
+	storageMgr := storage.NewManager(cfg, st)
+	p2pMgr, err := p2p.NewManager(cfg, st, storageMgr, p2p.Options{DisableNetwork: true})
 	if err != nil {
 		t.Fatalf("NewManager failed: %v", err)
 	}
@@ -1258,7 +1262,7 @@ func TestBatchTorrentLocalV1DoesNotTriggerP2PForDebridV2(t *testing.T) {
 	}
 	debMgr := debrid.NewManager(debClient, st)
 
-	eng := NewEngine(cfg, st, debMgr, p2pMgr, httpClient)
+	eng := NewEngine(cfg, st, storageMgr, debMgr, p2pMgr, httpClient)
 	defer eng.Close()
 
 	// 1. Opening local v1 resolves from local disk without hitting Debrid.
@@ -1351,7 +1355,7 @@ func TestStreamEngineProbeProviderOnPlay(t *testing.T) {
 		supportsCacheCheck: &probeDisabled,
 		cdnURL:             "https://cdn.example.test/probe-v01.cbz",
 	}
-	eng := NewEngine(cfg, st, debrid.NewManager(debClient, st), nil, httpClient)
+	eng := NewEngine(cfg, st, nil, debrid.NewManager(debClient, st), nil, httpClient)
 	defer eng.Close()
 
 	tok, _ := catalog.EncodeReleaseToken(catalog.ReleaseTokenPayload{
@@ -1404,7 +1408,7 @@ func TestStreamEngineProbeRetentionToggle(t *testing.T) {
 	if !cfg.DeleteUncachedProbe {
 		t.Fatalf("expected DeleteUncachedProbe default true")
 	}
-	eng := NewEngine(cfg, st, debrid.NewManager(debClient, st), nil, &http.Client{})
+	eng := NewEngine(cfg, st, nil, debrid.NewManager(debClient, st), nil, &http.Client{})
 	defer eng.Close()
 
 	hDelete := "8888888888888888888888888888888888888888"

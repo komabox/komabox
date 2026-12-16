@@ -6,13 +6,24 @@ package stream
 import (
 	"bytes"
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/komabox/komabox/internal/catalog"
 	"github.com/komabox/komabox/internal/config"
 )
+
+type stubPageArchive struct{}
+
+func (stubPageArchive) PageCount() int                  { return 1 }
+func (stubPageArchive) PageName(int) (string, error)    { return "001.png", nil }
+func (stubPageArchive) Close() error                    { return nil }
+func (stubPageArchive) OpenPage(context.Context, int) (io.ReadCloser, string, string, error) {
+	return io.NopCloser(bytes.NewReader(nil)), "001.png", "image/png", nil
+}
 
 func TestDebridRARCacheLimitUsageAndPurge(t *testing.T) {
 	tmp := t.TempDir()
@@ -21,7 +32,7 @@ func TestDebridRARCacheLimitUsageAndPurge(t *testing.T) {
 	cfg.TorrentDir = filepath.Join(tmp, "torrents")
 	cfg.DebridCacheLimitBytes = 10
 
-	eng := NewEngine(cfg, nil, nil, nil, nil)
+	eng := NewEngine(cfg, nil, nil, nil, nil, nil)
 	defer eng.Close()
 
 	cacheDir := cfg.DebridCacheDir()
@@ -62,5 +73,44 @@ func TestDebridRARCacheLimitUsageAndPurge(t *testing.T) {
 	}
 	if got := eng.DebridCacheBytes(); got != 0 {
 		t.Fatalf("expected 0 bytes after purge, got %d", got)
+	}
+}
+
+func TestDebridRARCacheEvictionAndPurgeDropArchiveHandlesAndActivityCheck(t *testing.T) {
+	tmp := t.TempDir()
+	cfg := config.Load()
+	cfg.DataDir = filepath.Join(tmp, "data")
+	cfg.TorrentDir = filepath.Join(tmp, "torrents")
+
+	eng := NewEngine(cfg, nil, nil, nil, nil, nil)
+	defer eng.Close()
+
+	hash := "1111111111111111111111111111111111111111"
+	dst, ok := eng.debridRARCachePath(hash, "Series/v02.cbr")
+	if !ok {
+		t.Fatalf("expected valid debrid RAR cache path")
+	}
+	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dst, []byte("stub"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if !eng.hasDebridRARActivity(hash, "Series/v02.cbr") {
+		t.Fatalf("expected existing cached RAR file to report Debrid RAR activity")
+	}
+	if eng.hasDebridRARActivity(hash, "Series/v02.cbz") {
+		t.Fatalf("non-RAR archive should not report Debrid RAR activity")
+	}
+
+	tok, err := catalog.EncodeReleaseToken(catalog.ReleaseTokenPayload{InfoHash: hash, FileIndex: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	eng.archives.Put(tok, stubPageArchive{})
+	eng.EvictInfoHash(hash)
+	if _, found := eng.archives.Get(tok); found {
+		t.Fatalf("expected EvictInfoHash to evict cached archive handle for %s", hash)
 	}
 }

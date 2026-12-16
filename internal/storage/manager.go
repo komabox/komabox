@@ -52,6 +52,8 @@ type Manager struct {
 	usageMu     sync.Mutex
 	cachedUsage StorageUsage
 	usageAt     time.Time
+
+	evictMu sync.Mutex
 }
 
 // NewManager constructs a Local Torrent Storage manager.
@@ -172,6 +174,9 @@ func (m *Manager) EnforceStorageLimit(ctx context.Context) error {
 	if m == nil || m.store == nil {
 		return nil
 	}
+	m.evictMu.Lock()
+	defer m.evictMu.Unlock()
+
 	limit := m.getConfig().StorageLimitBytes
 	if limit <= 0 {
 		return nil
@@ -226,6 +231,9 @@ func (m *Manager) PurgeCacheTorrents(ctx context.Context) (int, error) {
 	if m == nil || m.store == nil {
 		return 0, nil
 	}
+	m.evictMu.Lock()
+	defer m.evictMu.Unlock()
+
 	evictable, err := m.store.ListEvictableTorrents(ctx)
 	if err != nil {
 		return 0, err
@@ -290,16 +298,24 @@ func (m *Manager) RemoveTorrentWithFallbackName(ctx context.Context, infoHash st
 	if deleteFiles && rec != nil {
 		torrentDir := m.TorrentDir()
 		targetPath := rec.StoragePath
-		if (targetPath == "" || filepath.Clean(targetPath) == filepath.Clean(torrentDir)) && fallbackName != "" {
-			targetPath = filepath.Join(torrentDir, fallbackName)
+		sameAsRoot := false
+		if targetPath != "" && torrentDir != "" {
+			absTarget, errT := filepath.Abs(targetPath)
+			absRoot, errR := filepath.Abs(torrentDir)
+			sameAsRoot = errT == nil && errR == nil && filepath.Clean(absTarget) == filepath.Clean(absRoot)
+		}
+		if (targetPath == "" || sameAsRoot) && strings.TrimSpace(fallbackName) != "" {
+			if safeName := SanitizeEntryName(fallbackName, ""); safeName != "" {
+				targetPath = filepath.Join(torrentDir, safeName)
+			}
 		}
 		if targetPath != "" {
-			// Guard against deleting anything outside the managed torrent directory.
-			cleanPath := filepath.Clean(targetPath)
-			cleanRoot := filepath.Clean(torrentDir)
-			if cleanPath != cleanRoot && strings.HasPrefix(cleanPath, cleanRoot+string(filepath.Separator)) {
-				_ = os.RemoveAll(cleanPath)
-				_ = os.Remove(cleanPath + ".part")
+			// Guard against deleting anything outside the managed torrent directory, including symlink escapes.
+			if resolvedTarget, contained := ResolveContainedNewPath(torrentDir, targetPath); contained {
+				if err := os.RemoveAll(resolvedTarget); err != nil && !os.IsNotExist(err) {
+					return fmt.Errorf("remove torrent files: %w", err)
+				}
+				_ = os.Remove(resolvedTarget + ".part")
 			}
 		}
 	}

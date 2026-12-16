@@ -13,20 +13,6 @@ import (
 	"github.com/komabox/komabox/internal/transfer"
 )
 
-func normalizeLibraryKeys(raw []string) []string {
-	seen := make(map[string]bool, len(raw))
-	keys := make([]string, 0, len(raw))
-	for _, k := range raw {
-		key := strings.ToLower(strings.TrimSpace(k))
-		if key == "" || seen[key] {
-			continue
-		}
-		seen[key] = true
-		keys = append(keys, key)
-	}
-	return keys
-}
-
 func (s *Server) buildLibraryEntries(ctx context.Context) ([]catalog.LibraryEntry, error) {
 	recs, err := s.store.ListP2PTorrentsWithMeta(ctx)
 	if err != nil {
@@ -135,7 +121,7 @@ func (s *Server) handleAdminLibraryUpdateSeries(w http.ResponseWriter, r *http.R
 		writeError(w, http.StatusBadRequest, "invalid json body")
 		return
 	}
-	keys := normalizeLibraryKeys(body.NormalizedTitles)
+	keys := catalog.NormalizeMappingKeys(body.NormalizedTitles)
 	if len(keys) == 0 {
 		writeError(w, http.StatusBadRequest, "normalizedTitles is required")
 		return
@@ -168,14 +154,14 @@ func (s *Server) handleAdminLibraryResetMapping(w http.ResponseWriter, r *http.R
 		writeError(w, http.StatusBadRequest, "invalid json body")
 		return
 	}
-	keys := normalizeLibraryKeys(body.NormalizedTitles)
+	keys := catalog.NormalizeMappingKeys(body.NormalizedTitles)
 	if len(keys) == 0 {
 		writeError(w, http.StatusBadRequest, "normalizedTitles is required")
 		return
 	}
 	for _, key := range keys {
 		if err := s.store.DeleteTitleMapping(r.Context(), key); err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
+			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
 	}
@@ -286,9 +272,14 @@ func (s *Server) handleAdminLibraryUpdateTorrentCategory(w http.ResponseWriter, 
 		writeError(w, http.StatusBadRequest, "invalid json body")
 		return
 	}
-	if err := s.catalog.UpdateTorrentCategory(r.Context(), r.PathValue("infoHash"), body.Category); err != nil {
+	cat := strings.TrimSpace(body.Category)
+	if err := s.catalog.UpdateTorrentCategory(r.Context(), r.PathValue("infoHash"), cat); err != nil {
+		if errors.Is(err, catalog.ErrTorrentNotFound) {
+			writeError(w, http.StatusNotFound, err.Error())
+			return
+		}
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "category": body.Category})
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "category": cat})
 }

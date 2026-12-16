@@ -8,9 +8,14 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"sync"
 	"testing"
 
 	"github.com/komabox/komabox/internal/config"
+	"github.com/komabox/komabox/internal/store"
+	"github.com/komabox/komabox/internal/stream"
 )
 
 func TestAdminSettingsRejectInvalidPatchAtomically(t *testing.T) {
@@ -79,7 +84,96 @@ func TestAdminSettingsAndServicesShareRuntimeFanOut(t *testing.T) {
 	if notifications != 2 {
 		t.Fatalf("expected both admin paths to publish through the runtime, got %d notifications", notifications)
 	}
-	if svc, ok := rt.Current().DebridService("torbox"); !ok || !svc.Enabled || svc.Credentials["apiKey"] != "tb-1234567890" {
-		t.Fatalf("expected torbox saved via runtime, got %+v ok=%v", svc, ok)
+	var foundTorbox bool
+	for _, svc := range rt.Current().DebridServices {
+		if svc.ID == "torbox" && svc.Enabled && svc.Credentials["apiKey"] == "tb-1234567890" {
+			foundTorbox = true
+			break
+		}
+	}
+	if !foundTorbox {
+		t.Fatalf("expected torbox saved via runtime, got %+v", rt.Current().DebridServices)
+	}
+}
+
+func TestAdminConcurrentServiceUpdatesPreserveBothChanges(t *testing.T) {
+	t.Setenv("KOMABOX_TORBOX_API_KEY", "")
+	t.Setenv("KOMABOX_REALDEBRID_API_KEY", "")
+	cfg := config.Load()
+	cfg.AdminKey = testAdminKey
+	rt := testRuntime(t, cfg)
+	router := withTestAdmin(NewRouter(rt, nil, nil, nil))
+
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodPut, "/admin/api/services/torbox",
+			bytes.NewBufferString(`{"enabled":true,"credentials":{"apiKey":"tb-concurrent"}}`)))
+		if rec.Code != http.StatusOK {
+			t.Errorf("torbox update failed: %d %s", rec.Code, rec.Body.String())
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodPut, "/admin/api/services/realdebrid",
+			bytes.NewBufferString(`{"enabled":true,"credentials":{"apiKey":"rd-concurrent"}}`)))
+		if rec.Code != http.StatusOK {
+			t.Errorf("realdebrid update failed: %d %s", rec.Code, rec.Body.String())
+		}
+	}()
+	wg.Wait()
+
+	byID := make(map[string]config.DebridServiceConfig)
+	for _, svc := range rt.Current().DebridServices {
+		byID[svc.ID] = svc
+	}
+	if !byID["torbox"].Enabled || byID["torbox"].Credentials["apiKey"] != "tb-concurrent" {
+		t.Fatalf("lost torbox update: %+v", byID)
+	}
+	if !byID["realdebrid"].Enabled || byID["realdebrid"].Credentials["apiKey"] != "rd-concurrent" {
+		t.Fatalf("lost realdebrid update: %+v", byID)
+	}
+}
+
+func TestAdminCachePurgeAllCachesPurgesDebridDiskCache(t *testing.T) {
+	tmp := t.TempDir()
+	st, err := store.Open(filepath.Join(tmp, "purge.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	cfg := config.Load()
+	cfg.AdminKey = testAdminKey
+	cfg.DataDir = filepath.Join(tmp, "data")
+	cfg.TorrentDir = filepath.Join(tmp, "torrents")
+
+	eng := stream.NewEngine(cfg, st, nil, nil, nil, nil)
+	defer eng.Close()
+
+	rarFile := filepath.Join(cfg.DebridCacheDir(), "1111111111111111111111111111111111111111", "vol1.cbr")
+	if err := os.MkdirAll(filepath.Dir(rarFile), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(rarFile, []byte("cached-rar-bytes"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	router := withTestAdmin(NewRouterWithDeps(Dependencies{
+		Runtime: testRuntime(t, cfg),
+		Store:   st,
+		Stream:  eng,
+	}))
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/admin/api/cache/purge",
+		bytes.NewBufferString(`{"scope":"all_caches"}`)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on all_caches purge, got %d body=%s", rec.Code, rec.Body.String())
+	}
+	if _, err := os.Stat(rarFile); !os.IsNotExist(err) {
+		t.Fatalf("expected on-disk Debrid RAR cache file purged for all_caches, stat err=%v", err)
 	}
 }

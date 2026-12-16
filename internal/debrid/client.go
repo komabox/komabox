@@ -77,16 +77,21 @@ type DebridClient interface {
 	ResolveOrQueueFile(ctx context.Context, magnet, infoHash, filePath string, allowUncached bool) (ResolveResult, error)
 }
 
+type userTorrentsFlight struct {
+	done  chan struct{}
+	items []UserTorrent
+	err   error
+}
+
 type userTorrentsCache struct {
-	mu           sync.Mutex
-	items        []UserTorrent
-	fetchedAt    time.Time
-	hasValue     bool
-	refreshing   bool
-	inflightDone chan struct{}
-	inflightRes  []UserTorrent
-	inflightErr  error
-	bypassNext   bool
+	mu         sync.Mutex
+	items      []UserTorrent
+	fetchedAt  time.Time
+	hasValue   bool
+	refreshing bool
+	inflight   *userTorrentsFlight
+	bypassNext bool
+	generation uint64
 }
 
 type freshUserTorrentsLister interface {
@@ -127,15 +132,6 @@ func NewMultiManager(clients []DebridClient, st *store.Store) *Manager {
 	return m
 }
 
-// SetClient hot-swaps the manager to a single DebridClient at runtime.
-func (m *Manager) SetClient(client DebridClient) {
-	if client == nil {
-		m.SetClients(nil)
-		return
-	}
-	m.SetClients([]DebridClient{client})
-}
-
 // SetClients hot-swaps the priority-ordered list of DebridClients at runtime.
 func (m *Manager) SetClients(clients []DebridClient) {
 	filtered := make([]DebridClient, 0, len(clients))
@@ -160,6 +156,7 @@ func (m *Manager) invalidateUserTorrentsCache() {
 	m.utCache.fetchedAt = time.Time{}
 	m.utCache.hasValue = false
 	m.utCache.bypassNext = true
+	m.utCache.generation++
 	m.utCache.mu.Unlock()
 }
 
@@ -538,51 +535,78 @@ func (m *Manager) ListUserTorrents(ctx context.Context) ([]UserTorrent, error) {
 			out := cloneUserTorrents(m.utCache.items)
 			if !m.utCache.refreshing {
 				m.utCache.refreshing = true
-				go m.refreshUserTorrentsBackground()
+				gen := m.utCache.generation
+				go m.refreshUserTorrentsBackground(gen)
 			}
 			m.utCache.mu.Unlock()
 			return out, nil
 		}
 	}
 
-	if done := m.utCache.inflightDone; done != nil {
+	if flight := m.utCache.inflight; flight != nil {
 		m.utCache.mu.Unlock()
 		select {
-		case <-done:
-			m.utCache.mu.Lock()
-			res := cloneUserTorrents(m.utCache.inflightRes)
-			err := m.utCache.inflightErr
-			m.utCache.mu.Unlock()
-			return res, err
+		case <-flight.done:
+			if flight.err != nil {
+				return nil, flight.err
+			}
+			return cloneUserTorrents(flight.items), nil
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		}
 	}
 
-	done := make(chan struct{})
-	m.utCache.inflightDone = done
+	flight := &userTorrentsFlight{done: make(chan struct{})}
+	m.utCache.inflight = flight
+	startGen := m.utCache.generation
 	bypassRemote := m.utCache.bypassNext
 	m.utCache.bypassNext = false
 	m.utCache.mu.Unlock()
 
-	items, err := m.fetchUserTorrentsFromClients(ctx, clients, bypassRemote)
+	go func() {
+		var (
+			items []UserTorrent
+			err   error
+		)
+		completed := false
+		defer func() {
+			if !completed {
+				if r := recover(); r != nil {
+					err = errors.New("debrid user torrent refresh panicked")
+				} else {
+					err = errors.New("debrid user torrent refresh aborted")
+				}
+			}
+			flight.items = items
+			flight.err = err
+			m.utCache.mu.Lock()
+			if err == nil && m.utCache.generation == startGen {
+				m.utCache.items = items
+				m.utCache.fetchedAt = m.nowFn()
+				m.utCache.hasValue = true
+			}
+			if m.utCache.inflight == flight {
+				m.utCache.inflight = nil
+			}
+			close(flight.done)
+			m.utCache.mu.Unlock()
+		}()
 
-	m.utCache.mu.Lock()
-	if err == nil {
-		m.utCache.items = items
-		m.utCache.fetchedAt = m.nowFn()
-		m.utCache.hasValue = true
-	}
-	m.utCache.inflightRes = items
-	m.utCache.inflightErr = err
-	m.utCache.inflightDone = nil
-	close(done)
-	m.utCache.mu.Unlock()
+		fetchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), DefaultResolveTimeout)
+		defer cancel()
+		items, err = m.fetchUserTorrentsFromClients(fetchCtx, clients, bypassRemote)
+		completed = true
+	}()
 
-	if err != nil {
-		return nil, err
+	select {
+	case <-flight.done:
+		if flight.err != nil {
+			return nil, flight.err
+		}
+		return cloneUserTorrents(flight.items), nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
 	}
-	return cloneUserTorrents(items), nil
 }
 
 // ListUserTorrentsFresh bypasses the in-memory cache and queries all active Debrid providers directly,
@@ -592,21 +616,34 @@ func (m *Manager) ListUserTorrentsFresh(ctx context.Context) ([]UserTorrent, err
 	if len(clients) == 0 {
 		return nil, nil
 	}
+	m.utCache.mu.Lock()
+	startGen := m.utCache.generation
+	m.utCache.mu.Unlock()
+
 	items, err := m.fetchUserTorrentsFromClients(ctx, clients, true)
 	if err != nil {
 		return nil, err
 	}
 	m.utCache.mu.Lock()
-	m.utCache.items = items
-	m.utCache.fetchedAt = m.nowFn()
-	m.utCache.hasValue = true
-	m.utCache.bypassNext = false
+	if m.utCache.generation == startGen {
+		m.utCache.items = items
+		m.utCache.fetchedAt = m.nowFn()
+		m.utCache.hasValue = true
+		m.utCache.bypassNext = false
+	}
 	m.utCache.mu.Unlock()
 	return cloneUserTorrents(items), nil
 }
 
-func (m *Manager) refreshUserTorrentsBackground() {
-	bgCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+func (m *Manager) refreshUserTorrentsBackground(startGen uint64) {
+	defer func() {
+		if recover() != nil {
+			m.utCache.mu.Lock()
+			m.utCache.refreshing = false
+			m.utCache.mu.Unlock()
+		}
+	}()
+	bgCtx, cancel := context.WithTimeout(context.Background(), DefaultResolveTimeout)
 	defer cancel()
 	clients := m.enabledClients()
 	var (
@@ -618,7 +655,7 @@ func (m *Manager) refreshUserTorrentsBackground() {
 	}
 	m.utCache.mu.Lock()
 	m.utCache.refreshing = false
-	if err == nil && len(clients) > 0 {
+	if err == nil && len(clients) > 0 && m.utCache.generation == startGen {
 		m.utCache.items = items
 		m.utCache.fetchedAt = m.nowFn()
 		m.utCache.hasValue = true

@@ -20,6 +20,7 @@ import (
 
 // Targets are the live subsystems that react to runtime settings changes.
 type Targets struct {
+	Context  context.Context
 	Logs     *logging.Manager
 	Nyaa     *nyaa.Client
 	Debrid   *debrid.Manager
@@ -64,12 +65,15 @@ func Subscribe(rt *config.Runtime, t Targets) {
 		rt.Subscribe(func(_, cur config.Config) { t.Stream.UpdateConfig(cur) })
 	}
 	rt.Subscribe(func(old, cur config.Config) {
-		storageChanged := t.Storage != nil && old.StorageLimitBytes != cur.StorageLimitBytes
-		debridCacheChanged := t.Stream != nil && old.DebridCacheLimitBytes != cur.DebridCacheLimitBytes
+		storageChanged := t.Storage != nil && cur.StorageLimitBytes > 0 && old.StorageLimitBytes != cur.StorageLimitBytes
+		debridCacheChanged := t.Stream != nil && cur.DebridCacheLimitBytes > 0 && old.DebridCacheLimitBytes != cur.DebridCacheLimitBytes
 		if !storageChanged && !debridCacheChanged {
 			return
 		}
-		bg := context.Background()
+		bg := t.Context
+		if bg == nil {
+			bg = context.Background()
+		}
 		go func() {
 			if storageChanged {
 				if err := t.Storage.EnforceStorageLimit(bg); err != nil {

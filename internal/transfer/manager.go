@@ -59,6 +59,12 @@ type Manager struct {
 
 	mu         sync.Mutex
 	debridJobs map[string]*debridDownloadJob
+
+	hashLocksMu sync.Mutex
+	hashLocks   map[string]*sync.Mutex
+
+	onStopMu sync.RWMutex
+	onStop   func(infoHash string)
 }
 
 // NewManager constructs a transfer Manager.
@@ -93,7 +99,34 @@ func NewManager(
 		downloadHTTP: downloadHTTP,
 		pollInterval: defaultDebridPollInterval,
 		debridJobs:   make(map[string]*debridDownloadJob),
+		hashLocks:    make(map[string]*sync.Mutex),
 	}
+}
+
+// SetOnStop registers a callback invoked by StopTransfer (e.g. to evict cached archive handles
+// before storage deletes files on disk).
+func (m *Manager) SetOnStop(fn func(infoHash string)) {
+	if m == nil {
+		return
+	}
+	m.onStopMu.Lock()
+	m.onStop = fn
+	m.onStopMu.Unlock()
+}
+
+func (m *Manager) lockHash(hash string) func() {
+	m.hashLocksMu.Lock()
+	if m.hashLocks == nil {
+		m.hashLocks = make(map[string]*sync.Mutex)
+	}
+	l := m.hashLocks[hash]
+	if l == nil {
+		l = &sync.Mutex{}
+		m.hashLocks[hash] = l
+	}
+	m.hashLocksMu.Unlock()
+	l.Lock()
+	return l.Unlock
 }
 
 // UpdateConfig refreshes the transfer manager's runtime config and propagates it to storage and P2P.
@@ -325,7 +358,8 @@ func (m *Manager) StopDebridJob(infoHash string) bool {
 	return m.cancelDebridJobAndWait(strings.ToLower(strings.TrimSpace(infoHash)), false, true)
 }
 
-// StopTransfer halts any active Debrid HTTPS job and drops any live P2P swarm handle for infoHash.
+// StopTransfer halts any active Debrid HTTPS job, drops any live P2P swarm handle, and notifies
+// any registered stop hook (such as stream archive cache eviction) for infoHash.
 func (m *Manager) StopTransfer(infoHash string) {
 	if m == nil {
 		return
@@ -334,6 +368,12 @@ func (m *Manager) StopTransfer(infoHash string) {
 	m.cancelDebridJobAndWait(hash, false, true)
 	if m.p2p != nil {
 		m.p2p.StopLiveTorrent(hash)
+	}
+	m.onStopMu.RLock()
+	fn := m.onStop
+	m.onStopMu.RUnlock()
+	if fn != nil {
+		fn(hash)
 	}
 }
 
@@ -348,12 +388,6 @@ func (m *Manager) torrentDir() string {
 		return "./torrents"
 	}
 	return dir
-}
-
-func (m *Manager) invalidateUsageCache() {
-	if m.storage != nil {
-		m.storage.InvalidateUsageCache()
-	}
 }
 
 // HasActiveReaders reports whether a streaming reader currently holds a lease on infoHash.

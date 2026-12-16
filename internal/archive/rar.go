@@ -121,6 +121,11 @@ func (r *RARArchive) OpenPage(ctx context.Context, index int) (io.ReadCloser, st
 	}
 }
 
+// FilePath returns the on-disk path of the RAR archive.
+func (r *RARArchive) FilePath() string {
+	return r.filePath
+}
+
 // Close satisfies PageArchive.
 func (r *RARArchive) Close() error {
 	return nil

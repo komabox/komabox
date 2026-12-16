@@ -448,3 +448,151 @@ func TestTransferWriterExclusivityAndPolicyRouting(t *testing.T) {
 		t.Fatalf("expected removed torrent record deleted from store")
 	}
 }
+
+func TestDebridDownloadRejectsTraversalAndTruncatedResponse(t *testing.T) {
+	tmp := t.TempDir()
+	torrentDir := filepath.Join(tmp, "torrents")
+	if _, err := resolveDebridDestPath(torrentDir, filepath.Join(torrentDir, "SeriesA"), "SeriesA", false, "../SeriesB/vol1.cbz"); err == nil {
+		t.Fatalf("expected cross-torrent path traversal to be rejected")
+	}
+
+	st, err := store.Open(filepath.Join(tmp, "trunc.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	cfg := config.Load()
+	cfg.TorrentDir = torrentDir
+	cfg.DataDir = filepath.Join(tmp, "data")
+	cfg.DefaultUncachedPolicy = config.UncachedPolicyP2P
+
+	storageMgr := storage.NewManager(cfg, st)
+	p2pMgr, err := p2p.NewManager(cfg, st, storageMgr, p2p.Options{DisableNetwork: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p2pMgr.Close()
+
+	ctx := context.Background()
+	hash := "6666666666666666666666666666666666666666"
+	fullVol := sampleCBZBytes(t, "full")
+	truncated := fullVol[:len(fullVol)/2]
+
+	_ = st.UpsertTorrents(ctx, []store.TorrentRecord{{InfoHash: hash, Title: "Trunc Series", Size: int64(len(fullVol))}})
+	_ = st.ReplaceTorrentFiles(ctx, hash, []store.TorrentFileRecord{
+		{InfoHash: hash, FileIndex: 0, Path: "Trunc Series/v01.cbz", Size: int64(len(fullVol)), IsArchive: true},
+	})
+
+	httpClient := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			return &http.Response{
+				StatusCode:    http.StatusOK,
+				ContentLength: int64(len(fullVol)),
+				Body:          io.NopCloser(bytes.NewReader(truncated)),
+			}, nil
+		}),
+	}
+	debMgr := debrid.NewManager(&stubDebridClient{
+		name:               "torbox",
+		supportsCacheCheck: true,
+		cached:             map[string]debrid.CachedTorrent{hash: {Hash: hash}},
+		urls:               map[string]string{"Trunc Series/v01.cbz": "https://cdn.example.test/trunc.cbz"},
+	}, st)
+
+	mgr := NewManager(cfg, st, storageMgr, debMgr, p2pMgr, nil, httpClient)
+	storageMgr.SetController(mgr)
+	defer mgr.Close()
+
+	if _, _, err := mgr.Start(ctx, StartRequest{InfoHash: hash, FileIndices: []int{0}, Pinned: true}); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	waitDebridJobDone(t, mgr, hash)
+
+	if avail := mgr.CheckReleaseAvailability(ctx, hash, 0, ""); avail.Availability == catalog.AvailLocal {
+		t.Fatalf("truncated download must not be marked local")
+	}
+	if rec, _ := st.GetP2PTorrent(ctx, hash); rec == nil || rec.State != "paused" {
+		t.Fatalf("expected truncated download to finish in paused state, got %+v", rec)
+	}
+}
+
+func TestDebridConcurrentAdditiveStartPreservesAllSelectedFiles(t *testing.T) {
+	tmp := t.TempDir()
+	st, err := store.Open(filepath.Join(tmp, "concurrent.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	cfg := config.Load()
+	cfg.TorrentDir = filepath.Join(tmp, "torrents")
+	cfg.DataDir = filepath.Join(tmp, "data")
+	cfg.DefaultUncachedPolicy = config.UncachedPolicyP2P
+
+	storageMgr := storage.NewManager(cfg, st)
+	p2pMgr, err := p2p.NewManager(cfg, st, storageMgr, p2p.Options{DisableNetwork: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p2pMgr.Close()
+
+	ctx := context.Background()
+	hash := "7777777777777777777777777777777777777777"
+	v0 := sampleCBZBytes(t, "c0")
+	v1 := sampleCBZBytes(t, "c1")
+	v2 := sampleCBZBytes(t, "c2")
+	_ = st.UpsertTorrents(ctx, []store.TorrentRecord{{InfoHash: hash, Title: "Conc Series", Size: int64(len(v0) + len(v1) + len(v2))}})
+	_ = st.ReplaceTorrentFiles(ctx, hash, []store.TorrentFileRecord{
+		{InfoHash: hash, FileIndex: 0, Path: "Conc Series/v01.cbz", Size: int64(len(v0)), IsArchive: true},
+		{InfoHash: hash, FileIndex: 1, Path: "Conc Series/v02.cbz", Size: int64(len(v1)), IsArchive: true},
+		{InfoHash: hash, FileIndex: 2, Path: "Conc Series/v03.cbz", Size: int64(len(v2)), IsArchive: true},
+	})
+
+	bodies := map[string][]byte{"/0": v0, "/1": v1, "/2": v2}
+	httpClient := &http.Client{
+		Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			b := bodies[r.URL.Path]
+			return &http.Response{
+				StatusCode:    http.StatusOK,
+				ContentLength: int64(len(b)),
+				Body:          io.NopCloser(bytes.NewReader(b)),
+			}, nil
+		}),
+	}
+	debMgr := debrid.NewManager(&stubDebridClient{
+		name:               "torbox",
+		supportsCacheCheck: true,
+		cached:             map[string]debrid.CachedTorrent{hash: {Hash: hash}},
+		urls: map[string]string{
+			"Conc Series/v01.cbz": "https://cdn.example.test/0",
+			"Conc Series/v02.cbz": "https://cdn.example.test/1",
+			"Conc Series/v03.cbz": "https://cdn.example.test/2",
+		},
+	}, st)
+
+	mgr := NewManager(cfg, st, storageMgr, debMgr, p2pMgr, nil, httpClient)
+	storageMgr.SetController(mgr)
+	defer mgr.Close()
+
+	var wg sync.WaitGroup
+	for _, idx := range []int{0, 1, 2} {
+		wg.Add(1)
+		go func(fileIdx int) {
+			defer wg.Done()
+			if _, _, err := mgr.Start(ctx, StartRequest{InfoHash: hash, FileIndices: []int{fileIdx}, Pinned: true}); err != nil {
+				t.Errorf("Start(%d): %v", fileIdx, err)
+			}
+		}(idx)
+	}
+	wg.Wait()
+	waitDebridJobDone(t, mgr, hash)
+
+	rec, err := st.GetP2PTorrent(ctx, hash)
+	if err != nil || rec == nil {
+		t.Fatalf("GetP2PTorrent: %v", err)
+	}
+	if !slices.Equal(rec.SelectedFiles, []int{0, 1, 2}) {
+		t.Fatalf("expected all concurrently added files [0 1 2], got %v", rec.SelectedFiles)
+	}
+}

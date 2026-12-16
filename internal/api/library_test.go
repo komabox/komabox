@@ -383,6 +383,13 @@ func TestAdminLibraryTorrentMatchOverride(t *testing.T) {
 		t.Fatalf("expected 404 for unknown torrent, got %d body=%s", rec.Code, rec.Body.String())
 	}
 
+	missingCatReq := httptest.NewRequest(http.MethodPut, "/admin/api/library/torrents/ffffffffffffffffffffffffffffffffffffffff/category", bytes.NewBufferString(`{"category":"3_1"}`))
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, missingCatReq)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 for unknown torrent category update, got %d body=%s", rec.Code, rec.Body.String())
+	}
+
 	resetReq := httptest.NewRequest(http.MethodDelete, "/admin/api/library/torrents/"+h1+"/match", nil)
 	rec = httptest.NewRecorder()
 	router.ServeHTTP(rec, resetReq)

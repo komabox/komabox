@@ -101,34 +101,43 @@ func (c *resolveCache) resolve(
 	pruneResolveEntries(c.entries, now, key)
 	c.mu.Unlock()
 
-	completed := false
-	defer func() {
-		if completed {
-			return
-		}
+	go func() {
+		completed := false
+		defer func() {
+			if completed {
+				return
+			}
+			_ = recover()
+			c.mu.Lock()
+			entry.outcome = ResolveOutcome{Attempted: true, Err: errors.New("debrid resolution aborted")}
+			close(entry.done)
+			if c.entries[key] == entry {
+				delete(c.entries, key)
+			}
+			c.mu.Unlock()
+		}()
+
+		outcome := fn(context.WithoutCancel(ctx))
+
 		c.mu.Lock()
-		entry.outcome = ResolveOutcome{Attempted: true, Err: errors.New("debrid resolution aborted")}
-		close(entry.done)
-		if c.entries[key] == entry {
+		entry.outcome = outcome
+		if outcome.Err == nil && ttl > 0 {
+			entry.expiresAt = nowFn().Add(ttl)
+		} else if c.entries[key] == entry {
 			delete(c.entries, key)
 		}
+		close(entry.done)
+		completed = true
+		pruneResolveEntries(c.entries, nowFn(), key)
 		c.mu.Unlock()
 	}()
 
-	outcome := fn(context.WithoutCancel(ctx))
-
-	c.mu.Lock()
-	entry.outcome = outcome
-	if outcome.Err == nil && ttl > 0 {
-		entry.expiresAt = nowFn().Add(ttl)
-	} else if c.entries[key] == entry {
-		delete(c.entries, key)
+	select {
+	case <-entry.done:
+		return entry.outcome
+	case <-ctx.Done():
+		return ResolveOutcome{Attempted: true, Err: ctx.Err()}
 	}
-	close(entry.done)
-	completed = true
-	pruneResolveEntries(c.entries, nowFn(), key)
-	c.mu.Unlock()
-	return outcome
 }
 
 func pruneResolveEntries(entries map[resolveCacheKey]*resolveCacheEntry, now time.Time, keep resolveCacheKey) {

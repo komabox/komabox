@@ -156,62 +156,36 @@ WHERE info_hash = ?
 	return &rec, nil
 }
 
-// GetTorrentByNyaaID retrieves a torrent record by Nyaa ID.
-func (s *Store) GetTorrentByNyaaID(ctx context.Context, nyaaID int64) (*TorrentRecord, error) {
-	row := s.db.QueryRowContext(ctx, `
-SELECT info_hash, nyaa_id, title, raw_metainfo, category, size, size_label,
-       seeders, leechers, completed, published_at, updated_at
-FROM torrents
-WHERE nyaa_id = ?
-ORDER BY updated_at DESC
-LIMIT 1
-`, nyaaID)
-	rec, err := scanTorrentRecord(row)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return &rec, nil
-}
-
 // GetTorrentsByNyaaIDs returns torrent records matching nyaaIDs in the same order as nyaaIDs.
 func (s *Store) GetTorrentsByNyaaIDs(ctx context.Context, nyaaIDs []int64) ([]TorrentRecord, error) {
 	if len(nyaaIDs) == 0 {
 		return nil, nil
 	}
-	placeholders := make([]string, len(nyaaIDs))
-	args := make([]any, len(nyaaIDs))
-	for i, id := range nyaaIDs {
-		placeholders[i] = "?"
-		args[i] = id
-	}
-	query := fmt.Sprintf(`
+	byID := make(map[int64]TorrentRecord, len(nyaaIDs))
+	for start := 0; start < len(nyaaIDs); start += sqlInChunkSize {
+		end := min(start+sqlInChunkSize, len(nyaaIDs))
+		chunk := nyaaIDs[start:end]
+		placeholders := make([]string, len(chunk))
+		args := make([]any, len(chunk))
+		for i, id := range chunk {
+			placeholders[i] = "?"
+			args[i] = id
+		}
+		query := fmt.Sprintf(`
 SELECT info_hash, nyaa_id, title, raw_metainfo, category, size, size_label,
        seeders, leechers, completed, published_at, updated_at
 FROM torrents
 WHERE nyaa_id IN (%s)
 `, strings.Join(placeholders, ","))
-
-	rows, err := s.db.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	byID := make(map[int64]TorrentRecord, len(nyaaIDs))
-	for rows.Next() {
-		rec, err := scanTorrentRecord(rows)
+		recs, err := s.queryTorrents(ctx, query, args...)
 		if err != nil {
 			return nil, err
 		}
-		if _, exists := byID[rec.NyaaID]; !exists {
-			byID[rec.NyaaID] = rec
+		for _, rec := range recs {
+			if _, exists := byID[rec.NyaaID]; !exists {
+				byID[rec.NyaaID] = rec
+			}
 		}
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
 	}
 
 	out := make([]TorrentRecord, 0, len(byID))
@@ -228,51 +202,23 @@ func (s *Store) ListRecentTorrents(ctx context.Context, limit int) ([]TorrentRec
 	if limit <= 0 {
 		limit = 200
 	}
-	rows, err := s.db.QueryContext(ctx, `
+	return s.queryTorrents(ctx, `
 SELECT info_hash, nyaa_id, title, raw_metainfo, category, size, size_label,
        seeders, leechers, completed, published_at, updated_at
 FROM torrents
 ORDER BY published_at DESC, updated_at DESC
 LIMIT ?
 `, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var out []TorrentRecord
-	for rows.Next() {
-		rec, err := scanTorrentRecord(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, rec)
-	}
-	return out, rows.Err()
 }
 
 // ListAllTorrents returns every stored torrent record.
 func (s *Store) ListAllTorrents(ctx context.Context) ([]TorrentRecord, error) {
-	rows, err := s.db.QueryContext(ctx, `
+	return s.queryTorrents(ctx, `
 SELECT info_hash, nyaa_id, title, raw_metainfo, category, size, size_label,
        seeders, leechers, completed, published_at, updated_at
 FROM torrents
 ORDER BY updated_at DESC, info_hash ASC
 `)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var out []TorrentRecord
-	for rows.Next() {
-		rec, err := scanTorrentRecord(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, rec)
-	}
-	return out, rows.Err()
 }
 
 // SearchTorrentsByNorms searches all stored torrents regardless of age for rows whose title
@@ -334,21 +280,11 @@ ORDER BY seeders DESC, published_at DESC
 LIMIT ?
 `, strings.Join(clauses, " OR "))
 
-	rows, err := s.db.QueryContext(ctx, query, args...)
+	out, err := s.queryTorrents(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("search torrents by norms: %w", err)
 	}
-	defer rows.Close()
-
-	var out []TorrentRecord
-	for rows.Next() {
-		rec, err := scanTorrentRecord(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, rec)
-	}
-	return out, rows.Err()
+	return out, nil
 }
 
 // GetTorrentCatalogStatus batch-loads catalog presence, file inspection, and P2P state for hashes.
@@ -375,62 +311,86 @@ func (s *Store) GetTorrentCatalogStatus(ctx context.Context, hashes []string) (T
 		return status, nil
 	}
 
-	placeholders := make([]string, len(clean))
-	args := make([]any, len(clean))
-	for i, h := range clean {
-		placeholders[i] = "?"
-		args[i] = h
-	}
-	inClause := strings.Join(placeholders, ",")
-
-	rows, err := s.db.QueryContext(ctx, fmt.Sprintf(`SELECT info_hash FROM torrents WHERE info_hash IN (%s)`, inClause), args...)
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
-		return status, fmt.Errorf("query catalog status torrents: %w", err)
+		return status, err
 	}
-	for rows.Next() {
-		var h string
-		if err := rows.Scan(&h); err != nil {
+	defer func() { _ = tx.Rollback() }()
+
+	for start := 0; start < len(clean); start += sqlInChunkSize {
+		end := min(start+sqlInChunkSize, len(clean))
+		chunk := clean[start:end]
+		placeholders := make([]string, len(chunk))
+		args := make([]any, len(chunk))
+		for i, h := range chunk {
+			placeholders[i] = "?"
+			args[i] = h
+		}
+		inClause := strings.Join(placeholders, ",")
+
+		rows, err := tx.QueryContext(ctx, fmt.Sprintf(`SELECT info_hash FROM torrents WHERE info_hash IN (%s)`, inClause), args...)
+		if err != nil {
+			return status, fmt.Errorf("query catalog status torrents: %w", err)
+		}
+		for rows.Next() {
+			var h string
+			if err := rows.Scan(&h); err != nil {
+				_ = rows.Close()
+				return status, err
+			}
+			status.InCatalog[h] = true
+		}
+		if err := rows.Err(); err != nil {
 			_ = rows.Close()
 			return status, err
 		}
-		status.InCatalog[h] = true
-	}
-	if err := rows.Close(); err != nil {
-		return status, err
-	}
+		if err := rows.Close(); err != nil {
+			return status, err
+		}
 
-	fileRows, err := s.db.QueryContext(ctx, fmt.Sprintf(`SELECT DISTINCT info_hash FROM torrent_files WHERE info_hash IN (%s)`, inClause), args...)
-	if err != nil {
-		return status, fmt.Errorf("query catalog status files: %w", err)
-	}
-	for fileRows.Next() {
-		var h string
-		if err := fileRows.Scan(&h); err != nil {
+		fileRows, err := tx.QueryContext(ctx, fmt.Sprintf(`SELECT DISTINCT info_hash FROM torrent_files WHERE info_hash IN (%s)`, inClause), args...)
+		if err != nil {
+			return status, fmt.Errorf("query catalog status files: %w", err)
+		}
+		for fileRows.Next() {
+			var h string
+			if err := fileRows.Scan(&h); err != nil {
+				_ = fileRows.Close()
+				return status, err
+			}
+			status.Inspected[h] = true
+		}
+		if err := fileRows.Err(); err != nil {
 			_ = fileRows.Close()
 			return status, err
 		}
-		status.Inspected[h] = true
-	}
-	if err := fileRows.Close(); err != nil {
-		return status, err
-	}
+		if err := fileRows.Close(); err != nil {
+			return status, err
+		}
 
-	p2pRows, err := s.db.QueryContext(ctx, fmt.Sprintf(`SELECT info_hash, state FROM p2p_torrents WHERE info_hash IN (%s)`, inClause), args...)
-	if err != nil {
-		return status, fmt.Errorf("query catalog status p2p: %w", err)
-	}
-	for p2pRows.Next() {
-		var h, state string
-		if err := p2pRows.Scan(&h, &state); err != nil {
+		p2pRows, err := tx.QueryContext(ctx, fmt.Sprintf(`SELECT info_hash, state FROM p2p_torrents WHERE info_hash IN (%s)`, inClause), args...)
+		if err != nil {
+			return status, fmt.Errorf("query catalog status p2p: %w", err)
+		}
+		for p2pRows.Next() {
+			var h, state string
+			if err := p2pRows.Scan(&h, &state); err != nil {
+				_ = p2pRows.Close()
+				return status, err
+			}
+			status.P2PStates[h] = state
+		}
+		if err := p2pRows.Err(); err != nil {
 			_ = p2pRows.Close()
 			return status, err
 		}
-		status.P2PStates[h] = state
+		if err := p2pRows.Close(); err != nil {
+			return status, err
+		}
 	}
-	if err := p2pRows.Close(); err != nil {
+	if err := tx.Commit(); err != nil {
 		return status, err
 	}
-
 	return status, nil
 }
 
@@ -631,21 +591,7 @@ ORDER BY t.published_at DESC, t.updated_at DESC
 LIMIT ?
 `, strings.Join(placeholders, ","))
 
-	rows, err := s.db.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var out []TorrentRecord
-	for rows.Next() {
-		rec, err := scanTorrentRecord(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, rec)
-	}
-	return out, rows.Err()
+	return s.queryTorrents(ctx, query, args...)
 }
 
 // HasTorrentFiles reports whether file-list metadata is already cached for an infohash.
@@ -744,8 +690,8 @@ func (s *Store) UpdateTorrentCategory(ctx context.Context, infoHash, category st
 }
 
 // PruneUnusedTorrents deletes catalog torrents (and cascaded torrent_files) not referenced by
-// p2p_torrents or debrid_downloads, and clears nyaa_query_cache so cached queries do not point
-// to deleted torrent IDs. Title mappings are never modified.
+// p2p_torrents, debrid_downloads, torrent_mappings, or release_overrides, and clears nyaa_query_cache
+// so cached queries do not point to deleted torrent IDs. Manual overrides and title mappings are never lost.
 func (s *Store) PruneUnusedTorrents(ctx context.Context) (int64, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -757,6 +703,8 @@ func (s *Store) PruneUnusedTorrents(ctx context.Context) (int64, error) {
 		DELETE FROM torrents
 		WHERE LOWER(info_hash) NOT IN (SELECT LOWER(info_hash) FROM p2p_torrents)
 		  AND LOWER(info_hash) NOT IN (SELECT LOWER(info_hash) FROM debrid_downloads)
+		  AND LOWER(info_hash) NOT IN (SELECT LOWER(info_hash) FROM torrent_mappings)
+		  AND LOWER(info_hash) NOT IN (SELECT LOWER(info_hash) FROM release_overrides)
 	`)
 	if err != nil {
 		return 0, err

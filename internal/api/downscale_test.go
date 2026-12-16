@@ -97,7 +97,7 @@ func newDownscaleStreamRouter(t *testing.T, pageBytes []byte) (http.Handler, str
 		t.Fatalf("expected 1 adopted torrent, got %+v err=%v", statuses, err)
 	}
 
-	eng := stream.NewEngine(cfg, st, debrid.NewManager(nil, st), p2pMgr, nil)
+	eng := stream.NewEngine(cfg, st, storageMgr, debrid.NewManager(nil, st), p2pMgr, nil)
 	t.Cleanup(eng.Close)
 
 	nyaaClient := nyaa.NewClient("https://mirror.example.test", "komabox-test/0.1", nil)

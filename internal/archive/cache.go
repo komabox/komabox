@@ -94,6 +94,28 @@ func (c *Cache) Delete(key string) {
 	}
 }
 
+// DeleteFunc removes and closes every cached archive for which match returns true.
+func (c *Cache) DeleteFunc(match func(key string, arc PageArchive) bool) int {
+	if c == nil || match == nil {
+		return 0
+	}
+	c.mu.Lock()
+	var evicted []PageArchive
+	for key, elem := range c.items {
+		ent := elem.Value.(cacheEntry)
+		if match(key, ent.arc) {
+			c.lru.Remove(elem)
+			delete(c.items, key)
+			evicted = append(evicted, ent.arc)
+		}
+	}
+	c.mu.Unlock()
+	for _, arc := range evicted {
+		_ = arc.Close()
+	}
+	return len(evicted)
+}
+
 // CloseAll closes and clears all cached archives.
 func (c *Cache) CloseAll() {
 	c.mu.Lock()

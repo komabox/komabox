@@ -4,20 +4,26 @@
 package reload
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/komabox/komabox/internal/config"
 	"github.com/komabox/komabox/internal/debrid"
 	"github.com/komabox/komabox/internal/logging"
 	"github.com/komabox/komabox/internal/nyaa"
+	"github.com/komabox/komabox/internal/storage"
 	"github.com/komabox/komabox/internal/store"
+	"github.com/komabox/komabox/internal/stream"
+	"github.com/komabox/komabox/internal/transfer"
 )
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
@@ -94,4 +100,79 @@ func TestSubscribeReloadsLogsNyaaAndDebrid(t *testing.T) {
 	if got := debMgr.ProviderName(); got != "torbox" {
 		t.Fatalf("expected debrid target reloaded with torbox, got %q", got)
 	}
+}
+
+func TestSubscribeReloadsStorageTransferAndStreamLimits(t *testing.T) {
+	tmp := t.TempDir()
+	st, err := store.Open(filepath.Join(tmp, "reload-limits.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	baseCfg := config.Load()
+	baseCfg.DataDir = filepath.Join(tmp, "data")
+	baseCfg.TorrentDir = filepath.Join(tmp, "torrents")
+	baseCfg.StorageLimitBytes = 0
+	baseCfg.DebridCacheLimitBytes = 0
+	if err := os.MkdirAll(baseCfg.TorrentDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(baseCfg.DebridCacheDir(), "hash"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	rt, err := config.NewRuntime(context.Background(), baseCfg, st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	storageMgr := storage.NewManager(rt.Current(), st)
+	transferMgr := transfer.NewManager(rt.Current(), st, storageMgr, nil, nil, nil, nil)
+	streamEng := stream.NewEngine(rt.Current(), st, storageMgr, nil, nil, nil)
+	defer streamEng.Close()
+
+	// Seed an unpinned torrent and two old Debrid RAR cache files.
+	ctx := context.Background()
+	hash := "1111111111111111111111111111111111111111"
+	torFile := filepath.Join(baseCfg.TorrentDir, "sample.cbz")
+	if err := os.WriteFile(torFile, bytes.Repeat([]byte("a"), 64), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_ = st.UpsertP2PTorrent(ctx, store.P2PTorrentRecord{
+		InfoHash: hash, State: "completed", StoragePath: torFile, Pinned: false, LastAccessed: 10,
+	})
+
+	oldRAR := filepath.Join(baseCfg.DebridCacheDir(), "hash", "old.cbr")
+	newRAR := filepath.Join(baseCfg.DebridCacheDir(), "hash", "new.cbr")
+	_ = os.WriteFile(oldRAR, bytes.Repeat([]byte("b"), 40), 0o644)
+	_ = os.WriteFile(newRAR, bytes.Repeat([]byte("c"), 40), 0o644)
+	past := time.Now().Add(-2 * time.Hour)
+	_ = os.Chtimes(oldRAR, past, past)
+	_ = os.Chtimes(newRAR, past.Add(time.Hour), past.Add(time.Hour))
+
+	Subscribe(rt, Targets{
+		Context:  ctx,
+		Transfer: transferMgr,
+		Storage:  storageMgr,
+		Stream:   streamEng,
+	})
+
+	var patch map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(`{"storageLimitBytes": 10, "debridCacheLimitBytes": 50}`), &patch); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rt.Update(ctx, patch); err != nil {
+		t.Fatalf("Update limits: %v", err)
+	}
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		_, errTor := os.Stat(torFile)
+		_, errRAR := os.Stat(oldRAR)
+		if os.IsNotExist(errTor) && os.IsNotExist(errRAR) {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("expected async storage & debrid cache eviction after limit update")
 }

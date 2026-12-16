@@ -390,7 +390,7 @@ func TestStreamRoutesWithAdoptedStorage(t *testing.T) {
 		t.Fatalf("expected 1 adopted torrent, got %+v err=%v", statuses, err)
 	}
 
-	eng := stream.NewEngine(cfg, st, debrid.NewManager(nil, st), p2pMgr, nil)
+	eng := stream.NewEngine(cfg, st, storageMgr, debrid.NewManager(nil, st), p2pMgr, nil)
 	defer eng.Close()
 
 	nyaaClient := nyaa.NewClient("https://mirror.example.test", "komabox-test/0.1", nil)
@@ -474,7 +474,7 @@ func TestAdminAPIRepoHostAndWebUI(t *testing.T) {
 
 	nyaaClient := nyaa.NewClient("https://mirror.example.test", "komabox-test/0.1", nil)
 	debMgr := debrid.NewManager(nil, st)
-	eng := stream.NewEngine(cfg, st, debMgr, p2pMgr, nil)
+	eng := stream.NewEngine(cfg, st, storageMgr, debMgr, p2pMgr, nil)
 	defer eng.Close()
 
 	transferMgr := transfer.NewManager(cfg, st, storageMgr, debMgr, p2pMgr, nyaaClient, nil)
@@ -1615,7 +1615,7 @@ func TestSecurityPathTraversalAndSymlinks(t *testing.T) {
 		t.Fatalf("expected 1 adopted torrent, got %+v", statuses)
 	}
 
-	eng := stream.NewEngine(cfg, st, debrid.NewManager(nil, st), p2pMgr, nil)
+	eng := stream.NewEngine(cfg, st, storageMgr, debrid.NewManager(nil, st), p2pMgr, nil)
 	defer eng.Close()
 	cat := catalog.NewService(st, nyaa.NewClient("https://mirror.example.test", "t", nil), nil)
 	router := NewRouter(testRuntime(t, cfg), st, cat, eng)
@@ -1715,7 +1715,7 @@ func TestSecurityPolicyClampNoCacheHeadersAndInputValidation(t *testing.T) {
 	cfg.AdminKey = "admin-secret-value-at-least-32-chars"
 	cfg.APIToken = "client-token-value-at-least-32-chars"
 
-	eng := stream.NewEngine(cfg, st, debrid.NewManager(nil, st), nil, httpClient)
+	eng := stream.NewEngine(cfg, st, nil, debrid.NewManager(nil, st), nil, httpClient)
 	defer eng.Close()
 	router := NewRouter(testRuntime(t, cfg), st, cat, eng)
 
@@ -2065,7 +2065,7 @@ func TestP2PDisabledBlocksUncachedFallbackAndAdminDownload(t *testing.T) {
 	}
 	defer p2pMgr.Close()
 
-	eng := stream.NewEngine(cfg, st, debrid.NewManager(nil, st), p2pMgr, nil)
+	eng := stream.NewEngine(cfg, st, storageMgr, debrid.NewManager(nil, st), p2pMgr, nil)
 	defer eng.Close()
 
 	debDisabled := debrid.NewManager(nil, st)

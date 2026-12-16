@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -23,8 +22,6 @@ import (
 	tstorage "github.com/anacrolix/torrent/storage"
 	"golang.org/x/time/rate"
 
-	"github.com/komabox/komabox/internal/archive"
-	"github.com/komabox/komabox/internal/catalog"
 	"github.com/komabox/komabox/internal/config"
 	"github.com/komabox/komabox/internal/logging"
 	"github.com/komabox/komabox/internal/nyaa"
@@ -69,14 +66,6 @@ type TransferStatus struct {
 	LastAccessedAt     int64   `json:"lastAccessedAt"`
 }
 
-type rateSample struct {
-	bytesDown int64
-	bytesUp   int64
-	at        time.Time
-	downBps   int64
-	upBps     int64
-}
-
 type pendingSelection struct {
 	fileIndex int
 	dirPrefix string
@@ -95,70 +84,19 @@ type Manager struct {
 	pieceCompletion tstorage.PieceCompletion
 	upLimiter       *rate.Limiter
 	downLimiter     *rate.Limiter
+	bgCtx           context.Context
+	bgCancel        context.CancelFunc
+	bgWG            sync.WaitGroup
 
-	mu          sync.Mutex
-	samples     map[string]rateSample
-	pending     map[string][]pendingSelection
-	infoWaiters map[string]bool
-	readers     map[string]int
-	wakeCh      chan struct{}
-}
-
-// UpdateConfig updates runtime quota, seeding, and bandwidth limit settings safely.
-func (m *Manager) UpdateConfig(cfg config.Config) {
-	m.mu.Lock()
-	m.cfg = cfg
-	up := m.upLimiter
-	down := m.downLimiter
-	m.mu.Unlock()
-
-	if up != nil {
-		if cfg.P2PMaxUploadBps > 0 {
-			up.SetLimit(rate.Limit(cfg.P2PMaxUploadBps))
-			up.SetBurst(max(64*1024, int(cfg.P2PMaxUploadBps)))
-		} else {
-			up.SetLimit(rate.Inf)
-			up.SetBurst(256 * 1024)
-		}
-	}
-	if down != nil {
-		if cfg.P2PMaxDownloadBps > 0 {
-			down.SetLimit(rate.Limit(cfg.P2PMaxDownloadBps))
-			down.SetBurst(max(64*1024, int(cfg.P2PMaxDownloadBps)))
-		} else {
-			down.SetLimit(rate.Inf)
-			down.SetBurst(256 * 1024)
-		}
-	}
-	m.notifyMaintenance()
-}
-
-// SetSelectedFiles updates which files inside a multi-file torrent are actively downloaded.
-func (m *Manager) SetSelectedFiles(ctx context.Context, infoHash string, selected []int) error {
-	hash := strings.ToLower(strings.TrimSpace(infoHash))
-	rec, err := m.store.GetP2PTorrent(ctx, hash)
-	if err != nil || rec == nil {
-		return fmt.Errorf("torrent %s not found", hash)
-	}
-	norm := normalizeSelectedFiles(selected)
-
-	for _, t := range m.client.Torrents() {
-		if strings.EqualFold(t.InfoHash().HexString(), hash) {
-			select {
-			case <-t.GotInfo():
-				applySelectedFiles(t, norm)
-			default:
-			}
-			break
-		}
-	}
-	rec.SelectedFiles = norm
-	if err := m.store.UpsertP2PTorrent(ctx, *rec); err != nil {
-		return err
-	}
-	m.invalidateUsageCache()
-	m.notifyMaintenance()
-	return nil
+	mu           sync.Mutex
+	closed       bool
+	samples      map[string]rateSample
+	pending      map[string][]pendingSelection
+	infoWaiters  map[string]bool
+	verifying    map[string]bool
+	baseUploaded map[string]int64
+	readers      map[string]int
+	wakeCh       chan struct{}
 }
 
 // NewManager initializes the embedded BitTorrent client backed by Local Torrent Storage.
@@ -223,6 +161,7 @@ func NewManager(cfg config.Config, st *store.Store, storageMgr *storage.Manager,
 		return nil, fmt.Errorf("start torrent client: %w", err)
 	}
 
+	bgCtx, bgCancel := context.WithCancel(context.Background())
 	return &Manager{
 		cfg:             cfg,
 		store:           st,
@@ -232,10 +171,69 @@ func NewManager(cfg config.Config, st *store.Store, storageMgr *storage.Manager,
 		pieceCompletion: pc,
 		upLimiter:       upLimiter,
 		downLimiter:     downLimiter,
+		bgCtx:           bgCtx,
+		bgCancel:        bgCancel,
 		samples:         make(map[string]rateSample),
+		verifying:       make(map[string]bool),
+		baseUploaded:    make(map[string]int64),
 		readers:         make(map[string]int),
 		wakeCh:          make(chan struct{}, 1),
 	}, nil
+}
+
+// UpdateConfig updates runtime quota, seeding, and bandwidth limit settings safely.
+func (m *Manager) UpdateConfig(cfg config.Config) {
+	m.mu.Lock()
+	m.cfg = cfg
+	up := m.upLimiter
+	down := m.downLimiter
+	m.mu.Unlock()
+
+	if up != nil {
+		if cfg.P2PMaxUploadBps > 0 {
+			up.SetLimit(rate.Limit(cfg.P2PMaxUploadBps))
+			up.SetBurst(max(64*1024, int(cfg.P2PMaxUploadBps)))
+		} else {
+			up.SetLimit(rate.Inf)
+			up.SetBurst(256 * 1024)
+		}
+	}
+	if down != nil {
+		if cfg.P2PMaxDownloadBps > 0 {
+			down.SetLimit(rate.Limit(cfg.P2PMaxDownloadBps))
+			down.SetBurst(max(64*1024, int(cfg.P2PMaxDownloadBps)))
+		} else {
+			down.SetLimit(rate.Inf)
+			down.SetBurst(256 * 1024)
+		}
+	}
+	m.NotifyMaintenance()
+}
+
+// Close shuts down background workers, the BitTorrent client, and storage backends.
+func (m *Manager) Close() error {
+	if m == nil {
+		return nil
+	}
+	m.mu.Lock()
+	m.closed = true
+	cancel := m.bgCancel
+	m.mu.Unlock()
+
+	if cancel != nil {
+		cancel()
+	}
+	m.bgWG.Wait()
+	if m.client != nil {
+		m.client.Close()
+	}
+	if m.torrentStorage != nil {
+		_ = m.torrentStorage.Close()
+	}
+	if m.pieceCompletion != nil {
+		_ = m.pieceCompletion.Close()
+	}
+	return nil
 }
 
 // RestoreTorrents re-attaches persisted P2P torrents to the BitTorrent client on startup,
@@ -270,288 +268,24 @@ func (m *Manager) RestoreTorrents(ctx context.Context) error {
 			t.DisallowDataUpload()
 		}
 	}
-	m.notifyMaintenance()
+	m.NotifyMaintenance()
 	return nil
 }
 
-// Close shuts down the BitTorrent client and storage backend.
-func (m *Manager) Close() error {
-	if m == nil {
+// findLiveTorrent looks up a live torrent handle in O(1) via Client.Torrent.
+func (m *Manager) findLiveTorrent(hash string) *torrent.Torrent {
+	if m == nil || m.client == nil {
 		return nil
 	}
-	if m.client != nil {
-		m.client.Close()
+	norm := strings.ToLower(strings.TrimSpace(hash))
+	if !nyaa.IsValidInfoHash(norm) {
+		return nil
 	}
-	if m.torrentStorage != nil {
-		_ = m.torrentStorage.Close()
+	t, ok := m.client.Torrent(metainfo.NewHashFromHex(norm))
+	if !ok {
+		return nil
 	}
-	if m.pieceCompletion != nil {
-		_ = m.pieceCompletion.Close()
-	}
-	return nil
-}
-
-// OpenRelease ensures the requested file or loose-image folder is prioritized and opens a PageArchive within ctx.
-// If the transfer cannot resolve within ctx, it returns ErrTransferInProgress along with a live TransferStatus snapshot.
-func (m *Manager) OpenRelease(
-	ctx context.Context,
-	infoHash, magnet string,
-	rawMetainfo []byte,
-	fileIndex int,
-	dirPrefix string,
-) (archive.PageArchive, TransferStatus, error) {
-	arc, st, err := m.openRelease(ctx, infoHash, magnet, rawMetainfo, fileIndex, dirPrefix, true)
-	return m.trackArchive(infoHash, arc), st, err
-}
-
-// TryOpenLocalRelease opens a release directly from local storage only if it is already
-// complete on disk, without adding torrents, modifying selected_files, or starting P2P downloads.
-func (m *Manager) TryOpenLocalRelease(
-	ctx context.Context,
-	infoHash string,
-	fileIndex int,
-	dirPrefix string,
-) (archive.PageArchive, bool) {
-	if m == nil {
-		return nil, false
-	}
-	hash := strings.ToLower(strings.TrimSpace(infoHash))
-	if !nyaa.IsValidInfoHash(hash) {
-		return nil, false
-	}
-	dbCtx := context.WithoutCancel(ctx)
-	if m.CheckReleaseAvailability(dbCtx, hash, fileIndex, dirPrefix).Availability != catalog.AvailLocal {
-		return nil, false
-	}
-	rec, err := m.store.GetP2PTorrent(dbCtx, hash)
-	if err != nil || rec == nil || rec.StoragePath == "" {
-		return nil, false
-	}
-	arc, ok := storage.OpenFromKnownPath(m.torrentDir(), rec.StoragePath, fileIndex, dirPrefix, m.store, dbCtx, hash)
-	if !ok || arc == nil {
-		return nil, false
-	}
-	_ = m.touchAccess(dbCtx, rec)
-	return m.trackArchive(hash, arc), true
-}
-
-// TryOpenRelease starts and prioritizes the transfer without waiting for network metadata or missing pieces.
-// If the archive is not already locally readable/streamable, it returns ErrTransferInProgress immediately.
-func (m *Manager) TryOpenRelease(
-	ctx context.Context,
-	infoHash, magnet string,
-	rawMetainfo []byte,
-	fileIndex int,
-	dirPrefix string,
-) (archive.PageArchive, TransferStatus, error) {
-	arc, st, err := m.openRelease(ctx, infoHash, magnet, rawMetainfo, fileIndex, dirPrefix, false)
-	return m.trackArchive(infoHash, arc), st, err
-}
-
-func (m *Manager) openRelease(
-	ctx context.Context,
-	infoHash, magnet string,
-	rawMetainfo []byte,
-	fileIndex int,
-	dirPrefix string,
-	waitIfNotReady bool,
-) (archive.PageArchive, TransferStatus, error) {
-	hash := strings.ToLower(strings.TrimSpace(infoHash))
-	if !nyaa.IsValidInfoHash(hash) {
-		return nil, TransferStatus{InfoHash: hash, State: "error"}, errors.New("invalid infoHash")
-	}
-
-	dbCtx := context.WithoutCancel(ctx)
-
-	// Fast path: check if an already-adopted local path exists on disk, or prune if it disappeared.
-	if rec, err := m.store.GetP2PTorrent(dbCtx, hash); err == nil && rec != nil && rec.StoragePath != "" {
-		if m.knownPathComplete(rec, fileIndex, dirPrefix) {
-			if arc, ok := storage.OpenFromKnownPath(m.torrentDir(), rec.StoragePath, fileIndex, dirPrefix, m.store, dbCtx, hash); ok {
-				_ = m.touchAccess(dbCtx, rec)
-				return arc, TransferStatus{
-					InfoHash:      hash,
-					Name:          filepath.Base(rec.StoragePath),
-					State:         rec.State,
-					StoragePath:   rec.StoragePath,
-					External:      rec.External,
-					Pinned:        rec.Pinned,
-					SelectedFiles: rec.SelectedFiles,
-					Progress:      1,
-				}, nil
-			}
-		}
-		if m.storage != nil && m.storage.ShouldPruneMissingRecord(dbCtx, rec) {
-			synthetic := storage.IsSyntheticExternalHash(dbCtx, m.store, hash)
-			m.storage.PruneMissingRecord(dbCtx, hash, rec)
-			if synthetic {
-				return nil, TransferStatus{InfoHash: hash, State: "missing"}, os.ErrNotExist
-			}
-		}
-	}
-
-	t, err := m.addOrGetTorrent(dbCtx, hash, magnet, rawMetainfo)
-	if err != nil {
-		logger.WarnContext(ctx, "p2p failed to add torrent", "infoHash", hash, "err", err)
-		return nil, TransferStatus{InfoHash: hash, State: "error"}, err
-	}
-
-	if waitIfNotReady {
-		select {
-		case <-t.GotInfo():
-		case <-ctx.Done():
-			m.queuePendingSelection(dbCtx, t, hash, fileIndex, dirPrefix)
-			st := m.snapshotForTorrent(dbCtx, t)
-			return nil, st, fmt.Errorf("%w: awaiting torrent metadata", ErrTransferInProgress)
-		}
-	} else {
-		select {
-		case <-t.GotInfo():
-		default:
-			m.queuePendingSelection(dbCtx, t, hash, fileIndex, dirPrefix)
-			st := m.snapshotForTorrent(dbCtx, t)
-			return nil, st, fmt.Errorf("%w: awaiting torrent metadata", ErrTransferInProgress)
-		}
-	}
-
-	baseDir := m.torrentDir()
-	torrentRoot := filepath.Join(baseDir, t.Name())
-
-	if dirPrefix != "" {
-		return m.openLooseDirFromTorrent(ctx, dbCtx, t, hash, torrentRoot, dirPrefix, waitIfNotReady)
-	}
-
-	files := t.Files()
-	if fileIndex < 0 || fileIndex >= len(files) {
-		return nil, m.snapshotForTorrent(dbCtx, t), fmt.Errorf("file index %d out of range [0, %d)", fileIndex, len(files))
-	}
-	targetFile := files[fileIndex]
-	rec := m.recordSelectedFiles(dbCtx, t, hash, torrentRoot, fileIndex)
-
-	fullPath := filepath.Join(baseDir, filepath.FromSlash(targetFile.Path()))
-	safeFullPath, fullPathContained := storage.ResolveContainedPath(baseDir, fullPath, false)
-	ext := strings.ToLower(filepath.Ext(targetFile.Path()))
-
-	// If file is already completely on disk, open directly with os.File / rardecode.
-	if targetFile.BytesCompleted() >= targetFile.Length() && fullPathContained && storage.FileExists(safeFullPath) {
-		switch ext {
-		case ".cbz", ".zip":
-			arc, openErr := archive.OpenLocalZIP(safeFullPath)
-			if openErr == nil {
-				return arc, m.snapshotForFiles(dbCtx, t, targetFile), nil
-			}
-		case ".cbr", ".rar":
-			arc, openErr := archive.OpenRAR(safeFullPath)
-			if openErr == nil {
-				return arc, m.snapshotForFiles(dbCtx, t, targetFile), nil
-			}
-		}
-	} else if targetFile.BytesCompleted() >= targetFile.Length() && (!fullPathContained || !storage.FileExists(safeFullPath)) {
-		// Piece DB thinks file is complete, but it was deleted from disk: re-verify pieces.
-		_ = t.VerifyDataContext(dbCtx)
-	}
-
-	// Respect user-initiated pause for files not yet on disk.
-	if rec != nil && rec.State == "paused" {
-		return nil, m.snapshotForFiles(dbCtx, t, targetFile), fmt.Errorf("%w: torrent paused", ErrTransferInProgress)
-	}
-
-	t.AllowDataDownload()
-	t.AllowDataUpload()
-
-	if ext == ".cbr" || ext == ".rar" {
-		targetFile.SetPriority(torrent.PiecePriorityHigh)
-		if !waitIfNotReady {
-			return nil, m.snapshotForFiles(dbCtx, t, targetFile), ErrTransferInProgress
-		}
-		if err := waitForFileComplete(ctx, targetFile); err != nil {
-			return nil, m.snapshotForFiles(dbCtx, t, targetFile), ErrTransferInProgress
-		}
-		arc, err := archive.OpenRAR(fullPath)
-		if err != nil {
-			return nil, m.snapshotForFiles(dbCtx, t, targetFile), err
-		}
-		return arc, m.snapshotForFiles(dbCtx, t, targetFile), nil
-	}
-
-	// Default streaming path for .cbz/.zip: prioritize tail pieces (ZIP CD) + head pieces.
-	if !waitIfNotReady && !zipTailPiecesComplete(t, targetFile) {
-		prioritizeZIPTailAndHead(t, targetFile)
-		return nil, m.snapshotForFiles(dbCtx, t, targetFile), ErrTransferInProgress
-	}
-
-	openCtx := ctx
-	var cancelOpen context.CancelFunc
-	if !waitIfNotReady {
-		openCtx, cancelOpen = context.WithTimeout(ctx, 200*time.Millisecond)
-		defer cancelOpen()
-	}
-	ra := newTorrentFileReaderAt(openCtx, t, targetFile)
-	arc, err := archive.OpenZIPReaderAt(ra, targetFile.Length(), ra)
-	if err != nil {
-		_ = ra.Close()
-		return nil, m.snapshotForFiles(dbCtx, t, targetFile), ErrTransferInProgress
-	}
-	// Detach from the short grace-window context so subsequent page reads use live stream.
-	ra.SetContext(context.Background())
-	return arc, m.snapshotForFiles(dbCtx, t, targetFile), nil
-}
-
-func (m *Manager) openLooseDirFromTorrent(
-	ctx, dbCtx context.Context,
-	t *torrent.Torrent,
-	hash, torrentRoot, dirPrefix string,
-	waitIfNotReady bool,
-) (archive.PageArchive, TransferStatus, error) {
-	selected, indices := matchingLooseDirFiles(t, dirPrefix)
-	if len(selected) == 0 {
-		return nil, m.snapshotForTorrent(dbCtx, t), fmt.Errorf("no image files found under %q", dirPrefix)
-	}
-	allDone := true
-	for _, f := range selected {
-		if f.BytesCompleted() < f.Length() {
-			allDone = false
-			break
-		}
-	}
-	rec := m.recordSelectedFiles(dbCtx, t, hash, torrentRoot, indices...)
-
-	if allDone {
-		baseDir := m.torrentDir()
-		dirOnDisk := filepath.Join(baseDir, filepath.FromSlash(selected[0].Path()))
-		dirOnDisk = filepath.Dir(dirOnDisk)
-		if safeDir, ok := storage.ResolveContainedPath(baseDir, dirOnDisk, false); ok && targetFilesExistOnDisk(baseDir, selected) {
-			if arc, err := archive.OpenDir(safeDir); err == nil {
-				return arc, m.snapshotForFiles(dbCtx, t, selected...), nil
-			}
-		}
-		_ = t.VerifyDataContext(dbCtx)
-	}
-
-	if rec != nil && rec.State == "paused" {
-		return nil, m.snapshotForFiles(dbCtx, t, selected...), fmt.Errorf("%w: torrent paused", ErrTransferInProgress)
-	}
-
-	t.AllowDataDownload()
-	t.AllowDataUpload()
-	for i, f := range selected {
-		f.SetPriority(torrent.PiecePriorityNormal)
-		if i < 2 {
-			f.SetPriority(torrent.PiecePriorityHigh)
-		}
-	}
-
-	if !waitIfNotReady && selected[0].BytesCompleted() < selected[0].Length() {
-		return nil, m.snapshotForFiles(dbCtx, t, selected...), ErrTransferInProgress
-	}
-	// Ensure at least the first image is ready within the grace window, otherwise return status placeholder.
-	if err := waitForFileComplete(ctx, selected[0]); err != nil {
-		return nil, m.snapshotForFiles(dbCtx, t, selected...), ErrTransferInProgress
-	}
-	arc, err := newTorrentDirArchive(selected)
-	if err != nil {
-		return nil, m.snapshotForFiles(dbCtx, t, selected...), err
-	}
-	return arc, m.snapshotForFiles(dbCtx, t, selected...), nil
+	return t
 }
 
 func (m *Manager) addOrGetTorrent(ctx context.Context, infoHash, magnet string, rawMetainfo []byte) (*torrent.Torrent, error) {
@@ -585,26 +319,28 @@ func (m *Manager) addOrGetTorrent(ctx context.Context, infoHash, magnet string, 
 		return nil, fmt.Errorf("add torrent to client: %w", err)
 	}
 
-	existing, _ := m.store.GetP2PTorrent(ctx, hash)
-	storagePath := ""
-	if existing != nil {
-		storagePath = existing.StoragePath
-	}
-	if name := t.Name(); name != "" && (storagePath == "" || filepath.Clean(storagePath) == filepath.Clean(baseDir)) {
-		storagePath = filepath.Join(baseDir, name)
-	}
+	if m.store != nil {
+		existing, _ := m.store.GetP2PTorrent(ctx, hash)
+		storagePath := ""
+		if existing != nil {
+			storagePath = existing.StoragePath
+		}
+		if name := t.Name(); name != "" && (storagePath == "" || filepath.Clean(storagePath) == filepath.Clean(baseDir)) {
+			storagePath = filepath.Join(baseDir, name)
+		}
 
-	if existing == nil {
-		_ = m.store.UpsertP2PTorrent(ctx, store.P2PTorrentRecord{
-			InfoHash:      hash,
-			State:         "downloading",
-			StoragePath:   storagePath,
-			SelectedFiles: []int{},
-			LastAccessed:  time.Now().UTC().Unix(),
-		})
-	} else {
-		existing.StoragePath = storagePath
-		_ = m.store.UpsertP2PTorrent(ctx, *existing)
+		if existing == nil {
+			_ = m.store.UpsertP2PTorrent(ctx, store.P2PTorrentRecord{
+				InfoHash:      hash,
+				State:         "downloading",
+				StoragePath:   storagePath,
+				SelectedFiles: []int{},
+				LastAccessed:  time.Now().UTC().Unix(),
+			})
+		} else {
+			existing.StoragePath = storagePath
+			_ = m.store.UpsertP2PTorrent(ctx, *existing)
+		}
 	}
 
 	if isNew {
@@ -612,30 +348,50 @@ func (m *Manager) addOrGetTorrent(ctx context.Context, infoHash, magnet string, 
 		case <-t.GotInfo():
 			m.onTorrentGotInfo(ctx, t, hash, baseDir)
 		default:
-			m.mu.Lock()
-			if m.infoWaiters == nil {
-				m.infoWaiters = make(map[string]bool)
-			}
-			needWaiter := !m.infoWaiters[hash]
-			m.infoWaiters[hash] = true
-			m.mu.Unlock()
-			if needWaiter {
-				go m.waitForTorrentInfo(t, hash, baseDir)
-			}
+			m.startInfoWaiter(t, hash, baseDir)
 		}
 	}
-	m.notifyMaintenance()
+	m.NotifyMaintenance()
 	return t, nil
 }
 
+func (m *Manager) startInfoWaiter(t *torrent.Torrent, hash, baseDir string) {
+	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		return
+	}
+	if m.infoWaiters == nil {
+		m.infoWaiters = make(map[string]bool)
+	}
+	if m.infoWaiters[hash] {
+		m.mu.Unlock()
+		return
+	}
+	m.infoWaiters[hash] = true
+	m.bgWG.Add(1)
+	m.mu.Unlock()
+
+	go func() {
+		defer m.bgWG.Done()
+		m.waitForTorrentInfo(t, hash, baseDir)
+	}()
+}
+
 func (m *Manager) waitForTorrentInfo(t *torrent.Torrent, hash, baseDir string) {
+	bgCtx := m.bgCtx
+	if bgCtx == nil {
+		bgCtx = context.Background()
+	}
 	closed := false
 	select {
 	case <-t.GotInfo():
-		bgCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		m.onTorrentGotInfo(bgCtx, t, hash, baseDir)
+		dbCtx, cancel := context.WithTimeout(bgCtx, 5*time.Second)
+		m.onTorrentGotInfo(dbCtx, t, hash, baseDir)
 		cancel()
 	case <-t.Closed():
+		closed = true
+	case <-bgCtx.Done():
 		closed = true
 	}
 
@@ -650,10 +406,59 @@ func (m *Manager) waitForTorrentInfo(t *torrent.Torrent, hash, baseDir string) {
 	m.mu.Unlock()
 
 	if hasMore {
-		bgCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		m.applyPendingSelections(bgCtx, t, hash)
+		dbCtx, cancel := context.WithTimeout(bgCtx, 5*time.Second)
+		m.applyPendingSelections(dbCtx, t, hash)
 		cancel()
 	}
+}
+
+// onTorrentGotInfo enforces persisted file selection (zeroing unselected files), updates StoragePath,
+// schedules verification for pre-existing files on disk, and caches file metadata once torrent info becomes available.
+func (m *Manager) onTorrentGotInfo(ctx context.Context, t *torrent.Torrent, hash, baseDir string) {
+	var rec *store.P2PTorrentRecord
+	if m.store != nil {
+		rec, _ = m.store.GetP2PTorrent(ctx, hash)
+	}
+	var selected []int
+	if rec != nil {
+		selected = rec.SelectedFiles
+		if name := t.Name(); name != "" && (rec.StoragePath == "" || filepath.Clean(rec.StoragePath) == filepath.Clean(baseDir)) {
+			rec.StoragePath = filepath.Join(baseDir, name)
+			_ = m.store.UpsertP2PTorrent(ctx, *rec)
+		}
+		if rec.State == "paused" {
+			t.DisallowDataDownload()
+			t.DisallowDataUpload()
+		} else if rec.State == "completed" {
+			t.DisallowDataUpload()
+		}
+	}
+
+	// If matching data already exists in TorrentDir (e.g. shared/resumed from an external client),
+	// verify pieces against disk asynchronously with manager-scoped context so large torrents are not aborted.
+	if (rec == nil || rec.BytesDone == 0) && t.Name() != "" {
+		targetRoot := filepath.Join(baseDir, t.Name())
+		if _, err := os.Stat(targetRoot); err == nil {
+			m.triggerVerifyData(t, hash)
+		}
+	}
+
+	applySelectedFiles(t, selected)
+
+	if m.store != nil {
+		if has, err := m.store.HasTorrentFiles(ctx, hash); err == nil && !has {
+			if recs := torrentFilesFromLive(hash, t); len(recs) > 0 {
+				_ = m.store.ReplaceTorrentFiles(ctx, hash, recs)
+			}
+		}
+	}
+	m.applyPendingSelections(ctx, t, hash)
+}
+
+func (m *Manager) clearPendingSelections(hash string) {
+	m.mu.Lock()
+	delete(m.pending, hash)
+	m.mu.Unlock()
 }
 
 func (m *Manager) queuePendingSelection(ctx context.Context, t *torrent.Torrent, hash string, fileIndex int, dirPrefix string) {
@@ -688,16 +493,7 @@ func (m *Manager) queuePendingSelectionEx(ctx context.Context, t *torrent.Torren
 		}
 	default:
 		if !waiterActive {
-			m.mu.Lock()
-			if m.infoWaiters == nil {
-				m.infoWaiters = make(map[string]bool)
-			}
-			needWaiter := !m.infoWaiters[hash]
-			m.infoWaiters[hash] = true
-			m.mu.Unlock()
-			if needWaiter {
-				go m.waitForTorrentInfo(t, hash, m.torrentDir())
-			}
+			m.startInfoWaiter(t, hash, m.torrentDir())
 		}
 	}
 }
@@ -718,59 +514,52 @@ func (m *Manager) applyPendingSelections(ctx context.Context, t *torrent.Torrent
 	files := t.Files()
 
 	for _, sel := range sels {
-		if sel.allFiles {
-			indices := make([]int, len(files))
+		var (
+			indices    []int
+			prioritize func()
+		)
+		switch {
+		case sel.allFiles:
+			indices = make([]int, len(files))
 			for i := range files {
 				indices[i] = i
 			}
-			rec := m.recordSelectedFiles(ctx, t, hash, torrentRoot, indices...)
-			if rec != nil && sel.pinned && !rec.Pinned {
-				rec.Pinned = true
-				if m.store != nil {
-					_ = m.store.UpsertP2PTorrent(ctx, *rec)
+			prioritize = func() {
+				for _, f := range files {
+					f.SetPriority(torrent.PiecePriorityNormal)
 				}
 			}
-			if rec != nil && rec.State == "paused" {
-				continue
-			}
-			t.AllowDataDownload()
-			t.AllowDataUpload()
-			for _, f := range files {
-				f.SetPriority(torrent.PiecePriorityNormal)
-			}
-			continue
-		}
-		if sel.dirPrefix != "" {
-			selected, indices := matchingLooseDirFiles(t, sel.dirPrefix)
+		case sel.dirPrefix != "":
+			selected, matchedIndices := matchingLooseDirFiles(t, sel.dirPrefix)
 			if len(selected) == 0 {
 				continue
 			}
-			rec := m.recordSelectedFiles(ctx, t, hash, torrentRoot, indices...)
-			if rec != nil && sel.pinned && !rec.Pinned {
-				rec.Pinned = true
-				if m.store != nil {
-					_ = m.store.UpsertP2PTorrent(ctx, *rec)
+			indices = matchedIndices
+			prioritize = func() {
+				for i, f := range selected {
+					f.SetPriority(torrent.PiecePriorityNormal)
+					if i < 2 {
+						f.SetPriority(torrent.PiecePriorityHigh)
+					}
 				}
 			}
-			if rec != nil && rec.State == "paused" {
+		default:
+			if sel.fileIndex < 0 || sel.fileIndex >= len(files) {
 				continue
 			}
-			t.AllowDataDownload()
-			t.AllowDataUpload()
-			for i, f := range selected {
-				f.SetPriority(torrent.PiecePriorityNormal)
-				if i < 2 {
-					f.SetPriority(torrent.PiecePriorityHigh)
+			targetFile := files[sel.fileIndex]
+			indices = []int{sel.fileIndex}
+			prioritize = func() {
+				ext := strings.ToLower(filepath.Ext(targetFile.Path()))
+				if ext == ".cbr" || ext == ".rar" {
+					targetFile.SetPriority(torrent.PiecePriorityHigh)
+				} else {
+					prioritizeZIPTailAndHead(t, targetFile)
 				}
 			}
-			continue
 		}
 
-		if sel.fileIndex < 0 || sel.fileIndex >= len(files) {
-			continue
-		}
-		targetFile := files[sel.fileIndex]
-		rec := m.recordSelectedFiles(ctx, t, hash, torrentRoot, sel.fileIndex)
+		rec := m.recordSelectedFiles(ctx, t, hash, torrentRoot, indices...)
 		if rec != nil && sel.pinned && !rec.Pinned {
 			rec.Pinned = true
 			if m.store != nil {
@@ -782,124 +571,7 @@ func (m *Manager) applyPendingSelections(ctx context.Context, t *torrent.Torrent
 		}
 		t.AllowDataDownload()
 		t.AllowDataUpload()
-		ext := strings.ToLower(filepath.Ext(targetFile.Path()))
-		if ext == ".cbr" || ext == ".rar" {
-			targetFile.SetPriority(torrent.PiecePriorityHigh)
-		} else {
-			prioritizeZIPTailAndHead(t, targetFile)
-		}
-	}
-}
-
-// onTorrentGotInfo enforces persisted file selection (zeroing unselected files), updates StoragePath,
-// verifies any pre-existing files on disk, and caches file metadata once torrent info becomes available.
-func (m *Manager) onTorrentGotInfo(ctx context.Context, t *torrent.Torrent, hash, baseDir string) {
-	rec, _ := m.store.GetP2PTorrent(ctx, hash)
-	var selected []int
-	if rec != nil {
-		selected = rec.SelectedFiles
-		if name := t.Name(); name != "" && (rec.StoragePath == "" || filepath.Clean(rec.StoragePath) == filepath.Clean(baseDir)) {
-			rec.StoragePath = filepath.Join(baseDir, name)
-			_ = m.store.UpsertP2PTorrent(ctx, *rec)
-		}
-		if rec.State == "paused" {
-			t.DisallowDataDownload()
-			t.DisallowDataUpload()
-		} else if rec.State == "completed" {
-			t.DisallowDataUpload()
-		}
-	}
-
-	// If matching data already exists in TorrentDir (e.g. shared/resumed from an external client),
-	// verify pieces against disk so Komabox recognizes partial or completed files without re-downloading.
-	if (rec == nil || rec.BytesDone == 0) && t.Name() != "" {
-		targetRoot := filepath.Join(baseDir, t.Name())
-		if _, err := os.Stat(targetRoot); err == nil {
-			_ = t.VerifyDataContext(ctx)
-		}
-	}
-
-	applySelectedFiles(t, selected)
-
-	if m.store != nil {
-		if has, err := m.store.HasTorrentFiles(ctx, hash); err == nil && !has {
-			if recs := torrentFilesFromLive(hash, t); len(recs) > 0 {
-				_ = m.store.ReplaceTorrentFiles(ctx, hash, recs)
-			}
-		}
-	}
-	m.applyPendingSelections(ctx, t, hash)
-}
-
-func (m *Manager) invalidateUsageCache() {
-	if m != nil && m.storage != nil {
-		m.storage.InvalidateUsageCache()
-	}
-}
-
-// HasActiveReaders reports whether any streaming reader holds a lease for infoHash.
-func (m *Manager) HasActiveReaders(infoHash string) bool {
-	if m == nil {
-		return false
-	}
-	return m.readerCount(strings.ToLower(strings.TrimSpace(infoHash))) > 0
-}
-
-// LiveTorrentName returns the live BitTorrent torrent name if currently loaded in the client.
-func (m *Manager) LiveTorrentName(infoHash string) string {
-	if m == nil || m.client == nil {
-		return ""
-	}
-	hash := strings.ToLower(strings.TrimSpace(infoHash))
-	for _, t := range m.client.Torrents() {
-		if strings.EqualFold(t.InfoHash().HexString(), hash) {
-			return t.Name()
-		}
-	}
-	return ""
-}
-
-// LiveFileProgress reports live BitTorrent piece completion bytes for fileIndex if metadata is loaded.
-func (m *Manager) LiveFileProgress(infoHash string, fileIndex int) (completed, total int64, ok bool) {
-	if m == nil || m.client == nil {
-		return 0, 0, false
-	}
-	hash := strings.ToLower(strings.TrimSpace(infoHash))
-	for _, t := range m.client.Torrents() {
-		if !strings.EqualFold(t.InfoHash().HexString(), hash) {
-			continue
-		}
-		select {
-		case <-t.GotInfo():
-			files := t.Files()
-			if fileIndex < 0 || fileIndex >= len(files) {
-				return 0, 0, false
-			}
-			tf := files[fileIndex]
-			return tf.BytesCompleted(), tf.Length(), true
-		default:
-			return 0, 0, false
-		}
-	}
-	return 0, 0, false
-}
-
-// SyncSelectedFiles updates piece priorities on a live torrent handle if metadata is loaded.
-func (m *Manager) SyncSelectedFiles(infoHash string, selectedFiles []int) {
-	if m == nil || m.client == nil {
-		return
-	}
-	hash := strings.ToLower(strings.TrimSpace(infoHash))
-	for _, t := range m.client.Torrents() {
-		if !strings.EqualFold(t.InfoHash().HexString(), hash) {
-			continue
-		}
-		select {
-		case <-t.GotInfo():
-			applySelectedFiles(t, selectedFiles)
-		default:
-		}
-		return
+		prioritize()
 	}
 }
 
@@ -922,9 +594,10 @@ func (m *Manager) VerifyAdoptedTorrent(ctx context.Context, infoHash string, raw
 	}
 }
 
-// NotifyMaintenance wakes the event-driven seeding/maintenance loop.
-func (m *Manager) NotifyMaintenance() {
-	m.notifyMaintenance()
+func (m *Manager) invalidateUsageCache() {
+	if m != nil && m.storage != nil {
+		m.storage.InvalidateUsageCache()
+	}
 }
 
 func (m *Manager) getConfig() config.Config {
@@ -935,983 +608,4 @@ func (m *Manager) getConfig() config.Config {
 
 func (m *Manager) torrentDir() string {
 	return m.getConfig().TorrentDir
-}
-
-func (m *Manager) recordSelectedFiles(ctx context.Context, t *torrent.Torrent, hash, storagePath string, indices ...int) *store.P2PTorrentRecord {
-	rec, _ := m.store.GetP2PTorrent(ctx, hash)
-	var selected []int
-	pinned := false
-	external := false
-	bytesUp := int64(0)
-	completedAt := int64(0)
-	prevState := ""
-	if rec != nil {
-		selected = append([]int(nil), rec.SelectedFiles...)
-		pinned = rec.Pinned
-		external = rec.External
-		bytesUp = rec.BytesUploaded
-		completedAt = rec.CompletedAt
-		prevState = rec.State
-		if storagePath == "" {
-			storagePath = rec.StoragePath
-		}
-	}
-	seen := make(map[int]bool, len(selected)+len(indices))
-	for _, idx := range selected {
-		seen[idx] = true
-	}
-	for _, idx := range indices {
-		if !seen[idx] {
-			selected = append(selected, idx)
-			seen[idx] = true
-		}
-	}
-	sort.Ints(selected)
-
-	state := prevState
-	if state != "paused" {
-		state = "downloading"
-		if selectedFilesComplete(t, selected) {
-			if prevState == "completed" {
-				state = "completed"
-			} else {
-				state = "seeding"
-			}
-		}
-	}
-
-	stats := t.Stats()
-	next := store.P2PTorrentRecord{
-		InfoHash:      hash,
-		State:         state,
-		StoragePath:   storagePath,
-		External:      external,
-		SelectedFiles: selected,
-		BytesDone:     t.BytesCompleted(),
-		BytesUploaded: max(bytesUp, stats.BytesWrittenData.Int64()),
-		Pinned:        pinned,
-		LastAccessed:  time.Now().UTC().Unix(),
-		CompletedAt:   completedAt,
-	}
-	_ = m.store.UpsertP2PTorrent(ctx, next)
-	return &next
-}
-
-func (m *Manager) touchAccess(ctx context.Context, rec *store.P2PTorrentRecord) error {
-	rec.LastAccessed = time.Now().UTC().Unix()
-	return m.store.UpsertP2PTorrent(ctx, *rec)
-}
-
-// TouchRelease records a real access so LRU eviction prefers idle torrents.
-func (m *Manager) TouchRelease(ctx context.Context, infoHash string) {
-	if m != nil && m.storage != nil {
-		m.storage.TouchRelease(ctx, infoHash)
-	}
-}
-
-// StorageRootMissing reports whether a tracked torrent's storage path no longer exists.
-func (m *Manager) StorageRootMissing(ctx context.Context, infoHash string) bool {
-	if m != nil && m.storage != nil {
-		return m.storage.StorageRootMissing(ctx, infoHash)
-	}
-	return false
-}
-
-type trackedArchive struct {
-	archive.PageArchive
-	once    sync.Once
-	release func()
-}
-
-func (a *trackedArchive) Close() error {
-	a.once.Do(a.release)
-	return a.PageArchive.Close()
-}
-
-func (m *Manager) trackArchive(infoHash string, arc archive.PageArchive) archive.PageArchive {
-	if m == nil || arc == nil {
-		return arc
-	}
-	hash := strings.ToLower(strings.TrimSpace(infoHash))
-	if hash == "" {
-		return arc
-	}
-	m.mu.Lock()
-	if m.readers == nil {
-		m.readers = make(map[string]int)
-	}
-	m.readers[hash]++
-	m.mu.Unlock()
-	return &trackedArchive{
-		PageArchive: arc,
-		release: func() {
-			m.mu.Lock()
-			if m.readers[hash] > 1 {
-				m.readers[hash]--
-			} else {
-				delete(m.readers, hash)
-			}
-			m.mu.Unlock()
-		},
-	}
-}
-
-func (m *Manager) readerCount(infoHash string) int {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.readers[strings.ToLower(strings.TrimSpace(infoHash))]
-}
-
-const activeMaintenanceInterval = 30 * time.Second
-
-func (m *Manager) notifyMaintenance() {
-	if m == nil || m.wakeCh == nil {
-		return
-	}
-	select {
-	case m.wakeCh <- struct{}{}:
-	default:
-	}
-}
-
-// RunMaintenance reacts to active P2P transfers and policy changes, scheduling
-// checks only while torrents are downloading or subject to seeding limits.
-// When idle (no active downloads or pending seeding limits), no timer runs.
-func (m *Manager) RunMaintenance(ctx context.Context) {
-	if m == nil {
-		return
-	}
-	var timer *time.Timer
-	stopTimer := func() {
-		if timer == nil {
-			return
-		}
-		if !timer.Stop() {
-			select {
-			case <-timer.C:
-			default:
-			}
-		}
-		timer = nil
-	}
-	defer stopTimer()
-
-	runOnce := func() {
-		stopTimer()
-		if delay, ok := m.syncActiveTorrents(ctx); ok {
-			timer = time.NewTimer(delay)
-		}
-	}
-
-	runOnce()
-	for {
-		var timerC <-chan time.Time
-		if timer != nil {
-			timerC = timer.C
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-m.wakeCh:
-			runOnce()
-		case <-timerC:
-			timer = nil
-			runOnce()
-		}
-	}
-}
-
-// SyncAndEnforcePolicies updates active P2P metrics in SQLite, enforces seeding limits, and enforces storage quotas.
-func (m *Manager) SyncAndEnforcePolicies(ctx context.Context) {
-	_, _ = m.syncActiveTorrents(ctx)
-	if m.storage != nil {
-		_ = m.storage.EnforceStorageLimit(ctx)
-	}
-}
-
-// syncActiveTorrents reconciles loaded torrents with SQLite and seeding policies,
-// writing only changed rows and returning the next scheduled check delay (if any).
-func (m *Manager) syncActiveTorrents(ctx context.Context) (time.Duration, bool) {
-	if m == nil || m.client == nil || m.store == nil {
-		return 0, false
-	}
-	m.mu.Lock()
-	maxRatio := m.cfg.P2PSeedRatio
-	maxDur := m.cfg.P2PSeedMaxDuration
-	m.mu.Unlock()
-
-	now := time.Now().UTC()
-	baseDir := m.torrentDir()
-
-	var (
-		nextDelay   time.Duration
-		hasNext     bool
-		storageGrew bool
-	)
-	scheduleAfter := func(d time.Duration) {
-		if d < 100*time.Millisecond {
-			d = 100 * time.Millisecond
-		}
-		if !hasNext || d < nextDelay {
-			nextDelay = d
-			hasNext = true
-		}
-	}
-
-	for _, t := range m.client.Torrents() {
-		hash := t.InfoHash().HexString()
-		rec, _ := m.store.GetP2PTorrent(ctx, hash)
-		pinned := false
-		external := false
-		var selected []int
-		var completedAt int64
-		var storagePath string
-		prevState := ""
-		if rec != nil {
-			pinned = rec.Pinned
-			external = rec.External
-			selected = rec.SelectedFiles
-			completedAt = rec.CompletedAt
-			storagePath = rec.StoragePath
-			prevState = rec.State
-		}
-		if name := t.Name(); name != "" && (storagePath == "" || filepath.Clean(storagePath) == filepath.Clean(baseDir)) {
-			storagePath = filepath.Join(baseDir, name)
-		}
-
-		stats := t.Stats()
-		bytesDone := t.BytesCompleted()
-		bytesUp := stats.BytesWrittenData.Int64()
-
-		state := prevState
-		if prevState == "paused" {
-			t.DisallowDataDownload()
-			t.DisallowDataUpload()
-		} else {
-			state = "downloading"
-			if selectedFilesComplete(t, selected) {
-				if prevState == "completed" {
-					t.DisallowDataUpload()
-					state = "completed"
-				} else {
-					state = "seeding"
-				}
-				if completedAt == 0 {
-					completedAt = now.Unix()
-				}
-			}
-		}
-
-		// Enforce unified seeding limits.
-		if state == "seeding" {
-			ratioExceeded := maxRatio > 0 && bytesDone > 0 && float64(bytesUp)/float64(bytesDone) >= maxRatio
-			durExceeded := maxDur > 0 && completedAt > 0 && now.Unix()-completedAt >= int64(maxDur.Seconds())
-			if ratioExceeded || durExceeded {
-				t.DisallowDataUpload()
-				if rec == nil || rec.State != "completed" {
-					logger.InfoContext(ctx, "p2p seeding limit reached, upload paused", "infoHash", hash, "ratioExceeded", ratioExceeded, "durExceeded", durExceeded)
-				}
-				state = "completed"
-			}
-		}
-
-		if (rec == nil && bytesDone > 0) ||
-			(rec != nil && bytesDone > rec.BytesDone) ||
-			(prevState == "downloading" && (state == "seeding" || state == "completed")) {
-			storageGrew = true
-		}
-
-		changed := rec == nil ||
-			rec.State != state ||
-			rec.StoragePath != storagePath ||
-			rec.BytesDone != bytesDone ||
-			rec.BytesUploaded != bytesUp ||
-			rec.CompletedAt != completedAt
-		if changed {
-			_ = m.store.UpsertP2PTorrent(ctx, store.P2PTorrentRecord{
-				InfoHash:      hash,
-				State:         state,
-				StoragePath:   storagePath,
-				External:      external,
-				SelectedFiles: selected,
-				BytesDone:     bytesDone,
-				BytesUploaded: bytesUp,
-				Pinned:        pinned,
-				LastAccessed:  lastAccessedOrZero(rec),
-				CompletedAt:   completedAt,
-			})
-		}
-
-		switch state {
-		case "downloading":
-			scheduleAfter(activeMaintenanceInterval)
-		case "seeding":
-			if maxRatio > 0 {
-				scheduleAfter(activeMaintenanceInterval)
-			}
-			if maxDur > 0 && completedAt > 0 {
-				deadline := time.Unix(completedAt, 0).Add(maxDur)
-				scheduleAfter(deadline.Sub(now))
-			}
-		}
-	}
-
-	if storageGrew {
-		m.invalidateUsageCache()
-		if m.storage != nil {
-			_ = m.storage.EnforceStorageLimit(ctx)
-		}
-	}
-	return nextDelay, hasNext
-}
-
-// CheckReleaseAvailability inspects live P2P and stored state on disk for an individual file or loose-image folder.
-// If the tracked folder/file has been deleted from disk, stale DB/client entries are pruned dynamically.
-func (m *Manager) CheckReleaseAvailability(ctx context.Context, infoHash string, fileIndex int, dirPrefix string) catalog.LocalReleaseState {
-	if m == nil {
-		return catalog.LocalReleaseState{}
-	}
-	hash := strings.ToLower(strings.TrimSpace(infoHash))
-	if hash == "" {
-		return catalog.LocalReleaseState{}
-	}
-
-	var rec *store.P2PTorrentRecord
-	if m.store != nil {
-		rec, _ = m.store.GetP2PTorrent(ctx, hash)
-	}
-	if rec != nil && m.storage != nil && m.storage.ShouldPruneMissingRecord(ctx, rec) {
-		m.storage.PruneMissingRecord(ctx, hash, rec)
-		return catalog.LocalReleaseState{}
-	}
-
-	baseDir := m.torrentDir()
-	if m.client != nil {
-		for _, t := range m.client.Torrents() {
-			if !strings.EqualFold(t.InfoHash().HexString(), hash) {
-				continue
-			}
-			select {
-			case <-t.GotInfo():
-			default:
-				if rec != nil && storage.RecordTrustsDiskCompletion(rec) && storage.IsStoredReleaseLocal(ctx, m.store, baseDir, rec, fileIndex, dirPrefix) {
-					return catalog.LocalReleaseState{
-						Availability: catalog.AvailLocal,
-						Progress:     1,
-					}
-				}
-				if rec != nil && rec.State != "paused" {
-					return catalog.LocalReleaseState{
-						Availability: catalog.AvailDownloading,
-					}
-				}
-				return catalog.LocalReleaseState{}
-			}
-
-			var targetFiles []*torrent.File
-			if dirPrefix != "" {
-				targetFiles, _ = matchingLooseDirFiles(t, dirPrefix)
-			} else if files := t.Files(); fileIndex >= 0 && fileIndex < len(files) {
-				targetFiles = []*torrent.File{files[fileIndex]}
-			}
-			if len(targetFiles) == 0 {
-				break
-			}
-
-			done, total, prog, ok := selectedFilesProgress(targetFiles...)
-			if ok && done >= total {
-				if targetFilesExistOnDisk(baseDir, targetFiles) {
-					return catalog.LocalReleaseState{
-						Availability: catalog.AvailLocal,
-						Progress:     1,
-					}
-				}
-				// Files were removed from disk while piece DB still claims completion: re-verify asynchronously.
-				go func(tor *torrent.Torrent) {
-					_ = tor.VerifyDataContext(context.Background())
-				}(t)
-				if rec != nil && rec.State == "paused" {
-					return catalog.LocalReleaseState{}
-				}
-				return catalog.LocalReleaseState{
-					Availability: catalog.AvailDownloading,
-				}
-			}
-			if (rec == nil || rec.State != "paused") && isReleaseActive(targetFiles, fileIndex, rec) {
-				return catalog.LocalReleaseState{
-					Availability: catalog.AvailDownloading,
-					Progress:     prog,
-				}
-			}
-			// Adopted and debrid-managed files are written atomically and can be trusted
-			// by size, unlike P2P files whose storage preallocates full-length zeroes.
-			if rec != nil && storage.RecordTrustsDiskCompletion(rec) && storage.IsStoredReleaseLocal(ctx, m.store, baseDir, rec, fileIndex, dirPrefix) {
-				return catalog.LocalReleaseState{
-					Availability: catalog.AvailLocal,
-					Progress:     1,
-				}
-			}
-			return catalog.LocalReleaseState{}
-		}
-	}
-
-	if rec != nil && rec.StoragePath != "" {
-		if storage.IsStoredReleaseLocal(ctx, m.store, baseDir, rec, fileIndex, dirPrefix) {
-			return catalog.LocalReleaseState{
-				Availability: catalog.AvailLocal,
-				Progress:     1,
-			}
-		}
-	}
-	return catalog.LocalReleaseState{}
-}
-
-// knownPathComplete reports whether a stored release path may be opened through the
-// local fast path. For live P2P torrents, piece completion state is authoritative.
-func (m *Manager) knownPathComplete(rec *store.P2PTorrentRecord, fileIndex int, dirPrefix string) bool {
-	if storage.RecordTrustsDiskCompletion(rec) {
-		return true
-	}
-	complete, known := m.liveTorrentFileComplete(rec.InfoHash, fileIndex, dirPrefix)
-	if !known {
-		return true
-	}
-	return complete
-}
-
-// liveTorrentFileComplete checks live piece completion for a file or loose-image folder.
-// known is false when no matching torrent with metadata is loaded.
-func (m *Manager) liveTorrentFileComplete(hash string, fileIndex int, dirPrefix string) (complete, known bool) {
-	if m == nil || m.client == nil {
-		return false, false
-	}
-	for _, t := range m.client.Torrents() {
-		if !strings.EqualFold(t.InfoHash().HexString(), hash) {
-			continue
-		}
-		select {
-		case <-t.GotInfo():
-		default:
-			return false, false
-		}
-		var targetFiles []*torrent.File
-		if dirPrefix != "" {
-			targetFiles, _ = matchingLooseDirFiles(t, dirPrefix)
-		} else if files := t.Files(); fileIndex >= 0 && fileIndex < len(files) {
-			targetFiles = []*torrent.File{files[fileIndex]}
-		}
-		if len(targetFiles) == 0 {
-			return false, true
-		}
-		for _, f := range targetFiles {
-			if f == nil || f.BytesCompleted() < f.Length() {
-				return false, true
-			}
-		}
-		return true, true
-	}
-	return false, false
-}
-
-func targetFilesExistOnDisk(baseDir string, files []*torrent.File) bool {
-	if len(files) == 0 {
-		return false
-	}
-	for _, f := range files {
-		if f == nil {
-			continue
-		}
-		fullPath := filepath.Join(baseDir, filepath.FromSlash(f.Path()))
-		if !storage.FileMatchesSize(fullPath, f.Length()) {
-			return false
-		}
-	}
-	return true
-}
-
-func matchingLooseDirFiles(t *torrent.Torrent, dirPrefix string) ([]*torrent.File, []int) {
-	normPrefix := strings.Trim(filepath.ToSlash(dirPrefix), "/")
-	var selected []*torrent.File
-	var indices []int
-	for idx, f := range t.Files() {
-		rel := strings.Trim(filepath.ToSlash(f.DisplayPath()), "/")
-		if !nyaa.IsImagePath(rel) {
-			continue
-		}
-		if normPrefix == "" || normPrefix == "." || strings.HasPrefix(rel, normPrefix+"/") || filepath.ToSlash(filepath.Dir(rel)) == normPrefix {
-			selected = append(selected, f)
-			indices = append(indices, idx)
-		}
-	}
-	return selected, indices
-}
-
-func isReleaseActive(files []*torrent.File, fileIndex int, rec *store.P2PTorrentRecord) bool {
-	for _, f := range files {
-		if f != nil && f.Priority() != torrent.PiecePriorityNone {
-			return true
-		}
-	}
-	if rec != nil {
-		for _, idx := range rec.SelectedFiles {
-			if idx == fileIndex {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-// ListStatus returns TransferStatus for all tracked torrents.
-func (m *Manager) ListStatus(ctx context.Context) ([]TransferStatus, error) {
-	recs, err := m.store.ListP2PTorrentsWithMeta(ctx)
-	if err != nil {
-		return nil, err
-	}
-	live := make(map[string]*torrent.Torrent)
-	for _, t := range m.client.Torrents() {
-		live[strings.ToLower(t.InfoHash().HexString())] = t
-	}
-
-	out := make([]TransferStatus, 0, len(recs))
-	for _, item := range recs {
-		r := item.P2PTorrentRecord
-		if t, ok := live[r.InfoHash]; ok {
-			st := m.snapshotForTorrentWithRecord(ctx, t, &r)
-			out = append(out, st)
-			continue
-		}
-		totalBytes := item.TotalSize
-		var prog float64
-		if r.State == "completed" || r.State == "seeding" {
-			prog = 1
-		} else if totalBytes > 0 && r.BytesDone > 0 {
-			prog = min(1.0, float64(r.BytesDone)/float64(totalBytes))
-		}
-		name := filepath.Base(r.StoragePath)
-		if name == "" || name == "." {
-			name = r.InfoHash
-		}
-		source := strings.TrimSpace(r.Source)
-		if source == "" && !r.External {
-			source = "p2p"
-		}
-		out = append(out, TransferStatus{
-			InfoHash:       r.InfoHash,
-			Name:           name,
-			State:          r.State,
-			Source:         source,
-			Provider:       r.Provider,
-			StoragePath:    r.StoragePath,
-			External:       r.External,
-			Pinned:         r.Pinned,
-			Missing:        storage.StorageMissing(r.StoragePath, r.State, r.Pinned),
-			SelectedFiles:  r.SelectedFiles,
-			Progress:       prog,
-			BytesDone:      r.BytesDone,
-			TotalBytes:     totalBytes,
-			BytesUploaded:  r.BytesUploaded,
-			LastAccessedAt: r.LastAccessed,
-		})
-	}
-	return out, nil
-}
-
-// ListTorrentFiles returns stored file metadata, or live torrent files when metadata was fetched via magnet.
-// When local storage exists on disk, ModTime is populated from the filesystem.
-func (m *Manager) ListTorrentFiles(ctx context.Context, infoHash string) []store.TorrentFileRecord {
-	hash := strings.ToLower(strings.TrimSpace(infoHash))
-	var files []store.TorrentFileRecord
-	if m.store != nil {
-		if stored, err := m.store.GetTorrentFiles(ctx, hash); err == nil && len(stored) > 0 {
-			files = stored
-		}
-	}
-	if len(files) == 0 && m.client != nil {
-		for _, t := range m.client.Torrents() {
-			if !strings.EqualFold(t.InfoHash().HexString(), hash) {
-				continue
-			}
-			select {
-			case <-t.GotInfo():
-				recs := torrentFilesFromLive(hash, t)
-				if len(recs) > 0 && m.store != nil {
-					_ = m.store.ReplaceTorrentFiles(ctx, hash, recs)
-				}
-				files = recs
-			default:
-				return nil
-			}
-			break
-		}
-	}
-	if len(files) > 0 && m.store != nil {
-		if rec, err := m.store.GetP2PTorrent(ctx, hash); err == nil && rec != nil && rec.StoragePath != "" {
-			populateLocalModTimes(m.torrentDir(), rec.StoragePath, files)
-		}
-	}
-	return files
-}
-
-func populateLocalModTimes(baseDir, storagePath string, files []store.TorrentFileRecord) {
-	resolvedStorage, ok := storage.ResolveContainedPath(baseDir, storagePath, false)
-	if !ok {
-		return
-	}
-	info, err := os.Stat(resolvedStorage)
-	if err != nil {
-		return
-	}
-	if !info.IsDir() {
-		mt := info.ModTime().Unix()
-		for i := range files {
-			files[i].ModTime = mt
-		}
-		return
-	}
-	rootName := filepath.Base(filepath.Clean(resolvedStorage))
-	for i := range files {
-		if !storage.IsSafeRelSubpath(files[i].Path) {
-			continue
-		}
-		rel := storage.StripRootPrefix(files[i].Path, rootName)
-		if target, contained := storage.ResolveContainedPath(resolvedStorage, filepath.Join(resolvedStorage, filepath.FromSlash(rel)), false); contained {
-			if fi, statErr := os.Stat(target); statErr == nil {
-				files[i].ModTime = fi.ModTime().Unix()
-			}
-		}
-	}
-}
-
-// PauseTorrent halts data transfers for infoHash in the active BitTorrent client.
-func (m *Manager) PauseTorrent(ctx context.Context, infoHash string) error {
-	hash := strings.ToLower(strings.TrimSpace(infoHash))
-	foundLive := false
-	for _, t := range m.client.Torrents() {
-		if strings.EqualFold(t.InfoHash().HexString(), hash) {
-			t.DisallowDataDownload()
-			t.DisallowDataUpload()
-			foundLive = true
-			break
-		}
-	}
-	rec, err := m.store.GetP2PTorrent(ctx, hash)
-	if err != nil {
-		return err
-	}
-	if rec == nil {
-		if !foundLive {
-			return fmt.Errorf("torrent %s not found", hash)
-		}
-		return nil
-	}
-	rec.State = "paused"
-	return m.store.UpsertP2PTorrent(ctx, *rec)
-}
-
-// ResumeTorrent resumes data transfers for infoHash in the active BitTorrent client.
-func (m *Manager) ResumeTorrent(ctx context.Context, infoHash string) error {
-	hash := strings.ToLower(strings.TrimSpace(infoHash))
-	rec, err := m.store.GetP2PTorrent(ctx, hash)
-	if err != nil {
-		return err
-	}
-
-	var liveTorrent *torrent.Torrent
-	for _, t := range m.client.Torrents() {
-		if strings.EqualFold(t.InfoHash().HexString(), hash) {
-			liveTorrent = t
-			if rec != nil {
-				select {
-				case <-t.GotInfo():
-					applySelectedFiles(t, rec.SelectedFiles)
-				default:
-				}
-			}
-			t.AllowDataDownload()
-			t.AllowDataUpload()
-			if rec != nil && rec.StoragePath != "" && !storage.TorrentRootExistsOnDisk(rec.StoragePath) {
-				// Re-verify pieces so a missing pinned/downloaded root is re-downloaded on resume.
-				go func(tor *torrent.Torrent) {
-					_ = tor.VerifyDataContext(context.Background())
-				}(t)
-			}
-			break
-		}
-	}
-	if rec == nil {
-		if liveTorrent == nil {
-			return fmt.Errorf("torrent %s not found", hash)
-		}
-		return nil
-	}
-	if liveTorrent == nil {
-		var rawMetainfo []byte
-		if meta, metaErr := m.store.GetTorrentByInfoHash(ctx, hash); metaErr == nil && meta != nil {
-			rawMetainfo = meta.RawMetainfo
-		}
-		t, addErr := m.addOrGetTorrent(ctx, hash, nyaa.BuildMagnet(hash, hash), rawMetainfo)
-		if addErr != nil {
-			return addErr
-		}
-		liveTorrent = t
-		t.AllowDataDownload()
-		t.AllowDataUpload()
-		if rec.StoragePath != "" && !storage.TorrentRootExistsOnDisk(rec.StoragePath) {
-			go func(tor *torrent.Torrent) {
-				select {
-				case <-tor.GotInfo():
-					_ = tor.VerifyDataContext(context.Background())
-				case <-tor.Closed():
-				}
-			}(t)
-		}
-	}
-	rec.State = "downloading"
-	rec.LastAccessed = time.Now().UTC().Unix()
-	if liveTorrent != nil && storage.TorrentRootExistsOnDisk(rec.StoragePath) && selectedFilesComplete(liveTorrent, rec.SelectedFiles) {
-		rec.State = "seeding"
-	}
-	err = m.store.UpsertP2PTorrent(ctx, *rec)
-	if err == nil {
-		m.notifyMaintenance()
-	}
-	return err
-}
-
-func (m *Manager) snapshotForFiles(ctx context.Context, t *torrent.Torrent, files ...*torrent.File) TransferStatus {
-	st := m.snapshotForTorrent(ctx, t)
-	done, total, prog, ok := selectedFilesProgress(files...)
-	if ok {
-		st.Progress = prog
-		st.BytesDone = done
-		st.TotalBytes = total
-	}
-	return st
-}
-
-func selectedFilesProgress(files ...*torrent.File) (done, total int64, progress float64, ok bool) {
-	for _, f := range files {
-		if f == nil {
-			continue
-		}
-		done += f.BytesCompleted()
-		total += f.Length()
-	}
-	if total <= 0 {
-		return 0, 0, 0, false
-	}
-	progress = float64(done) / float64(total)
-	if progress < 0 {
-		progress = 0
-	} else if progress > 1 {
-		progress = 1
-	}
-	return done, total, progress, true
-}
-
-func (m *Manager) snapshotForTorrent(ctx context.Context, t *torrent.Torrent) TransferStatus {
-	hash := strings.ToLower(t.InfoHash().HexString())
-	var rec *store.P2PTorrentRecord
-	if m.store != nil {
-		rec, _ = m.store.GetP2PTorrent(ctx, hash)
-	}
-	return m.snapshotForTorrentWithRecord(ctx, t, rec)
-}
-
-func (m *Manager) snapshotForTorrentWithRecord(ctx context.Context, t *torrent.Torrent, rec *store.P2PTorrentRecord) TransferStatus {
-	hash := strings.ToLower(t.InfoHash().HexString())
-	stats := t.Stats()
-	done := t.BytesCompleted()
-	total := t.Length()
-	up := stats.BytesWrittenData.Int64()
-
-	var prog float64
-	if total > 0 {
-		prog = float64(done) / float64(total)
-	}
-
-	var selected []int
-	if rec != nil {
-		selected = rec.SelectedFiles
-	}
-	selDone, selTotal, selProg, hasSel := selectedTorrentFilesProgress(t, selected)
-
-	state := "downloading"
-	if rec != nil && rec.State == "paused" {
-		state = "paused"
-	} else if selectedFilesComplete(t, selected) {
-		if rec != nil && rec.State == "completed" {
-			state = "completed"
-		} else {
-			state = "seeding"
-		}
-	}
-
-	now := time.Now()
-	m.mu.Lock()
-	prev, ok := m.samples[hash]
-	downBps := prev.downBps
-	upBps := prev.upBps
-	if state == "paused" {
-		downBps = 0
-		upBps = 0
-		m.samples[hash] = rateSample{bytesDown: done, bytesUp: up, at: now}
-	} else if !ok {
-		m.samples[hash] = rateSample{bytesDown: done, bytesUp: up, at: now}
-	} else if elapsed := now.Sub(prev.at).Seconds(); elapsed >= 1.0 {
-		if done >= prev.bytesDown {
-			downBps = int64(float64(done-prev.bytesDown) / elapsed)
-		}
-		if up >= prev.bytesUp {
-			upBps = int64(float64(up-prev.bytesUp) / elapsed)
-		}
-		m.samples[hash] = rateSample{bytesDown: done, bytesUp: up, at: now, downBps: downBps, upBps: upBps}
-	}
-	m.mu.Unlock()
-
-	baseDir := m.torrentDir()
-	storagePath := ""
-	if rec != nil {
-		storagePath = rec.StoragePath
-	}
-	if name := t.Name(); name != "" && (storagePath == "" || filepath.Clean(storagePath) == filepath.Clean(baseDir)) {
-		storagePath = filepath.Join(baseDir, name)
-	}
-
-	st := TransferStatus{
-		InfoHash:        hash,
-		Name:            t.Name(),
-		State:           state,
-		Source:          "p2p",
-		StoragePath:     storagePath,
-		Missing:         storage.StorageMissing(storagePath, state, rec != nil && rec.Pinned),
-		SelectedFiles:   selected,
-		Progress:        prog,
-		BytesDone:       done,
-		TotalBytes:      total,
-		BytesUploaded:   up,
-		DownloadRateBps: downBps,
-		UploadRateBps:   upBps,
-		Peers:           stats.ActivePeers,
-		Seeders:         stats.ConnectedSeeders,
-	}
-	if hasSel {
-		st.SelectedBytesDone = selDone
-		st.SelectedTotalBytes = selTotal
-		st.SelectedProgress = selProg
-	}
-	if rec != nil {
-		st.External = rec.External
-		st.Pinned = rec.Pinned
-		st.LastAccessedAt = rec.LastAccessed
-	}
-	return st
-}
-
-func normalizeSelectedFiles(selected []int) []int {
-	if len(selected) == 0 {
-		return []int{}
-	}
-	seen := make(map[int]bool, len(selected))
-	out := make([]int, 0, len(selected))
-	for _, idx := range selected {
-		if idx >= 0 && !seen[idx] {
-			seen[idx] = true
-			out = append(out, idx)
-		}
-	}
-	sort.Ints(out)
-	return out
-}
-
-func applySelectedFiles(t *torrent.Torrent, selected []int) {
-	if t == nil || t.Info() == nil {
-		return
-	}
-	want := make(map[int]bool, len(selected))
-	for _, idx := range selected {
-		want[idx] = true
-	}
-	for i := 0; i < t.NumPieces(); i++ {
-		t.Piece(i).SetPriority(torrent.PiecePriorityNone)
-	}
-	for i, f := range t.Files() {
-		if want[i] {
-			f.SetPriority(torrent.PiecePriorityNormal)
-		} else {
-			f.SetPriority(torrent.PiecePriorityNone)
-		}
-	}
-}
-
-func selectedTorrentFilesProgress(t *torrent.Torrent, selected []int) (done, total int64, progress float64, ok bool) {
-	if t == nil || len(selected) == 0 {
-		return 0, 0, 0, false
-	}
-	select {
-	case <-t.GotInfo():
-	default:
-		return 0, 0, 0, false
-	}
-	files := t.Files()
-	picked := make([]*torrent.File, 0, len(selected))
-	for _, idx := range selected {
-		if idx >= 0 && idx < len(files) {
-			picked = append(picked, files[idx])
-		}
-	}
-	return selectedFilesProgress(picked...)
-}
-
-func selectedFilesComplete(t *torrent.Torrent, selected []int) bool {
-	if t == nil || t.Length() <= 0 {
-		return false
-	}
-	if len(selected) > 0 {
-		if done, total, _, ok := selectedTorrentFilesProgress(t, selected); ok {
-			return done >= total
-		}
-	}
-	return t.BytesMissing() == 0
-}
-
-func torrentFilesFromLive(hash string, t *torrent.Torrent) []store.TorrentFileRecord {
-	if t == nil || t.Info() == nil {
-		return nil
-	}
-	torrentName := t.Name()
-	files := t.Files()
-	recs := make([]store.TorrentFileRecord, 0, len(files))
-	for idx, f := range files {
-		rel := filepath.ToSlash(f.DisplayPath())
-		tf := nyaa.BuildTorrentFile(idx, rel, torrentName, f.Length())
-		recs = append(recs, storage.TorrentFileRecordFromParsed(hash, tf))
-	}
-	return recs
-}
-
-func waitForFileComplete(ctx context.Context, f *torrent.File) error {
-	if f.BytesCompleted() >= f.Length() {
-		return nil
-	}
-	ticker := time.NewTicker(200 * time.Millisecond)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-ticker.C:
-			if f.BytesCompleted() >= f.Length() {
-				return nil
-			}
-		}
-	}
-}
-
-func lastAccessedOrZero(rec *store.P2PTorrentRecord) int64 {
-	if rec == nil {
-		return 0
-	}
-	return rec.LastAccessed
 }

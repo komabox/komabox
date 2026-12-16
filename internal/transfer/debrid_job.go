@@ -61,29 +61,64 @@ type debridDownloadJob struct {
 	exiting         bool
 }
 
-
-func (m *Manager) startDebridDownload(ctx context.Context, req debridDownloadParams) (p2p.TransferStatus, error) {
-	if m.debrid == nil || !m.debrid.Enabled() {
-		return p2p.TransferStatus{}, errors.New("debrid manager unavailable")
+func buildDebridRecord(
+	hash, storagePath, state, provider string,
+	pinned bool,
+	selected []int,
+	bytesDone int64,
+	now int64,
+	existing *store.P2PTorrentRecord,
+) store.P2PTorrentRecord {
+	rec := store.P2PTorrentRecord{
+		InfoHash:      hash,
+		StoragePath:   storagePath,
+		State:         state,
+		Source:        "debrid",
+		Provider:      strings.TrimSpace(provider),
+		Pinned:        pinned,
+		SelectedFiles: selected,
+		BytesDone:     bytesDone,
+		LastAccessed:  now,
 	}
-	hash := strings.ToLower(strings.TrimSpace(req.InfoHash))
-	if !nyaa.IsValidInfoHash(hash) {
-		return p2p.TransferStatus{}, errors.New("valid 40-char hex infoHash is required")
+	if existing != nil {
+		rec.External = existing.External
+		rec.BytesUploaded = existing.BytesUploaded
+		if rec.BytesDone == 0 {
+			rec.BytesDone = existing.BytesDone
+		}
+		if rec.Provider == "" {
+			rec.Provider = existing.Provider
+		}
 	}
+	return rec
+}
 
-	// Mutual exclusion: drop any active P2P handle for this infoHash before Debrid writes to disk.
-	if m.p2p != nil {
-		m.p2p.StopLiveTorrent(hash)
+func buildDebridStatus(rec store.P2PTorrentRecord, totalBytes int64, progress float64) p2p.TransferStatus {
+	return p2p.TransferStatus{
+		InfoHash:       rec.InfoHash,
+		Name:           filepath.Base(rec.StoragePath),
+		State:          rec.State,
+		Source:         "debrid",
+		Provider:       rec.Provider,
+		StoragePath:    rec.StoragePath,
+		Pinned:         rec.Pinned,
+		SelectedFiles:  rec.SelectedFiles,
+		Progress:       progress,
+		BytesDone:      rec.BytesDone,
+		TotalBytes:     totalBytes,
+		LastAccessedAt: rec.LastAccessed,
 	}
+}
 
+func (m *Manager) loadDebridFiles(ctx context.Context, hash string, req debridDownloadParams) (string, []store.TorrentFileRecord) {
 	files := req.Files
 	torrentName := strings.TrimSpace(req.Title)
-	if len(req.RawMetainfo) > 0 {
+	if len(files) == 0 && len(req.RawMetainfo) > 0 {
 		if mi, err := nyaa.DecodeMetainfo(req.RawMetainfo); err == nil {
 			if strings.TrimSpace(mi.Name) != "" {
 				torrentName = strings.TrimSpace(mi.Name)
 			}
-			if len(files) == 0 && len(mi.Files) > 0 {
+			if len(mi.Files) > 0 {
 				files = storage.TorrentFileRecordsFromMetainfo(hash, mi.Files)
 				if m.store != nil {
 					_ = m.store.ReplaceTorrentFiles(ctx, hash, files)
@@ -94,6 +129,28 @@ func (m *Manager) startDebridDownload(ctx context.Context, req debridDownloadPar
 	if len(files) == 0 && m.store != nil {
 		files, _ = m.store.GetTorrentFiles(ctx, hash)
 	}
+	return torrentName, files
+}
+
+func (m *Manager) startDebridDownload(ctx context.Context, req debridDownloadParams) (p2p.TransferStatus, error) {
+	if m.debrid == nil || !m.debrid.Enabled() {
+		return p2p.TransferStatus{}, errors.New("debrid manager unavailable")
+	}
+	hash := strings.ToLower(strings.TrimSpace(req.InfoHash))
+	if !nyaa.IsValidInfoHash(hash) {
+		return p2p.TransferStatus{}, errors.New("valid 40-char hex infoHash is required")
+	}
+
+	// Serialize per-infoHash lifecycle transitions without holding global m.mu across SQLite I/O.
+	unlock := m.lockHash(hash)
+	defer unlock()
+
+	// Mutual exclusion: drop any active P2P handle for this infoHash before Debrid writes to disk.
+	if m.p2p != nil {
+		m.p2p.StopLiveTorrent(hash)
+	}
+
+	torrentName, files := m.loadDebridFiles(ctx, hash, req)
 	if len(files) == 0 {
 		return p2p.TransferStatus{}, errors.New("torrent file list is not available for debrid download")
 	}
@@ -105,167 +162,114 @@ func (m *Manager) startDebridDownload(ctx context.Context, req debridDownloadPar
 		totalTorrentBytes += f.Size
 	}
 
-	rootName := sanitizeStorageName(torrentName, hash)
-	singleFile := isSingleFileLayout(files, rootName)
 	baseDir := m.torrentDir()
-	storagePath := filepath.Join(baseDir, rootName)
-	if singleFile {
-		singleName := sanitizeStorageName(filepath.Base(filepath.FromSlash(files[0].Path)), rootName)
-		storagePath = filepath.Join(baseDir, singleName)
+	if req.ReplaceSelection {
+		// Replacing selection cancels any prior Debrid job before reading DB state so deselected
+		// files stop downloading and existingRec reflects the post-cancel state.
+		m.cancelDebridJobAndWait(hash, false, true)
 	}
-	// Preserve existing StoragePath if this torrent already has a valid path inside TorrentDir.
-	var existingRec *store.P2PTorrentRecord
-	if m.store != nil {
-		existingRec, _ = m.store.GetP2PTorrent(ctx, hash)
+
+	for {
+		// If a previous worker is already exiting or canceled, wait for it to flush its final DB
+		// state before loading existingRec and checking on-disk completion.
+		if job := m.getDebridJob(hash); job != nil {
+			job.mu.Lock()
+			stale := job.exiting || job.canceledByPause || job.canceledByDrop
+			done := job.done
+			job.mu.Unlock()
+			if stale {
+				if done != nil {
+					<-done
+				}
+				continue
+			}
+		}
+
+		var existingRec *store.P2PTorrentRecord
+		if m.store != nil {
+			existingRec, _ = m.store.GetP2PTorrent(ctx, hash)
+		}
+
+		rootName := storage.SanitizeEntryName(torrentName, hash)
+		singleFile := isSingleFileLayout(files, rootName)
+		storagePath := filepath.Join(baseDir, rootName)
+		if singleFile {
+			singleName := storage.SanitizeEntryName(filepath.Base(filepath.FromSlash(files[0].Path)), rootName)
+			storagePath = filepath.Join(baseDir, singleName)
+		}
 		if existingRec != nil && strings.TrimSpace(existingRec.StoragePath) != "" &&
 			filepath.Clean(existingRec.StoragePath) != filepath.Clean(baseDir) {
 			storagePath = existingRec.StoragePath
 			rootName = filepath.Base(filepath.Clean(storagePath))
+			singleFile = isSingleFileLayout(files, rootName)
 		}
-	}
 
-	targetIndices := resolveTargetIndices(files, rootName, req.TargetIndices, req.DirPrefix, req.AllFiles && !req.ReplaceSelection, req.ReplaceSelection)
-	if !req.ReplaceSelection && len(targetIndices) == 0 {
-		return p2p.TransferStatus{}, errors.New("no matching files to download")
-	}
+		targetIndices := storage.ResolveTargetIndices(
+			files, rootName, req.TargetIndices, req.DirPrefix,
+			req.AllFiles && !req.ReplaceSelection, req.ReplaceSelection,
+		)
+		if !req.ReplaceSelection && len(targetIndices) == 0 {
+			return p2p.TransferStatus{}, errors.New("no matching files to download")
+		}
 
-	now := time.Now().UTC().Unix()
-	var mergedSelected []int
-	pinned := req.Pinned
-	if req.ReplaceSelection {
-		mergedSelected = normalizeSelectedFiles(targetIndices)
-		if existingRec != nil && existingRec.Pinned {
-			pinned = true
+		now := time.Now().UTC().Unix()
+		pinned := req.Pinned || (existingRec != nil && existingRec.Pinned)
+		var mergedSelected []int
+		if req.ReplaceSelection || existingRec == nil {
+			mergedSelected = storage.NormalizeSelectedFiles(targetIndices)
+		} else {
+			mergedSelected = storage.MergeSelectedIndices(existingRec.SelectedFiles, targetIndices)
 		}
-		// Replacing selection cancels any prior Debrid job so deselected files stop downloading.
-		m.cancelDebridJobAndWait(hash, false, true)
-	} else if existingRec != nil {
-		mergedSelected = mergeSelectedIndices(existingRec.SelectedFiles, targetIndices)
-		if existingRec.Pinned {
-			pinned = true
-		}
-	} else {
-		mergedSelected = normalizeSelectedFiles(targetIndices)
-	}
 
-	if req.ReplaceSelection && len(mergedSelected) == 0 {
-		rec := store.P2PTorrentRecord{
-			InfoHash:      hash,
-			StoragePath:   storagePath,
-			State:         "paused",
-			Source:        "debrid",
-			Provider:      strings.TrimSpace(req.Provider),
-			Pinned:        pinned,
-			SelectedFiles: mergedSelected,
-			LastAccessed:  now,
+		if req.ReplaceSelection && len(mergedSelected) == 0 {
+			rec := buildDebridRecord(hash, storagePath, "paused", req.Provider, pinned, mergedSelected, 0, now, existingRec)
+			if err := m.upsertDebridRecord(ctx, rec); err != nil {
+				return p2p.TransferStatus{}, err
+			}
+			return buildDebridStatus(rec, totalTorrentBytes, 0), nil
 		}
-		if existingRec != nil {
-			rec.External = existingRec.External
-			rec.BytesDone = existingRec.BytesDone
-			rec.BytesUploaded = existingRec.BytesUploaded
-		}
-		if m.store != nil {
-			_ = m.store.UpsertP2PTorrent(ctx, rec)
-		}
-		return p2p.TransferStatus{
-			InfoHash:       hash,
-			Name:           filepath.Base(storagePath),
-			State:          "paused",
-			Source:         "debrid",
-			Provider:       rec.Provider,
-			StoragePath:    storagePath,
-			Pinned:         pinned,
-			SelectedFiles:  mergedSelected,
-			TotalBytes:     totalTorrentBytes,
-			LastAccessedAt: now,
-		}, nil
-	}
 
-	// Check if every requested file is already complete on disk. Skip this shortcut while a
-	// worker is active: joining the live job must not overwrite its downloading state.
-	allAlreadyLocal := m.getDebridJob(hash) == nil
-	if allAlreadyLocal {
-		for _, idx := range targetIndices {
-			f := filesByIndex[idx]
-			dst, pathErr := resolveDebridDestPath(baseDir, storagePath, rootName, singleFile, f.Path)
-			if pathErr != nil || !storage.FileMatchesSize(dst, f.Size) {
-				allAlreadyLocal = false
-				break
+		// Shortcut when no active job exists and every requested file is already complete on disk.
+		if m.getDebridJob(hash) == nil {
+			allAlreadyLocal := true
+			for _, idx := range targetIndices {
+				f := filesByIndex[idx]
+				dst, pathErr := resolveDebridDestPath(baseDir, storagePath, rootName, singleFile, f.Path)
+				if pathErr != nil || !storage.FileMatchesSize(dst, f.Size) {
+					allAlreadyLocal = false
+					break
+				}
+			}
+			if allAlreadyLocal {
+				bytesDone := sumExistingBytes(baseDir, storagePath, rootName, singleFile, filesByIndex, mergedSelected)
+				rec := buildDebridRecord(hash, storagePath, "completed", req.Provider, pinned, mergedSelected, bytesDone, now, existingRec)
+				if err := m.upsertDebridRecord(ctx, rec); err != nil {
+					return p2p.TransferStatus{}, err
+				}
+				m.storage.InvalidateUsageCache()
+				return buildDebridStatus(rec, totalTorrentBytes, 1), nil
 			}
 		}
-	}
-	if allAlreadyLocal {
-		rec := store.P2PTorrentRecord{
-			InfoHash:      hash,
-			StoragePath:   storagePath,
-			State:         "completed",
-			Source:        "debrid",
-			Provider:      strings.TrimSpace(req.Provider),
-			Pinned:        pinned,
-			SelectedFiles: mergedSelected,
-			BytesDone:     sumExistingBytes(baseDir, storagePath, rootName, singleFile, filesByIndex, mergedSelected),
-			LastAccessed:  now,
-		}
-		if existingRec != nil {
-			rec.External = existingRec.External
-			rec.BytesUploaded = existingRec.BytesUploaded
-		}
-		if m.store != nil {
-			_ = m.store.UpsertP2PTorrent(ctx, rec)
-		}
-		m.invalidateUsageCache()
-		return p2p.TransferStatus{
-			InfoHash:       hash,
-			Name:           filepath.Base(storagePath),
-			State:          "completed",
-			Source:         "debrid",
-			Provider:       req.Provider,
-			StoragePath:    storagePath,
-			Pinned:         pinned,
-			SelectedFiles:  mergedSelected,
-			Progress:       1,
-			BytesDone:      rec.BytesDone,
-			TotalBytes:     totalTorrentBytes,
-			LastAccessedAt: now,
-		}, nil
-	}
 
-	rec := store.P2PTorrentRecord{
-		InfoHash:      hash,
-		StoragePath:   storagePath,
-		State:         "downloading",
-		Source:        "debrid",
-		Provider:      strings.TrimSpace(req.Provider),
-		Pinned:        pinned,
-		SelectedFiles: mergedSelected,
-		LastAccessed:  now,
-	}
-	if existingRec != nil {
-		rec.External = existingRec.External
-		rec.BytesDone = existingRec.BytesDone
-		rec.BytesUploaded = existingRec.BytesUploaded
-	}
+		rec := buildDebridRecord(hash, storagePath, "downloading", req.Provider, pinned, mergedSelected, 0, now, existingRec)
+		if err := m.upsertDebridRecord(ctx, rec); err != nil {
+			return p2p.TransferStatus{}, err
+		}
 
-	for {
 		m.mu.Lock()
 		if m.debridJobs == nil {
 			m.debridJobs = make(map[string]*debridDownloadJob)
 		}
-		existingJob := m.debridJobs[hash]
-		if existingJob != nil {
+		if existingJob := m.debridJobs[hash]; existingJob != nil {
 			existingJob.mu.Lock()
-			// A canceled or finishing job is about to delete itself and write its final
-			// state. Wait for it instead of joining a worker that will never run new work.
 			if existingJob.exiting || existingJob.canceledByPause || existingJob.canceledByDrop {
+				done := existingJob.done
 				existingJob.mu.Unlock()
 				m.mu.Unlock()
-				<-existingJob.done
+				if done != nil {
+					<-done
+				}
 				continue
-			}
-			if err := m.upsertDebridRecord(ctx, rec); err != nil {
-				existingJob.mu.Unlock()
-				m.mu.Unlock()
-				return p2p.TransferStatus{}, err
 			}
 			for _, idx := range targetIndices {
 				if !existingJob.queuedSet[idx] && !existingJob.completedSet[idx] {
@@ -286,10 +290,6 @@ func (m *Manager) startDebridDownload(ctx context.Context, req debridDownloadPar
 			return st, nil
 		}
 
-		if err := m.upsertDebridRecord(ctx, rec); err != nil {
-			m.mu.Unlock()
-			return p2p.TransferStatus{}, err
-		}
 		jobCtx, cancel := context.WithCancel(context.Background())
 		job := &debridDownloadJob{
 			hash:           hash,
@@ -298,23 +298,32 @@ func (m *Manager) startDebridDownload(ctx context.Context, req debridDownloadPar
 			magnet:         req.Magnet,
 			allowUncached:  req.AllowUncached,
 			pinned:         pinned,
-			provider:       strings.TrimSpace(req.Provider),
+			provider:       rec.Provider,
 			filesByIndex:   filesByIndex,
 			totalTorrentB:  totalTorrentBytes,
 			queue:          append([]int(nil), targetIndices...),
 			queuedSet:      make(map[int]bool, len(targetIndices)),
 			completedSet:   make(map[int]bool),
-			fileBytesDone:  make(map[int]int64, len(targetIndices)),
-			fileBytesTotal: make(map[int]int64, len(targetIndices)),
+			fileBytesDone:  make(map[int]int64, len(mergedSelected)),
+			fileBytesTotal: make(map[int]int64, len(mergedSelected)),
 			lastRateAt:     time.Now(),
 			cancel:         cancel,
 			done:           make(chan struct{}),
 		}
+		// Seed already-local selected files so additive downloads do not drop reported progress back to 0%.
+		for _, idx := range mergedSelected {
+			f, ok := filesByIndex[idx]
+			if !ok {
+				continue
+			}
+			job.fileBytesTotal[idx] = f.Size
+			if dst, pathErr := resolveDebridDestPath(baseDir, storagePath, rootName, singleFile, f.Path); pathErr == nil && storage.FileMatchesSize(dst, f.Size) {
+				job.completedSet[idx] = true
+				job.fileBytesDone[idx] = f.Size
+			}
+		}
 		for _, idx := range targetIndices {
 			job.queuedSet[idx] = true
-			if f, ok := filesByIndex[idx]; ok {
-				job.fileBytesTotal[idx] = f.Size
-			}
 		}
 		m.debridJobs[hash] = job
 		st := job.snapshot(mergedSelected, now)
@@ -435,7 +444,7 @@ func (m *Manager) runDebridDownloadJob(ctx context.Context, job *debridDownloadJ
 		"filesDone", completedCount,
 		"bytesDone", bytesDone,
 	)
-	m.invalidateUsageCache()
+	m.storage.InvalidateUsageCache()
 }
 
 func (j *debridDownloadJob) recordProgress(idx int, fileWritten int64) {
@@ -578,8 +587,9 @@ func (m *Manager) cancelDebridJobAndWait(hash string, byPause, byDrop bool) bool
 		return false
 	}
 	job.mu.Lock()
-	job.canceledByPause = byPause
-	job.canceledByDrop = byDrop
+	// Drop precedence is sticky so a racing Pause cannot resurrect a torrent being removed/replaced.
+	job.canceledByDrop = job.canceledByDrop || byDrop
+	job.canceledByPause = job.canceledByPause || (byPause && !job.canceledByDrop)
 	cancel := job.cancel
 	done := job.done
 	job.mu.Unlock()

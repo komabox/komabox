@@ -244,6 +244,12 @@ CREATE TABLE IF NOT EXISTS series_discovery (
 	if _, err := s.db.Exec(`CREATE INDEX IF NOT EXISTS idx_torrent_files_norm_series ON torrent_files(normalized_series)`); err != nil {
 		return fmt.Errorf("create torrent_files normalized_series index: %w", err)
 	}
+	if _, err := s.db.Exec(`CREATE INDEX IF NOT EXISTS idx_title_mappings_anilist_id ON title_mappings(anilist_id)`); err != nil {
+		return fmt.Errorf("create title_mappings anilist_id index: %w", err)
+	}
+	if _, err := s.db.Exec(`CREATE INDEX IF NOT EXISTS idx_torrent_mappings_anilist_id ON torrent_mappings(anilist_id)`); err != nil {
+		return fmt.Errorf("create torrent_mappings anilist_id index: %w", err)
+	}
 	return nil
 }
 
@@ -329,10 +335,13 @@ func (s *Store) ensureTableColumns(table string, alterStmts []columnMigration) e
 	return nil
 }
 
+var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+
 func escapeLike(s string) string {
-	r := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
-	return r.Replace(s)
+	return likeEscaper.Replace(s)
 }
+
+const sqlInChunkSize = 500
 
 type rowScanner interface {
 	Scan(dest ...any) error
@@ -346,4 +355,22 @@ func scanTorrentRecord(row rowScanner) (TorrentRecord, error) {
 		&rec.PublishedAt, &rec.UpdatedAt,
 	)
 	return rec, err
+}
+
+func (s *Store) queryTorrents(ctx context.Context, query string, args ...any) ([]TorrentRecord, error) {
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []TorrentRecord
+	for rows.Next() {
+		rec, err := scanTorrentRecord(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, rec)
+	}
+	return out, rows.Err()
 }

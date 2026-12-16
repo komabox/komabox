@@ -12,7 +12,6 @@ import (
 	"io"
 	"net/http"
 	"path"
-	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -26,6 +25,7 @@ import (
 	"github.com/komabox/komabox/internal/nyaa"
 	"github.com/komabox/komabox/internal/p2p"
 	"github.com/komabox/komabox/internal/placeholder"
+	"github.com/komabox/komabox/internal/storage"
 	"github.com/komabox/komabox/internal/store"
 )
 
@@ -64,6 +64,7 @@ type Engine struct {
 	mu               sync.RWMutex
 	cfg              config.Config
 	store            *store.Store
+	storage          *storage.Manager
 	debrid           *debrid.Manager
 	p2p              *p2p.Manager
 	archives         *archive.Cache
@@ -75,8 +76,13 @@ type Engine struct {
 	beforeP2P        func(infoHash string)
 	nonceSeq         atomic.Uint64
 
+	bgCtx    context.Context
+	bgCancel context.CancelFunc
+
 	downloadsMu  sync.Mutex
 	rarDownloads map[string]*rarCacheDownload
+
+	rarEvictMu sync.Mutex
 
 	rarUsageMu    sync.Mutex
 	rarUsageBytes int64
@@ -141,6 +147,7 @@ func (e *Engine) getConfig() config.Config {
 func NewEngine(
 	cfg config.Config,
 	st *store.Store,
+	storageMgr *storage.Manager,
 	deb *debrid.Manager,
 	p2pMgr *p2p.Manager,
 	httpClient *http.Client,
@@ -148,9 +155,11 @@ func NewEngine(
 	if httpClient == nil {
 		httpClient = &http.Client{Timeout: 60 * time.Second}
 	}
+	bgCtx, bgCancel := context.WithCancel(context.Background())
 	return &Engine{
 		cfg:      cfg,
 		store:    st,
+		storage:  storageMgr,
 		debrid:   deb,
 		p2p:      p2pMgr,
 		archives: archive.NewCache(32),
@@ -164,14 +173,37 @@ func NewEngine(
 		graceWindow:      defaultGraceWindow,
 		debridTimeout:    debrid.DefaultResolveTimeout,
 		debridResolveTTL: debrid.DefaultResolveCacheTTL,
+		bgCtx:            bgCtx,
+		bgCancel:         bgCancel,
 	}
 }
 
-// Close releases cached archive handles.
+// Close cancels background RAR downloads and releases cached archive handles.
 func (e *Engine) Close() {
+	if e == nil {
+		return
+	}
+	if e.bgCancel != nil {
+		e.bgCancel()
+	}
 	if e.archives != nil {
 		e.archives.CloseAll()
 	}
+}
+
+// EvictInfoHash closes and removes any cached archive handles belonging to infoHash.
+func (e *Engine) EvictInfoHash(infoHash string) {
+	if e == nil || e.archives == nil {
+		return
+	}
+	hash := strings.ToLower(strings.TrimSpace(infoHash))
+	if hash == "" {
+		return
+	}
+	e.archives.DeleteFunc(func(key string, _ archive.PageArchive) bool {
+		payload, err := catalog.DecodeReleaseToken(key)
+		return err == nil && strings.EqualFold(payload.InfoHash, hash)
+	})
 }
 
 // GetPages resolves a release token and returns either page metadata or placeholder info.
@@ -306,8 +338,10 @@ func (e *Engine) resolveMeta(ctx context.Context, payload catalog.ReleaseTokenPa
 			torrentTitle = rec.Title
 			rawMetainfo = rec.RawMetainfo
 		}
-		if files, _ := e.store.GetTorrentFiles(ctx, payload.InfoHash); payload.FileIndex >= 0 && payload.FileIndex < len(files) {
-			filePath = files[payload.FileIndex].Path
+		if files, _ := e.store.GetTorrentFiles(ctx, payload.InfoHash); payload.FileIndex >= 0 {
+			if f, ok := storage.FindTorrentFile(files, payload.FileIndex); ok {
+				filePath = f.Path
+			}
 		}
 	}
 	if torrentTitle == "" {
@@ -336,11 +370,11 @@ func (e *Engine) resolveArchive(ctx context.Context, releaseToken, uncachedOverr
 		payload = canonicalPayload
 	}
 	if arc, ok := e.archives.Get(canonicalToken); ok {
-		if e.p2p != nil && e.p2p.StorageRootMissing(ctx, payload.InfoHash) {
+		if e.storage != nil && e.storage.StorageRootMissing(ctx, payload.InfoHash) {
 			e.archives.Delete(canonicalToken)
 		} else {
-			if e.p2p != nil {
-				e.p2p.TouchRelease(ctx, payload.InfoHash)
+			if e.storage != nil {
+				e.storage.TouchRelease(ctx, payload.InfoHash)
 			}
 			displayTitle := payload.Torrent
 			if hasNonce {
@@ -384,8 +418,10 @@ func (e *Engine) resolveArchive(ctx context.Context, releaseToken, uncachedOverr
 
 	magnet := nyaa.BuildMagnet(payload.InfoHash, torrentTitle)
 
-	// 2. Try Debrid if configured (skip redundant check on P2P placeholder status refreshes).
-	skipDebrid := hasNonce && quickP2PProbe && p2pRec != nil && policy == config.UncachedPolicyP2P
+	// 2. Try Debrid if configured (skip redundant check on P2P placeholder status refreshes,
+	// unless this release is an active or cached Debrid RAR download).
+	skipDebrid := hasNonce && quickP2PProbe && p2pRec != nil && p2pRec.Source != "debrid" &&
+		policy == config.UncachedPolicyP2P && !e.hasDebridRARActivity(payload.InfoHash, filePath)
 	if !skipDebrid && e.debrid != nil && e.debrid.Enabled() {
 		outcome := e.debrid.Resolve(ctx, debrid.ResolveRequest{
 			Magnet:              magnet,
@@ -404,7 +440,7 @@ func (e *Engine) resolveArchive(ctx context.Context, releaseToken, uncachedOverr
 				if errors.Is(resErr, debrid.ErrNotCached) {
 					logger.DebugContext(ctx, "release not cached on debrid providers", "title", displayTitle, "infoHash", payload.InfoHash, "policy", policy)
 				} else {
-					logger.WarnContext(ctx, "debrid stream resolution failed", "title", displayTitle, "provider", e.debrid.ProviderName(), "infoHash", payload.InfoHash, "policy", policy, "err", resErr)
+					logger.WarnContext(ctx, "debrid stream resolution failed", "title", displayTitle, "provider", providerName, "infoHash", payload.InfoHash, "policy", policy, "err", resErr)
 				}
 				if policy == config.UncachedPolicyDebrid {
 					return resolvedArchive{}, resErr
@@ -543,13 +579,8 @@ func (e *Engine) openDebridURL(providerName, infoHash, filePath, cdnURL string) 
 	}
 	ext := strings.ToLower(path.Ext(filePath))
 	if ext == ".cbr" || ext == ".rar" {
-		baseName := path.Base(strings.ReplaceAll(filePath, "\\", "/"))
-		if baseName == "" || baseName == "." || baseName == ".." || baseName == "/" {
-			baseName = normHash + ".cbr"
-		}
-		cacheDir := filepath.Clean(e.getConfig().DebridCacheDir())
-		dst := filepath.Clean(filepath.Join(cacheDir, normHash, baseName))
-		if dst == cacheDir || !strings.HasPrefix(dst, cacheDir+string(filepath.Separator)) {
+		dst, ok := e.debridRARCachePath(normHash, filePath)
+		if !ok {
 			return nil, nil, errors.New("invalid debrid cache destination")
 		}
 		pending, dlErr := e.startDebridRARDownload(providerName, normHash, dst, cdnURL, e.getConfig().DebridCacheLimitBytes)

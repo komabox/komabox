@@ -372,3 +372,51 @@ func TestPurgeCachePinTouchMissingAndPathConfinement(t *testing.T) {
 		t.Fatalf("unpinned cache torrent should be purged")
 	}
 }
+
+func TestResolveContainedSubpathRejectsCrossTorrentTraversalAndSparseFileIndex(t *testing.T) {
+	tmp := t.TempDir()
+	torrentDir := filepath.Join(tmp, "torrents")
+	rootA := filepath.Join(torrentDir, "SeriesA")
+	rootB := filepath.Join(torrentDir, "SeriesB")
+	if err := os.MkdirAll(rootA, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(rootB, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, ok := ResolveContainedSubpath(rootA, "SeriesA", "../SeriesB/vol1.cbz"); ok {
+		t.Fatalf("expected cross-torrent traversal to be rejected")
+	}
+	if got, ok := ResolveContainedSubpath(rootA, "SeriesA", "SeriesA/vol1.cbz"); !ok || filepath.Base(got) != "vol1.cbz" {
+		t.Fatalf("expected normal subpath to resolve, got %q ok=%v", got, ok)
+	}
+
+	// Sparse FileIndex (FileIndex=5 at slice position 0) must open via FindTorrentFile.
+	st, err := store.Open(filepath.Join(tmp, "sparse.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := context.Background()
+	hash := "3333333333333333333333333333333333333333"
+	cbzPath := filepath.Join(rootA, "v05.cbz")
+	writeSampleCBZ(t, cbzPath)
+	cbzInfo, err := os.Stat(cbzPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertTorrents(ctx, []store.TorrentRecord{{InfoHash: hash, Title: "SeriesA", Size: cbzInfo.Size()}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.ReplaceTorrentFiles(ctx, hash, []store.TorrentFileRecord{
+		{InfoHash: hash, FileIndex: 5, Path: "SeriesA/v05.cbz", Size: cbzInfo.Size(), IsArchive: true},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	arc, ok := OpenFromKnownPath(torrentDir, rootA, 5, "", st, ctx, hash)
+	if !ok || arc == nil {
+		t.Fatalf("expected sparse FileIndex=5 to open cleanly")
+	}
+	_ = arc.Close()
+}

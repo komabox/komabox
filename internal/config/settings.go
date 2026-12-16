@@ -190,9 +190,23 @@ var settingSpecs = []settingSpec{
 		func(c *Config, v int64) { c.DebridCacheLimitBytes = v }),
 	float64Spec("p2p_seed_ratio", "p2pSeedRatio",
 		func(c *Config) *float64 { return &c.P2PSeedRatio }),
-	int64Spec("p2p_seed_max_duration_sec", "p2pSeedMaxDurationSec",
-		func(c Config) int64 { return int64(c.P2PSeedMaxDuration / time.Second) },
-		func(c *Config, v int64) { c.P2PSeedMaxDuration = time.Duration(v) * time.Second }),
+	{
+		key:   "p2p_seed_max_duration_sec",
+		field: "p2pSeedMaxDurationSec",
+		parse: func(raw json.RawMessage, _ Config) (any, bool, error) {
+			v, ok := decodeValue[int64](raw)
+			if !ok || v < 0 || v > maxDurationSeconds {
+				return nil, false, invalidField("p2pSeedMaxDurationSec", "must be a non-negative integer within duration bounds")
+			}
+			return v, false, nil
+		},
+		apply: func(c *Config, raw json.RawMessage) {
+			if v, ok := decodeValue[int64](raw); ok && v >= 0 {
+				c.P2PSeedMaxDuration = secondsToDuration(v)
+			}
+		},
+		view: func(c Config) any { return int64(c.P2PSeedMaxDuration / time.Second) },
+	},
 	int64Spec("p2p_max_upload_bps", "p2pMaxUploadBps",
 		func(c Config) int64 { return c.P2PMaxUploadBps },
 		func(c *Config, v int64) { c.P2PMaxUploadBps = v }),

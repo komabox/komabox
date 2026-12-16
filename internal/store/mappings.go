@@ -206,32 +206,64 @@ WHERE normalized_title = ?
 	return &rec, nil
 }
 
-// GetManualMappingForAniList returns the preferred manual/custom-cover mapping for an AniList ID.
-func (s *Store) GetManualMappingForAniList(ctx context.Context, anilistID int) (*TitleMappingRecord, error) {
+// ListTitleMappingsForAniList returns all title mappings linked to an AniList ID.
+func (s *Store) ListTitleMappingsForAniList(ctx context.Context, anilistID int) ([]TitleMappingRecord, error) {
 	if anilistID <= 0 {
 		return nil, nil
 	}
-	var rec TitleMappingRecord
-	var manualInt int
-	err := s.db.QueryRowContext(ctx, `
+	rows, err := s.db.QueryContext(ctx, `
 SELECT normalized_title, anilist_id, manual_override, custom_cover_url, display_title, updated_at
 FROM title_mappings
-WHERE anilist_id = ? AND (manual_override = 1 OR custom_cover_url != '')
+WHERE anilist_id = ?
 ORDER BY manual_override DESC, updated_at DESC, normalized_title ASC
-LIMIT 1
-`, anilistID).Scan(&rec.NormalizedTitle, &rec.AniListID, &manualInt, &rec.CustomCoverURL, &rec.DisplayTitle, &rec.UpdatedAt)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
+`, anilistID)
 	if err != nil {
 		return nil, err
 	}
-	rec.ManualOverride = manualInt != 0
-	return &rec, nil
+	defer rows.Close()
+
+	var out []TitleMappingRecord
+	for rows.Next() {
+		var rec TitleMappingRecord
+		var manualInt int
+		if err := rows.Scan(&rec.NormalizedTitle, &rec.AniListID, &manualInt, &rec.CustomCoverURL, &rec.DisplayTitle, &rec.UpdatedAt); err != nil {
+			return nil, err
+		}
+		rec.ManualOverride = manualInt != 0
+		out = append(out, rec)
+	}
+	return out, rows.Err()
+}
+
+// UpsertTitleMappings atomically stores multiple title mappings in a single transaction.
+func (s *Store) UpsertTitleMappings(ctx context.Context, recs []TitleMappingRecord) error {
+	if len(recs) == 0 {
+		return nil
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	for _, rec := range recs {
+		if err := upsertTitleMappingExec(ctx, tx, rec); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 // UpsertTitleMapping stores a title mapping; automatic updates never overwrite manual overrides.
 func (s *Store) UpsertTitleMapping(ctx context.Context, rec TitleMappingRecord) error {
+	return upsertTitleMappingExec(ctx, s.db, rec)
+}
+
+type sqlExecer interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}
+
+func upsertTitleMappingExec(ctx context.Context, exec sqlExecer, rec TitleMappingRecord) error {
 	key := strings.TrimSpace(strings.ToLower(rec.NormalizedTitle))
 	if key == "" {
 		return errors.New("normalizedTitle is required")
@@ -246,7 +278,7 @@ func (s *Store) UpsertTitleMapping(ctx context.Context, rec TitleMappingRecord) 
 	}
 
 	if rec.ManualOverride {
-		_, err := s.db.ExecContext(ctx, `
+		_, err := exec.ExecContext(ctx, `
 INSERT INTO title_mappings (normalized_title, anilist_id, manual_override, custom_cover_url, display_title, updated_at)
 VALUES (?, ?, 1, ?, ?, ?)
 ON CONFLICT(normalized_title) DO UPDATE SET
@@ -259,7 +291,7 @@ ON CONFLICT(normalized_title) DO UPDATE SET
 		return err
 	}
 
-	_, err := s.db.ExecContext(ctx, `
+	_, err := exec.ExecContext(ctx, `
 INSERT INTO title_mappings (normalized_title, anilist_id, manual_override, custom_cover_url, display_title, updated_at)
 VALUES (?, ?, ?, ?, ?, ?)
 ON CONFLICT(normalized_title) DO UPDATE SET
@@ -498,7 +530,7 @@ func (s *Store) ListTorrentsByMappingAniList(ctx context.Context, anilistID int,
 	if limit <= 0 {
 		limit = 200
 	}
-	rows, err := s.db.QueryContext(ctx, `
+	return s.queryTorrents(ctx, `
 SELECT t.info_hash, t.nyaa_id, t.title, t.raw_metainfo, t.category, t.size, t.size_label,
        t.seeders, t.leechers, t.completed, t.published_at, t.updated_at
 FROM torrents t
@@ -507,18 +539,4 @@ WHERE tm.anilist_id = ?
 ORDER BY t.published_at DESC, t.updated_at DESC
 LIMIT ?
 `, anilistID, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var out []TorrentRecord
-	for rows.Next() {
-		rec, err := scanTorrentRecord(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, rec)
-	}
-	return out, rows.Err()
 }

@@ -29,17 +29,23 @@ func (m *Manager) downloadSingleDebridFile(ctx context.Context, job *debridDownl
 		pollInterval = defaultDebridPollInterval
 	}
 
-	for {
+	deleteProbe := m.getConfig().DeleteUncachedProbe
+	for attempt := 0; ; attempt++ {
 		if ctx.Err() != nil {
 			return ctx.Err()
+		}
+		coalesceTTL := time.Duration(-1)
+		if attempt == 0 && !job.allowUncached {
+			// Reuse a fresh CanServeLocal probe result instead of issuing a duplicate remote lookup.
+			coalesceTTL = 0
 		}
 		outcome := m.debrid.Resolve(ctx, debrid.ResolveRequest{
 			Magnet:              job.magnet,
 			InfoHash:            job.hash,
 			FilePath:            f.Path,
 			Policy:              policy,
-			DeleteUncachedProbe: true,
-			CoalesceTTL:         -1,
+			DeleteUncachedProbe: deleteProbe,
+			CoalesceTTL:         coalesceTTL,
 		})
 		if outcome.Err != nil {
 			return outcome.Err
@@ -134,6 +140,14 @@ func (m *Manager) downloadSingleDebridFile(ctx context.Context, job *debridDownl
 	if err := out.Close(); err != nil {
 		_ = os.Remove(tmp)
 		return err
+	}
+	if resp.ContentLength > 0 && written != resp.ContentLength {
+		_ = os.Remove(tmp)
+		return fmt.Errorf("truncated debrid download: wrote %d of %d bytes", written, resp.ContentLength)
+	}
+	if f.Size > 0 && written != f.Size {
+		_ = os.Remove(tmp)
+		return fmt.Errorf("debrid download size mismatch: wrote %d bytes, expected %d", written, f.Size)
 	}
 	if err := os.Rename(tmp, dst); err != nil {
 		_ = os.Remove(tmp)

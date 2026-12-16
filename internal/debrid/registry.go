@@ -40,6 +40,19 @@ type ProviderSpec struct {
 	Build    ProviderFactory
 }
 
+func apiKeyBuilder(build func(cfg config.Config, apiKey string, httpClient *http.Client) DebridClient) func(config.Config, config.DebridServiceConfig, *http.Client) DebridClient {
+	return func(cfg config.Config, svc config.DebridServiceConfig, httpClient *http.Client) DebridClient {
+		if !svc.Enabled {
+			return nil
+		}
+		apiKey := strings.TrimSpace(svc.Credentials["apiKey"])
+		if apiKey == "" {
+			return nil
+		}
+		return build(cfg, apiKey, httpClient)
+	}
+}
+
 var registeredProviders = []ProviderSpec{
 	{
 		Metadata: ProviderMetadata{
@@ -59,16 +72,9 @@ var registeredProviders = []ProviderSpec{
 				},
 			},
 		},
-		Build: func(cfg config.Config, svc config.DebridServiceConfig, httpClient *http.Client) DebridClient {
-			if !svc.Enabled {
-				return nil
-			}
-			apiKey := strings.TrimSpace(svc.Credentials["apiKey"])
-			if apiKey == "" {
-				return nil
-			}
+		Build: apiKeyBuilder(func(cfg config.Config, apiKey string, httpClient *http.Client) DebridClient {
 			return NewTorBoxClient(cfg.TorBoxURL, apiKey, cfg.UserAgent, httpClient)
-		},
+		}),
 	},
 	{
 		Metadata: ProviderMetadata{
@@ -89,16 +95,9 @@ var registeredProviders = []ProviderSpec{
 				},
 			},
 		},
-		Build: func(cfg config.Config, svc config.DebridServiceConfig, httpClient *http.Client) DebridClient {
-			if !svc.Enabled {
-				return nil
-			}
-			apiKey := strings.TrimSpace(svc.Credentials["apiKey"])
-			if apiKey == "" {
-				return nil
-			}
+		Build: apiKeyBuilder(func(cfg config.Config, apiKey string, httpClient *http.Client) DebridClient {
 			return NewPremiumizeClient("", apiKey, cfg.UserAgent, httpClient)
-		},
+		}),
 	},
 	{
 		Metadata: ProviderMetadata{
@@ -119,16 +118,9 @@ var registeredProviders = []ProviderSpec{
 				},
 			},
 		},
-		Build: func(cfg config.Config, svc config.DebridServiceConfig, httpClient *http.Client) DebridClient {
-			if !svc.Enabled {
-				return nil
-			}
-			apiKey := strings.TrimSpace(svc.Credentials["apiKey"])
-			if apiKey == "" {
-				return nil
-			}
+		Build: apiKeyBuilder(func(cfg config.Config, apiKey string, httpClient *http.Client) DebridClient {
 			return NewRealDebridClient("", apiKey, cfg.UserAgent, httpClient)
-		},
+		}),
 	},
 	{
 		Metadata: ProviderMetadata{
@@ -149,16 +141,9 @@ var registeredProviders = []ProviderSpec{
 				},
 			},
 		},
-		Build: func(cfg config.Config, svc config.DebridServiceConfig, httpClient *http.Client) DebridClient {
-			if !svc.Enabled {
-				return nil
-			}
-			apiKey := strings.TrimSpace(svc.Credentials["apiKey"])
-			if apiKey == "" {
-				return nil
-			}
+		Build: apiKeyBuilder(func(cfg config.Config, apiKey string, httpClient *http.Client) DebridClient {
 			return NewAllDebridClient("", apiKey, cfg.UserAgent, httpClient)
-		},
+		}),
 	},
 	{
 		Metadata: ProviderMetadata{
@@ -179,16 +164,9 @@ var registeredProviders = []ProviderSpec{
 				},
 			},
 		},
-		Build: func(cfg config.Config, svc config.DebridServiceConfig, httpClient *http.Client) DebridClient {
-			if !svc.Enabled {
-				return nil
-			}
-			apiKey := strings.TrimSpace(svc.Credentials["apiKey"])
-			if apiKey == "" {
-				return nil
-			}
+		Build: apiKeyBuilder(func(cfg config.Config, apiKey string, httpClient *http.Client) DebridClient {
 			return NewDebridLinkClient("", apiKey, cfg.UserAgent, httpClient)
-		},
+		}),
 	},
 }
 
@@ -216,32 +194,18 @@ func GetProvider(id string) (ProviderSpec, bool) {
 // registered providers that have no saved entry yet in their default disabled state.
 func OrderedServices(services []config.DebridServiceConfig) []config.DebridServiceConfig {
 	normalized := config.NormalizeDebridServices(services)
-	byID := make(map[string]config.DebridServiceConfig, len(normalized))
-	order := make([]string, 0, len(registeredProviders))
 	seen := make(map[string]struct{}, len(registeredProviders))
+	out := make([]config.DebridServiceConfig, 0, len(registeredProviders))
 	for _, svc := range normalized {
 		if _, ok := GetProvider(svc.ID); !ok {
 			continue
 		}
-		if _, dup := seen[svc.ID]; dup {
-			continue
-		}
 		seen[svc.ID] = struct{}{}
-		byID[svc.ID] = svc
-		order = append(order, svc.ID)
+		out = append(out, svc)
 	}
 	for _, meta := range ListProviders() {
 		if _, ok := seen[meta.ID]; !ok {
-			seen[meta.ID] = struct{}{}
-			order = append(order, meta.ID)
-		}
-	}
-	out := make([]config.DebridServiceConfig, 0, len(order))
-	for _, id := range order {
-		if svc, ok := byID[id]; ok {
-			out = append(out, svc)
-		} else {
-			out = append(out, config.DebridServiceConfig{ID: id, Credentials: map[string]string{}})
+			out = append(out, config.DebridServiceConfig{ID: meta.ID, Credentials: map[string]string{}})
 		}
 	}
 	return out
@@ -313,25 +277,14 @@ func ReorderServices(services []config.DebridServiceConfig, order []string) []co
 // BuildClients instantiates all enabled, configured DebridClients in configured priority order.
 func BuildClients(cfg config.Config, httpClient *http.Client) []DebridClient {
 	var clients []DebridClient
-	seen := make(map[string]struct{})
-
-	for _, svc := range cfg.DebridServices {
-		id := strings.ToLower(strings.TrimSpace(svc.ID))
-		if id == "" {
-			continue
-		}
-		if _, dup := seen[id]; dup {
-			continue
-		}
-		spec, ok := GetProvider(id)
+	for _, svc := range OrderedServices(cfg.DebridServices) {
+		spec, ok := GetProvider(svc.ID)
 		if !ok {
 			continue
 		}
-		seen[id] = struct{}{}
 		if cl := spec.Build(cfg, svc, httpClient); cl != nil && cl.Enabled() {
 			clients = append(clients, cl)
 		}
 	}
-
 	return clients
 }

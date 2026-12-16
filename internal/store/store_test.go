@@ -84,9 +84,9 @@ func TestTorrentMetainfoImmutabilityAndFiles(t *testing.T) {
 		t.Fatalf("UpsertTorrents refresh failed: %v", err)
 	}
 
-	got, err := s.GetTorrentByNyaaID(ctx, 1001)
+	got, err := s.GetTorrentByInfoHash(ctx, hash)
 	if err != nil || got == nil {
-		t.Fatalf("GetTorrentByNyaaID failed: rec=%v err=%v", got, err)
+		t.Fatalf("GetTorrentByInfoHash failed: rec=%v err=%v", got, err)
 	}
 	if !bytes.Equal(got.RawMetainfo, initialMeta) {
 		t.Fatalf("expected immutable metainfo %q, got %q", initialMeta, got.RawMetainfo)
@@ -982,12 +982,12 @@ func TestGetManualMappingForAniListAndCategoryUpdate(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("manual mapping upsert failed: %v", err)
 	}
-	preferred, err := s.GetManualMappingForAniList(ctx, 500)
-	if err != nil || preferred == nil || preferred.NormalizedTitle != "manual key" {
-		t.Fatalf("expected manual key preferred, got %+v err=%v", preferred, err)
+	rows, err := s.ListTitleMappingsForAniList(ctx, 500)
+	if err != nil || len(rows) != 2 || rows[0].NormalizedTitle != "manual key" {
+		t.Fatalf("expected manual key first among 2 rows, got %+v err=%v", rows, err)
 	}
-	if none, err := s.GetManualMappingForAniList(ctx, 999); err != nil || none != nil {
-		t.Fatalf("expected nil for unknown AniList, got %+v err=%v", none, err)
+	if none, err := s.ListTitleMappingsForAniList(ctx, 999); err != nil || len(none) != 0 {
+		t.Fatalf("expected empty slice for unknown AniList, got %+v err=%v", none, err)
 	}
 
 	h1 := "1212121212121212121212121212121212121212"
@@ -1125,7 +1125,7 @@ func TestGetCacheStatsAggregatesCountsAndP2PBytes(t *testing.T) {
 	ctx := context.Background()
 	h1 := "a111111111111111111111111111111111111111"
 	h2 := "a222222222222222222222222222222222222222"
-	if err := s.UpsertTorrents(ctx, []TorrentRecord{{InfoHash: h1, Title: "Sample Series", Category: "3_1", Size: 100}}); err != nil {
+	if err := s.UpsertTorrents(ctx, []TorrentRecord{{InfoHash: h1, Title: "Sample Series", RawMetainfo: []byte("d4:infod4:name6:Sampleee"), Category: "3_1", Size: 100}}); err != nil {
 		t.Fatalf("UpsertTorrents failed: %v", err)
 	}
 	if err := s.ReplaceTorrentFiles(ctx, h1, []TorrentFileRecord{{InfoHash: h1, FileIndex: 0, Path: "sample.cbz", Size: 100, IsArchive: true}}); err != nil {
@@ -1154,10 +1154,64 @@ func TestGetCacheStatsAggregatesCountsAndP2PBytes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetCacheStats failed: %v", err)
 	}
-	if stats.TorrentsCount != 1 || stats.MetainfoCount != 0 || stats.TorrentFilesCount != 1 ||
+	if stats.TorrentsCount != 1 || stats.MetainfoCount != 1 || stats.TorrentFilesCount != 1 ||
 		stats.NyaaQueryCache != 1 || stats.MetadataCacheCount != 1 || stats.DebridCacheCount != 1 ||
 		stats.TitleMappingsCount != 1 || stats.P2PUnpinnedCount != 1 || stats.P2PUnpinnedBytes != 100 ||
 		stats.P2PPinnedCount != 1 || stats.P2PPinnedBytes != 200 {
 		t.Fatalf("unexpected cache stats: %+v", stats)
+	}
+}
+
+func TestPruneUnusedTorrentsPreservesManualOverrides(t *testing.T) {
+	s, err := Open(filepath.Join(t.TempDir(), "prune-overrides.db"))
+	if err != nil {
+		t.Fatalf("Open failed: %v", err)
+	}
+	defer s.Close()
+	ctx := context.Background()
+
+	hUnused := "b111111111111111111111111111111111111111"
+	hMapped := "b222222222222222222222222222222222222222"
+	hRelease := "b333333333333333333333333333333333333333"
+	if err := s.UpsertTorrents(ctx, []TorrentRecord{
+		{InfoHash: hUnused, Title: "Unused Sample", Category: "3_1"},
+		{InfoHash: hMapped, Title: "Mapped Sample", Category: "3_1"},
+		{InfoHash: hRelease, Title: "Release Override Sample", Category: "3_1"},
+	}); err != nil {
+		t.Fatalf("UpsertTorrents failed: %v", err)
+	}
+	if err := s.UpsertTorrentMapping(ctx, TorrentMappingRecord{InfoHash: hMapped, AniListID: 777}); err != nil {
+		t.Fatalf("UpsertTorrentMapping failed: %v", err)
+	}
+	if err := s.UpsertReleaseOverride(ctx, ReleaseOverrideRecord{
+		InfoHash:       hRelease,
+		ReleaseKey:     "file:0",
+		VolumeOverride: "2",
+		VolumeSet:      true,
+	}); err != nil {
+		t.Fatalf("UpsertReleaseOverride failed: %v", err)
+	}
+
+	pruned, err := s.PruneUnusedTorrents(ctx)
+	if err != nil {
+		t.Fatalf("PruneUnusedTorrents failed: %v", err)
+	}
+	if pruned != 1 {
+		t.Fatalf("expected 1 unused torrent pruned, got %d", pruned)
+	}
+	if got, _ := s.GetTorrentByInfoHash(ctx, hUnused); got != nil {
+		t.Fatalf("expected unused torrent deleted")
+	}
+	if got, _ := s.GetTorrentByInfoHash(ctx, hMapped); got == nil {
+		t.Fatalf("expected torrent with torrent_mappings preserved")
+	}
+	if got, _ := s.GetTorrentByInfoHash(ctx, hRelease); got == nil {
+		t.Fatalf("expected torrent with release_overrides preserved")
+	}
+	if tm, _ := s.GetTorrentMapping(ctx, hMapped); tm == nil || tm.AniListID != 777 {
+		t.Fatalf("expected torrent mapping preserved, got %+v", tm)
+	}
+	if ov, _ := s.ListReleaseOverrides(ctx, hRelease); len(ov) != 1 {
+		t.Fatalf("expected release override preserved, got %+v", ov)
 	}
 }

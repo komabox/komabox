@@ -193,7 +193,7 @@ func (m *Manager) ScanStorage(ctx context.Context) (ScanResult, error) {
 
 	// Second pass: match top-level folders or archive files against known SQLite torrents,
 	// or register synthetic local-only records so external library folders are immediately browsable/streamable.
-	knownTorrents, _ := m.store.ListRecentTorrents(ctx, 1000)
+	knownTorrents, _ := m.store.ListAllTorrents(ctx)
 	byNormTitle := make(map[string]store.TorrentRecord, len(knownTorrents))
 	for _, t := range knownTorrents {
 		norm := nyaa.NormalizeTitle(t.Title)
@@ -252,15 +252,20 @@ func (m *Manager) ScanStorage(ctx context.Context) (ScanResult, error) {
 				if bytesDone <= 0 {
 					bytesDone = totalSize
 				}
+				selected := make([]int, 0, len(files))
+				for _, f := range files {
+					selected = append(selected, f.FileIndex)
+				}
 				rec := store.P2PTorrentRecord{
-					InfoHash:     existing.InfoHash,
-					State:        "completed",
-					StoragePath:  fullPath,
-					External:     true,
-					Pinned:       true,
-					BytesDone:    bytesDone,
-					LastAccessed: now,
-					CompletedAt:  now,
+					InfoHash:      existing.InfoHash,
+					State:         "completed",
+					StoragePath:   fullPath,
+					External:      true,
+					Pinned:        true,
+					SelectedFiles: selected,
+					BytesDone:     bytesDone,
+					LastAccessed:  now,
+					CompletedAt:   now,
 				}
 				_ = m.store.UpsertP2PTorrent(ctx, rec)
 				trackedByPath[filepath.Clean(fullPath)] = rec
@@ -292,15 +297,20 @@ func (m *Manager) ScanStorage(ctx context.Context) (ScanResult, error) {
 			UpdatedAt:   now,
 		}})
 		_ = m.store.ReplaceTorrentFiles(ctx, syntheticHash, files)
+		selected := make([]int, 0, len(files))
+		for _, f := range files {
+			selected = append(selected, f.FileIndex)
+		}
 		rec := store.P2PTorrentRecord{
-			InfoHash:     syntheticHash,
-			State:        "completed",
-			StoragePath:  fullPath,
-			External:     true,
-			Pinned:       true,
-			BytesDone:    totalSize,
-			LastAccessed: now,
-			CompletedAt:  now,
+			InfoHash:      syntheticHash,
+			State:         "completed",
+			StoragePath:   fullPath,
+			External:      true,
+			Pinned:        true,
+			SelectedFiles: selected,
+			BytesDone:     totalSize,
+			LastAccessed:  now,
+			CompletedAt:   now,
 		}
 		_ = m.store.UpsertP2PTorrent(ctx, rec)
 		trackedByPath[filepath.Clean(fullPath)] = rec

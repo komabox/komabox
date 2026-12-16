@@ -123,44 +123,44 @@ func (s *Store) GetCacheStats(ctx context.Context) (CacheStats, error) {
 
 // PurgeCache clears transient caches ("nyaa", "metadata", "debrid", or "all") without touching manual mappings.
 func (s *Store) PurgeCache(ctx context.Context, scope string) error {
+	var stmts []string
 	switch strings.ToLower(strings.TrimSpace(scope)) {
 	case "nyaa":
-		for _, stmt := range []string{
+		stmts = []string{
 			`DELETE FROM nyaa_query_cache`,
 			`DELETE FROM series_discovery`,
-		} {
-			if _, err := s.db.ExecContext(ctx, stmt); err != nil {
-				return err
-			}
 		}
-		return nil
 	case "metadata":
-		for _, stmt := range []string{
+		stmts = []string{
 			`DELETE FROM metadata_cache`,
 			`DELETE FROM title_mappings WHERE manual_override = 0 AND anilist_id = 0`,
-		} {
-			if _, err := s.db.ExecContext(ctx, stmt); err != nil {
-				return err
-			}
 		}
-		return nil
 	case "debrid":
-		_, err := s.db.ExecContext(ctx, `DELETE FROM debrid_cache`)
-		return err
+		stmts = []string{
+			`DELETE FROM debrid_cache`,
+		}
 	case "all", "all_caches":
-		for _, stmt := range []string{
+		stmts = []string{
 			`DELETE FROM nyaa_query_cache`,
 			`DELETE FROM series_discovery`,
 			`DELETE FROM metadata_cache`,
 			`DELETE FROM title_mappings WHERE manual_override = 0 AND anilist_id = 0`,
 			`DELETE FROM debrid_cache`,
-		} {
-			if _, err := s.db.ExecContext(ctx, stmt); err != nil {
-				return err
-			}
 		}
-		return nil
 	default:
 		return fmt.Errorf("unknown purge scope %q", scope)
 	}
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	for _, stmt := range stmts {
+		if _, err := tx.ExecContext(ctx, stmt); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }

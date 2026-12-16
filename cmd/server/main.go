@@ -151,22 +151,32 @@ func main() {
 	if err := storageMgr.EnforceStorageLimit(ctx); err != nil {
 		logger.Warn("startup storage limit enforcement failed", "err", err)
 	}
-	go p2pMgr.RunMaintenance(ctx)
+	maintDone := make(chan struct{})
+	go func() {
+		defer close(maintDone)
+		p2pMgr.RunMaintenance(ctx)
+	}()
+	defer func() {
+		stop()
+		<-maintDone
+	}()
 
 	catalogSvc := catalog.NewService(st, nyaaClient, anilistClient)
 	catalogSvc.SetDebridChecker(debridMgr)
 	catalogSvc.SetLocalChecker(transferMgr)
 
-	streamEng := stream.NewEngine(cfg, st, debridMgr, p2pMgr, httpClient)
+	streamEng := stream.NewEngine(cfg, st, storageMgr, debridMgr, p2pMgr, httpClient)
 	streamEng.SetBeforeP2P(func(hash string) {
 		transferMgr.StopDebridJob(hash)
 	})
+	transferMgr.SetOnStop(streamEng.EvictInfoHash)
 	if err := streamEng.EnforceDebridCacheLimit(ctx); err != nil {
 		logger.Warn("startup debrid cache limit enforcement failed", "err", err)
 	}
 	defer streamEng.Close()
 
 	reload.Subscribe(rt, reload.Targets{
+		Context:  ctx,
 		Logs:     logMgr,
 		Nyaa:     nyaaClient,
 		Debrid:   debridMgr,

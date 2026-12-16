@@ -14,6 +14,12 @@ import (
 	"github.com/komabox/komabox/internal/store"
 )
 
+// TorrentSeriesLookup identifies a torrent and optional fallback title for batch series resolution.
+type TorrentSeriesLookup struct {
+	InfoHash      string
+	FallbackTitle string
+}
+
 // resolvedSeries is the outcome of series identity and metadata resolution.
 type resolvedSeries struct {
 	ID             string
@@ -25,6 +31,14 @@ type resolvedSeries struct {
 	CustomCoverURL string
 	ManualOverride bool
 	HasMapping     bool
+}
+
+// seriesPresentation holds unified mapping-derived presentation fields for a series.
+type seriesPresentation struct {
+	HasMapping     bool
+	ManualOverride bool
+	CustomCoverURL string
+	DisplayTitle   string
 }
 
 // seriesRef is the local-only identity reference for a torrent.
@@ -68,9 +82,13 @@ type seriesResolver struct {
 	bypass bool
 	enrich bool
 
-	mappingsLoaded bool
-	mappings       []store.TitleMappingRecord
-	mappingByKey   map[string]mappingCacheEntry
+	loadErr error
+
+	mappingsLoaded          bool
+	mappings                []store.TitleMappingRecord
+	mappingByKey            map[string]mappingCacheEntry
+	mappingsByAniList       map[int][]store.TitleMappingRecord
+	mappingsByAniListLoaded map[int]bool
 
 	torrentMappingsLoaded bool
 	torrentMappings       map[string]store.TorrentMappingRecord
@@ -84,20 +102,22 @@ type seriesResolver struct {
 
 func (s *Service) newResolver(ctx context.Context, opts resolverOptions) *seriesResolver {
 	r := &seriesResolver{
-		svc:                 s,
-		ctx:                 ctx,
-		now:                 s.nowFn(),
-		bypass:              config.CacheBypassFromContext(ctx),
-		enrich:              opts.enrich,
-		mappingByKey:        make(map[string]mappingCacheEntry),
-		torrentMappings:     make(map[string]store.TorrentMappingRecord),
-		torrentMappingCache: make(map[string]torrentMappingCacheEntry),
-		metaFetched:         make(map[int]metadataFetchResult),
-		cachedMeta:          make(map[int]*metadata.SeriesMetadata),
-		cachedMetaLoaded:    make(map[int]bool),
+		svc:                     s,
+		ctx:                     ctx,
+		now:                     s.nowFn(),
+		bypass:                  config.CacheBypassFromContext(ctx),
+		enrich:                  opts.enrich,
+		mappingByKey:            make(map[string]mappingCacheEntry),
+		mappingsByAniList:       make(map[int][]store.TitleMappingRecord),
+		mappingsByAniListLoaded: make(map[int]bool),
+		torrentMappings:         make(map[string]store.TorrentMappingRecord),
+		torrentMappingCache:     make(map[string]torrentMappingCacheEntry),
+		metaFetched:             make(map[int]metadataFetchResult),
+		cachedMeta:              make(map[int]*metadata.SeriesMetadata),
+		cachedMetaLoaded:        make(map[int]bool),
 	}
 	if opts.prefetchMappings {
-		r.loadAllMappings()
+		r.loadErr = r.loadAllMappings()
 	}
 	return r
 }
@@ -106,30 +126,44 @@ func normalizeMappingKey(key string) string {
 	return strings.ToLower(strings.TrimSpace(key))
 }
 
-func (r *seriesResolver) loadAllMappings() {
-	if r.mappingsLoaded {
-		return
+func (r *seriesResolver) loadAllMappings() error {
+	if r.mappingsLoaded && r.torrentMappingsLoaded {
+		return nil
 	}
-	if r.svc.store != nil {
-		if mappings, err := r.svc.store.ListTitleMappings(r.ctx); err == nil {
-			r.mappingsLoaded = true
-			r.mappings = mappings
-			for i := range mappings {
-				rec := mappings[i]
-				key := normalizeMappingKey(rec.NormalizedTitle)
-				r.mappingByKey[key] = mappingCacheEntry{loaded: true, rec: &rec}
+	if r.svc.store == nil {
+		return nil
+	}
+	if !r.mappingsLoaded {
+		mappings, err := r.svc.store.ListTitleMappings(r.ctx)
+		if err != nil {
+			return err
+		}
+		r.mappingsLoaded = true
+		r.mappings = mappings
+		r.mappingsByAniList = make(map[int][]store.TitleMappingRecord)
+		for i := range mappings {
+			rec := mappings[i]
+			key := normalizeMappingKey(rec.NormalizedTitle)
+			r.mappingByKey[key] = mappingCacheEntry{loaded: true, rec: &rec}
+			if rec.AniListID > 0 {
+				r.mappingsByAniList[rec.AniListID] = append(r.mappingsByAniList[rec.AniListID], rec)
 			}
 		}
-		if tm, err := r.svc.store.ListTorrentMappings(r.ctx); err == nil {
-			r.torrentMappingsLoaded = true
-			r.torrentMappings = tm
-		}
 	}
+	if !r.torrentMappingsLoaded {
+		tm, err := r.svc.store.ListTorrentMappings(r.ctx)
+		if err != nil {
+			return err
+		}
+		r.torrentMappingsLoaded = true
+		r.torrentMappings = tm
+	}
+	return nil
 }
 
 func (r *seriesResolver) allTitleMappings() []store.TitleMappingRecord {
 	if !r.mappingsLoaded {
-		r.loadAllMappings()
+		_ = r.loadAllMappings()
 	}
 	return r.mappings
 }
@@ -152,10 +186,71 @@ func (r *seriesResolver) mappingForNorm(norm string) *store.TitleMappingRecord {
 
 func (r *seriesResolver) cacheMapping(rec store.TitleMappingRecord) {
 	key := normalizeMappingKey(rec.NormalizedTitle)
-	copyRec := rec
+	if key == "" {
+		return
+	}
+	merged := rec
+	merged.NormalizedTitle = key
+
+	var prev *store.TitleMappingRecord
+	if entry, ok := r.mappingByKey[key]; ok && entry.loaded {
+		prev = entry.rec
+	}
+	if prev != nil && !merged.ManualOverride {
+		if prev.ManualOverride {
+			// Match SQLite UpsertTitleMapping: automatic updates never overwrite manual overrides.
+			return
+		}
+		if merged.CustomCoverURL == "" {
+			merged.CustomCoverURL = prev.CustomCoverURL
+		}
+		if prev.DisplayTitle != "" {
+			merged.DisplayTitle = prev.DisplayTitle
+		}
+	}
+
+	copyRec := merged
 	r.mappingByKey[key] = mappingCacheEntry{loaded: true, rec: &copyRec}
+
 	if r.mappingsLoaded {
-		r.mappings = append(r.mappings, copyRec)
+		updated := false
+		for i := range r.mappings {
+			if normalizeMappingKey(r.mappings[i].NormalizedTitle) == key {
+				r.mappings[i] = copyRec
+				updated = true
+				break
+			}
+		}
+		if !updated {
+			r.mappings = append(r.mappings, copyRec)
+		}
+	}
+
+	if prev != nil && prev.AniListID > 0 && prev.AniListID != copyRec.AniListID {
+		if list, ok := r.mappingsByAniList[prev.AniListID]; ok {
+			filtered := make([]store.TitleMappingRecord, 0, len(list))
+			for _, m := range list {
+				if normalizeMappingKey(m.NormalizedTitle) != key {
+					filtered = append(filtered, m)
+				}
+			}
+			r.mappingsByAniList[prev.AniListID] = filtered
+		}
+	}
+	if copyRec.AniListID > 0 && (r.mappingsLoaded || r.mappingsByAniListLoaded[copyRec.AniListID]) {
+		list := r.mappingsByAniList[copyRec.AniListID]
+		updated := false
+		for i := range list {
+			if normalizeMappingKey(list[i].NormalizedTitle) == key {
+				list[i] = copyRec
+				updated = true
+				break
+			}
+		}
+		if !updated {
+			list = append(list, copyRec)
+		}
+		r.mappingsByAniList[copyRec.AniListID] = list
 	}
 }
 
@@ -196,38 +291,68 @@ func mappingPreferred(a, b store.TitleMappingRecord) bool {
 	return normalizeMappingKey(a.NormalizedTitle) < normalizeMappingKey(b.NormalizedTitle)
 }
 
-func selectPreferredMapping(records []store.TitleMappingRecord, requirePresentation bool) *store.TitleMappingRecord {
-	var best *store.TitleMappingRecord
+// seriesPresentationForAniList computes unified presentation attributes from all
+// title_mappings rows associated with a series, selecting custom cover and display
+// title independently from non-empty candidates so a newer alias without a cover
+// never wipes an older row's custom cover.
+func seriesPresentationForAniList(records []store.TitleMappingRecord) seriesPresentation {
+	if len(records) == 0 {
+		return seriesPresentation{}
+	}
+	pres := seriesPresentation{
+		HasMapping: true,
+	}
+	var bestCover *store.TitleMappingRecord
+	var bestDisplay *store.TitleMappingRecord
 	for i := range records {
 		m := &records[i]
-		if requirePresentation && !m.ManualOverride && strings.TrimSpace(m.CustomCoverURL) == "" {
-			continue
+		if m.ManualOverride {
+			pres.ManualOverride = true
 		}
-		if best == nil || mappingPreferred(*m, *best) {
-			best = m
+		if strings.TrimSpace(m.CustomCoverURL) != "" {
+			if bestCover == nil || mappingPreferred(*m, *bestCover) {
+				bestCover = m
+			}
+		}
+		if strings.TrimSpace(m.DisplayTitle) != "" {
+			if bestDisplay == nil || mappingPreferred(*m, *bestDisplay) {
+				bestDisplay = m
+			}
 		}
 	}
-	return best
+	if bestCover != nil {
+		pres.CustomCoverURL = strings.TrimSpace(bestCover.CustomCoverURL)
+	}
+	if bestDisplay != nil {
+		pres.DisplayTitle = strings.TrimSpace(bestDisplay.DisplayTitle)
+	}
+	return pres
 }
 
-func (r *seriesResolver) preferredMappingForAniList(anilistID int) *store.TitleMappingRecord {
+func (r *seriesResolver) mappingsForAniList(anilistID int) []store.TitleMappingRecord {
 	if anilistID <= 0 {
 		return nil
 	}
 	if r.mappingsLoaded {
-		candidates := make([]store.TitleMappingRecord, 0)
-		for _, m := range r.mappings {
-			if m.AniListID == anilistID {
-				candidates = append(candidates, m)
-			}
-		}
-		return selectPreferredMapping(candidates, true)
+		return r.mappingsByAniList[anilistID]
+	}
+	if r.mappingsByAniListLoaded[anilistID] {
+		return r.mappingsByAniList[anilistID]
 	}
 	if r.svc.store == nil {
 		return nil
 	}
-	m, _ := r.svc.store.GetManualMappingForAniList(r.ctx, anilistID)
-	return m
+	recs, err := r.svc.store.ListTitleMappingsForAniList(r.ctx, anilistID)
+	if err != nil {
+		return nil
+	}
+	r.mappingsByAniList[anilistID] = recs
+	r.mappingsByAniListLoaded[anilistID] = true
+	return recs
+}
+
+func (r *seriesResolver) presentationForAniList(anilistID int) seriesPresentation {
+	return seriesPresentationForAniList(r.mappingsForAniList(anilistID))
 }
 
 func (r *seriesResolver) loadMetadata(anilistID int) (metadata.SeriesMetadata, error) {
@@ -262,8 +387,7 @@ func (r *seriesResolver) prefetchCachedMetadata(ids []int) {
 			continue
 		}
 		if rec, ok := records[id]; ok {
-			recCopy := rec
-			meta := metadataFromCache(&recCopy)
+			meta := metadataFromCache(&rec)
 			r.cachedMeta[id] = &meta
 		}
 		r.cachedMetaLoaded[id] = true
@@ -339,15 +463,14 @@ func (r *seriesResolver) matchedSeries(anilistID int, fallbackTitle string, meta
 		res.AltTitles = meta.AltTitles
 		res.Description = meta.Description
 	}
-	if mapping := r.preferredMappingForAniList(anilistID); mapping != nil {
+	pres := r.presentationForAniList(anilistID)
+	if pres.HasMapping {
 		res.HasMapping = true
-		res.ManualOverride = mapping.ManualOverride
-		if display := strings.TrimSpace(mapping.DisplayTitle); display != "" {
-			res.DisplayTitle = display
-		}
-		if cover := strings.TrimSpace(mapping.CustomCoverURL); cover != "" {
-			res.Summary.CoverURL = cover
-			res.CustomCoverURL = cover
+		res.ManualOverride = pres.ManualOverride
+		res.DisplayTitle = pres.DisplayTitle
+		if pres.CustomCoverURL != "" {
+			res.Summary.CoverURL = pres.CustomCoverURL
+			res.CustomCoverURL = pres.CustomCoverURL
 		}
 	}
 	return res
@@ -370,6 +493,9 @@ func (r *seriesResolver) resolveTitleFromMapping(sm titleSample) titleResolution
 			if meta, err := r.loadMetadata(mapping.AniListID); err == nil {
 				return titleResolution{resolved: r.matchedSeries(mapping.AniListID, fallback.Summary.Title, &meta), fallback: fallback}
 			}
+			// Preserve the known AniList match on transient metadata fetch errors rather than
+			// falling back to unmatched or re-matching and risking overwriting the mapping.
+			return titleResolution{resolved: r.matchedSeries(mapping.AniListID, fallback.Summary.Title, nil), fallback: fallback}
 		}
 		if mapping.ManualOverride || (!r.bypass && mapping.AniListID == 0 && r.now.Unix()-mapping.UpdatedAt < int64(negativeMatchTTL.Seconds())) {
 			return titleResolution{resolved: fallback, fallback: fallback}
@@ -520,10 +646,12 @@ func (r *seriesResolver) seriesIDForTorrent(infoHash, title, category string) st
 	if parsed.norm == "" {
 		return ""
 	}
-	if hasOverride {
-		return FormatNyaaSeriesID(parsed.norm)
+	if !hasOverride {
+		if mapping := r.mappingForNorm(parsed.norm); mapping != nil && mapping.AniListID > 0 {
+			return fmt.Sprintf("al:%d", mapping.AniListID)
+		}
 	}
-	return r.localSeriesRef(hash, parsed.norm).ID
+	return FormatNyaaSeriesID(parsed.norm)
 }
 
 func (r *seriesResolver) localSeriesRef(infoHash, norm string) seriesRef {
@@ -550,4 +678,67 @@ func (r *seriesResolver) localSeriesRef(infoHash, norm string) seriesRef {
 		}
 	}
 	return seriesRef{ID: FormatNyaaSeriesID(norm)}
+}
+
+// ResolveSeriesForRelease resolves the parent series ID ("al:<id>" or "nyaa:<slug>") for a release token.
+func (s *Service) ResolveSeriesForRelease(ctx context.Context, releaseToken string) (string, error) {
+	payload, err := DecodeReleaseToken(releaseToken)
+	if err != nil {
+		return "", err
+	}
+	return s.ResolveSeriesForTorrent(ctx, payload.InfoHash, payload.Torrent), nil
+}
+
+// ResolveSeriesForTorrent resolves the parent series ID ("al:<id>" or "nyaa:<slug>") for a torrent infoHash
+// using local store metadata and title mappings without making external network calls.
+func (s *Service) ResolveSeriesForTorrent(ctx context.Context, infoHash, fallbackTitle string) string {
+	title := strings.TrimSpace(fallbackTitle)
+	category := ""
+	if s.store != nil && strings.TrimSpace(infoHash) != "" {
+		if t, err := s.store.GetTorrentByInfoHash(ctx, infoHash); err == nil && t != nil {
+			if strings.TrimSpace(t.Title) != "" {
+				title = t.Title
+			}
+			category = t.Category
+		}
+	}
+	resolver := s.newResolver(ctx, resolverOptions{})
+	return resolver.seriesIDForTorrent(infoHash, title, category)
+}
+
+// ResolveSeriesForTorrents resolves parent series IDs ("al:<id>" or "nyaa:<slug>") for a batch of
+// torrents using a single prefetched resolver, returning results keyed by lowercase infoHash.
+func (s *Service) ResolveSeriesForTorrents(ctx context.Context, items []TorrentSeriesLookup) map[string]string {
+	out := make(map[string]string, len(items))
+	if len(items) == 0 {
+		return out
+	}
+	resolver := s.newResolver(ctx, resolverOptions{prefetchMappings: true})
+	for _, item := range items {
+		hash := strings.ToLower(strings.TrimSpace(item.InfoHash))
+		if hash == "" {
+			continue
+		}
+		if _, done := out[hash]; done {
+			continue
+		}
+		if override, ok := resolver.torrentMapping(hash); ok && override.AniListID > 0 {
+			out[hash] = fmt.Sprintf("al:%d", override.AniListID)
+			continue
+		}
+		title := strings.TrimSpace(item.FallbackTitle)
+		category := ""
+		if s.store != nil {
+			if t, err := s.store.GetTorrentByInfoHash(ctx, hash); err == nil && t != nil {
+				if strings.TrimSpace(t.Title) != "" {
+					title = t.Title
+				}
+				category = t.Category
+			}
+		}
+		if sid := resolver.seriesIDForTorrent(hash, title, category); sid != "" {
+			out[hash] = sid
+		}
+	}
+	return out
 }

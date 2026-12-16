@@ -7,8 +7,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"path/filepath"
 	"reflect"
+	"sync"
 	"testing"
 	"time"
 
@@ -378,5 +380,87 @@ func TestSettingsViewShape(t *testing.T) {
 	}
 	if view["hasAdminKey"] != true || view["hasApiToken"] != false {
 		t.Errorf("unexpected credential flags: admin=%v token=%v", view["hasAdminKey"], view["hasApiToken"])
+	}
+}
+
+func TestRuntimeLegacyMigrationPreservesSQLiteOverridesWhenEnvKeySet(t *testing.T) {
+	t.Setenv("KOMABOX_TORBOX_API_KEY", "env-torbox-key")
+	t.Setenv("KOMABOX_REALDEBRID_API_KEY", "")
+	st := openStore(t)
+	seed(t, st, map[string]any{
+		"torbox_api_key": "dashboard-override-key",
+		"torbox_enabled": false,
+	})
+
+	cur := newRuntime(t, config.Load(), st).Current()
+	if len(cur.DebridServices) != 1 || cur.DebridServices[0].ID != "torbox" {
+		t.Fatalf("expected single torbox entry, got %+v", cur.DebridServices)
+	}
+	if cur.DebridServices[0].Enabled {
+		t.Fatalf("expected legacy torbox_enabled=false to override env default")
+	}
+	if got := cur.DebridServices[0].Credentials["apiKey"]; got != "dashboard-override-key" {
+		t.Fatalf("expected legacy torbox_api_key to override env key, got %q", got)
+	}
+	settings, _ := st.GetAllSettings(context.Background())
+	if _, ok := settings["torbox_api_key"]; ok {
+		t.Fatalf("expected legacy torbox_api_key deleted")
+	}
+	if _, ok := settings["debrid_services"]; !ok {
+		t.Fatalf("expected migrated debrid_services persisted")
+	}
+}
+
+func TestRuntimeRejectsSeedDurationOverflow(t *testing.T) {
+	st := openStore(t)
+	rt := newRuntime(t, config.Load(), st)
+	overflow := math.MaxInt64/int64(time.Second) + 1
+	raw, _ := json.Marshal(overflow)
+	_, err := rt.Update(context.Background(), map[string]json.RawMessage{
+		"p2pSeedMaxDurationSec": raw,
+	})
+	var patchErr *config.PatchError
+	if !errors.As(err, &patchErr) {
+		t.Fatalf("expected *PatchError on duration overflow, got %v", err)
+	}
+}
+
+func TestRuntimeCurrentClonesAndUpdateDebridServicesFuncIsAtomic(t *testing.T) {
+	t.Setenv("KOMABOX_TORBOX_API_KEY", "")
+	st := openStore(t)
+	rt := newRuntime(t, config.Load(), st)
+
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		_, err := rt.UpdateDebridServicesFunc(context.Background(), func(cur []config.DebridServiceConfig) []config.DebridServiceConfig {
+			return append(cur, config.DebridServiceConfig{ID: "torbox", Enabled: true, Credentials: map[string]string{"apiKey": "tb"}})
+		})
+		if err != nil {
+			t.Errorf("torbox update failed: %v", err)
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		_, err := rt.UpdateDebridServicesFunc(context.Background(), func(cur []config.DebridServiceConfig) []config.DebridServiceConfig {
+			return append(cur, config.DebridServiceConfig{ID: "realdebrid", Enabled: true, Credentials: map[string]string{"apiKey": "rd"}})
+		})
+		if err != nil {
+			t.Errorf("realdebrid update failed: %v", err)
+		}
+	}()
+	wg.Wait()
+
+	snap := rt.Current()
+	if len(snap.DebridServices) != 2 {
+		t.Fatalf("expected both concurrent service updates preserved, got %+v", snap.DebridServices)
+	}
+	// Mutating snapshot must not mutate Runtime's internal state.
+	snap.DebridServices[0].Credentials["apiKey"] = "mutated"
+	snap.DebridServices[0].Enabled = false
+	fresh := rt.Current()
+	if !fresh.DebridServices[0].Enabled || fresh.DebridServices[0].Credentials["apiKey"] == "mutated" {
+		t.Fatalf("Current() must return isolated DebridServices clone, got %+v", fresh.DebridServices)
 	}
 }

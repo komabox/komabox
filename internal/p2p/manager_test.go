@@ -287,11 +287,11 @@ func TestOpenMultipleChaptersPreservesSelectionAndPause(t *testing.T) {
 		t.Fatalf("expected file 1 to report downloading, got %+v", s1)
 	}
 
-	// Pause must persist across ListStatus and SyncAndEnforcePolicies.
+	// Pause must persist across ListStatus and syncAndEnforcePolicies.
 	if err := mgr.PauseTorrent(ctx, infoHash); err != nil {
 		t.Fatalf("PauseTorrent failed: %v", err)
 	}
-	mgr.SyncAndEnforcePolicies(ctx)
+	mgr.syncAndEnforcePolicies(ctx)
 	statuses, _ = mgr.ListStatus(ctx)
 	if len(statuses) != 1 || statuses[0].State != "paused" {
 		t.Fatalf("expected paused state to persist, got %+v", statuses)
@@ -386,7 +386,27 @@ func TestPartialSeedingAvailabilityScopedToSelectedFiles(t *testing.T) {
 	cfg.TorrentDir = filepath.Join(tmp, "cache")
 	cfg.DataDir = filepath.Join(tmp, "data")
 
-	infoHash, rawMetainfo := makeTestBatchMetainfo()
+	// Build a two-file torrent where piece 0 (32 bytes) is Vol 01.cbz and pieces 1-2 (64 bytes) are Vol 02.cbz.
+	vol1Data := bytes.Repeat([]byte("a"), 32)
+	vol2Data := bytes.Repeat([]byte("b"), 64)
+	p0 := sha1.Sum(vol1Data)
+	p1 := sha1.Sum(vol2Data[:32])
+	p2 := sha1.Sum(vol2Data[32:])
+	pieces := string(p0[:]) + string(p1[:]) + string(p2[:])
+	filesList := "l" +
+		"d6:lengthi32e4:pathl" + bencodeTestStr("Vol 01.cbz") + "ee" +
+		"d6:lengthi64e4:pathl" + bencodeTestStr("Vol 02.cbz") + "ee" +
+		"e"
+	infoDict := "d" +
+		"5:files" + filesList +
+		"4:name" + bencodeTestStr("Sample Batch") +
+		"12:piece lengthi32e" +
+		"6:pieces" + bencodeTestStr(pieces) +
+		"e"
+	rawMetainfo := []byte("d4:info" + infoDict + "e")
+	sum := sha1.Sum([]byte(infoDict))
+	infoHash := hex.EncodeToString(sum[:])
+
 	ctx := context.Background()
 	_ = st.UpsertTorrents(ctx, []store.TorrentRecord{{
 		InfoHash:    infoHash,
@@ -400,11 +420,12 @@ func TestPartialSeedingAvailabilityScopedToSelectedFiles(t *testing.T) {
 	})
 	batchDir := filepath.Join(cfg.TorrentDir, "Sample Batch")
 	_ = os.MkdirAll(batchDir, 0o755)
-	_ = os.WriteFile(filepath.Join(batchDir, "Vol 01.cbz"), bytes.Repeat([]byte("x"), 32), 0o644)
+	_ = os.WriteFile(filepath.Join(batchDir, "Vol 01.cbz"), vol1Data, 0o644)
 
 	_ = st.UpsertP2PTorrent(ctx, store.P2PTorrentRecord{
 		InfoHash:      infoHash,
-		State:         "seeding",
+		State:         "paused",
+		Source:        "p2p",
 		StoragePath:   batchDir,
 		SelectedFiles: []int{0},
 	})
@@ -415,8 +436,37 @@ func TestPartialSeedingAvailabilityScopedToSelectedFiles(t *testing.T) {
 	}
 	defer mgr.Close()
 
+	// A paused/downloading non-live P2P record is not blindly trusted by file size alone.
+	if s0 := mgr.CheckReleaseAvailability(ctx, infoHash, 0, ""); s0.Availability != "" {
+		t.Fatalf("expected paused non-live p2p file not to report local, got %+v", s0)
+	}
+
+	// Once marked seeding for selected file 0, file 0 is local while unselected file 1 stays unavailable.
+	_ = st.UpsertP2PTorrent(ctx, store.P2PTorrentRecord{
+		InfoHash:      infoHash,
+		State:         "seeding",
+		Source:        "p2p",
+		StoragePath:   batchDir,
+		SelectedFiles: []int{0},
+	})
 	if s0 := mgr.CheckReleaseAvailability(ctx, infoHash, 0, ""); s0.Availability != catalog.AvailLocal {
-		t.Fatalf("expected selected file 0 local, got %+v", s0)
+		t.Fatalf("expected completed/seeding selected file 0 local, got %+v", s0)
+	}
+	if s1 := mgr.CheckReleaseAvailability(ctx, infoHash, 1, ""); s1.Availability != "" {
+		t.Fatalf("expected unselected file 1 empty availability, got %+v", s1)
+	}
+
+	tor, err := mgr.addOrGetTorrent(ctx, infoHash, "", rawMetainfo)
+	if err != nil {
+		t.Fatalf("addOrGetTorrent failed: %v", err)
+	}
+	<-tor.GotInfo()
+	if err := tor.VerifyDataContext(ctx); err != nil {
+		t.Fatalf("VerifyDataContext failed: %v", err)
+	}
+
+	if s0 := mgr.CheckReleaseAvailability(ctx, infoHash, 0, ""); s0.Availability != catalog.AvailLocal {
+		t.Fatalf("expected selected verified file 0 local, got %+v", s0)
 	}
 	if s1 := mgr.CheckReleaseAvailability(ctx, infoHash, 1, ""); s1.Availability != "" {
 		t.Fatalf("expected unselected missing file 1 empty availability, got %+v", s1)
@@ -768,6 +818,7 @@ func TestCheckReleaseAvailabilityRecoversCompletedPartialDownload(t *testing.T) 
 	_ = st.UpsertP2PTorrent(ctx, store.P2PTorrentRecord{
 		InfoHash:      infoHash,
 		State:         "completed",
+		Source:        "debrid",
 		StoragePath:   batchDir,
 		SelectedFiles: []int{0},
 		BytesDone:     selectedInfo.Size(),
@@ -904,5 +955,184 @@ func TestEventDrivenMaintenanceScheduling(t *testing.T) {
 	}
 	if delay, hasNext := mgr.syncActiveTorrents(ctx); hasNext {
 		t.Fatalf("expected no timer after torrent completed, got delay=%v", delay)
+	}
+}
+
+func TestTrackedArchiveActiveReaderLeaseScopedToOpenPage(t *testing.T) {
+	tmp := t.TempDir()
+	torrentDir := filepath.Join(tmp, "torrents")
+	extFolder := filepath.Join(torrentDir, "[ScanTeam] Lease Test Series")
+	if err := os.MkdirAll(extFolder, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeSampleCBZ(t, filepath.Join(extFolder, "Lease Test v01.cbz"))
+
+	st, err := store.Open(filepath.Join(tmp, "p2p-lease.db"))
+	if err != nil {
+		t.Fatalf("Open store failed: %v", err)
+	}
+	defer st.Close()
+
+	cfg := config.Load()
+	cfg.TorrentDir = torrentDir
+	cfg.DataDir = filepath.Join(tmp, "data")
+	storageMgr := storage.NewManager(cfg, st)
+	mgr, err := NewManager(cfg, st, storageMgr, Options{DisableNetwork: true})
+	if err != nil {
+		t.Fatalf("NewManager failed: %v", err)
+	}
+	defer mgr.Close()
+
+	ctx := context.Background()
+	if _, err := storageMgr.ScanStorage(ctx); err != nil {
+		t.Fatalf("ScanStorage failed: %v", err)
+	}
+	statuses, err := mgr.ListStatus(ctx)
+	if err != nil || len(statuses) != 1 {
+		t.Fatalf("expected 1 status, got %+v err=%v", statuses, err)
+	}
+	hash := statuses[0].InfoHash
+
+	arc, _, err := mgr.OpenRelease(ctx, hash, "", nil, 0, "")
+	if err != nil {
+		t.Fatalf("OpenRelease failed: %v", err)
+	}
+	defer arc.Close()
+
+	// Sitting open/idle in an archive LRU cache must NOT hold an active reader lease.
+	if mgr.HasActiveReaders(hash) {
+		t.Fatalf("expected HasActiveReaders=false while archive is idle")
+	}
+
+	// Out-of-range OpenPage error must release the lease immediately.
+	if _, _, _, err := arc.OpenPage(ctx, 99); err == nil {
+		t.Fatalf("expected error on out-of-range page")
+	}
+	if mgr.HasActiveReaders(hash) {
+		t.Fatalf("expected HasActiveReaders=false after failed OpenPage")
+	}
+
+	// Opening a page acquires the lease until the returned stream is closed.
+	rc, _, _, err := arc.OpenPage(ctx, 0)
+	if err != nil {
+		t.Fatalf("OpenPage(0) failed: %v", err)
+	}
+	if !mgr.HasActiveReaders(hash) {
+		t.Fatalf("expected HasActiveReaders=true while page stream is open")
+	}
+	if sized, ok := rc.(interface{ Size() int64 }); !ok || sized.Size() <= 0 {
+		t.Fatalf("expected tracked page stream to preserve Size(), ok=%v", ok)
+	}
+	if err := rc.Close(); err != nil {
+		t.Fatalf("rc.Close() failed: %v", err)
+	}
+	// Closing twice is idempotent and must not underflow.
+	_ = rc.Close()
+	if mgr.HasActiveReaders(hash) {
+		t.Fatalf("expected HasActiveReaders=false after page stream closed")
+	}
+}
+
+func TestSyncActiveTorrentsPreservesSourceProviderAndMonotonicUploaded(t *testing.T) {
+	tmp := t.TempDir()
+	st, err := store.Open(filepath.Join(tmp, "p2p-preserve.db"))
+	if err != nil {
+		t.Fatalf("Open store failed: %v", err)
+	}
+	defer st.Close()
+
+	cfg := config.Load()
+	cfg.TorrentDir = filepath.Join(tmp, "torrents")
+	cfg.DataDir = filepath.Join(tmp, "data")
+	cfg.P2PSeedRatio = 2.0
+
+	payload := bytes.Repeat([]byte("u"), 64)
+	pieceSum := sha1.Sum(payload)
+	infoDict := "d" +
+		"6:lengthi64e" +
+		"4:name" + bencodeTestStr("Monotonic Upload Series.cbz") +
+		"12:piece lengthi64e" +
+		"6:pieces" + bencodeTestStr(string(pieceSum[:])) +
+		"e"
+	rawMetainfo := []byte("d4:info" + infoDict + "e")
+	infoSum := sha1.Sum([]byte(infoDict))
+	infoHash := hex.EncodeToString(infoSum[:])
+
+	if err := os.MkdirAll(cfg.TorrentDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	storagePath := filepath.Join(cfg.TorrentDir, "Monotonic Upload Series.cbz")
+	if err := os.WriteFile(storagePath, payload, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := context.Background()
+	// Simulate a persisted record from a previous process run with Source, Provider, and prior BytesUploaded.
+	_ = st.UpsertP2PTorrent(ctx, store.P2PTorrentRecord{
+		InfoHash:      infoHash,
+		State:         "seeding",
+		Source:        "debrid",
+		Provider:      "torbox",
+		StoragePath:   storagePath,
+		SelectedFiles: []int{0},
+		BytesDone:     64,
+		BytesUploaded: 128, // 2.0x ratio already reached in a previous session
+		LastAccessed:  100,
+	})
+
+	mgr, err := NewManager(cfg, st, storage.NewManager(cfg, st), Options{DisableNetwork: true})
+	if err != nil {
+		t.Fatalf("NewManager failed: %v", err)
+	}
+	defer mgr.Close()
+
+	tor, err := mgr.addOrGetTorrent(ctx, infoHash, "", rawMetainfo)
+	if err != nil {
+		t.Fatalf("addOrGetTorrent failed: %v", err)
+	}
+	<-tor.GotInfo()
+	if err := tor.VerifyDataContext(ctx); err != nil {
+		t.Fatalf("VerifyDataContext failed: %v", err)
+	}
+
+	// recordSelectedFiles must preserve Source, Provider, and BytesUploaded.
+	rec := mgr.recordSelectedFiles(ctx, tor, infoHash, storagePath, 0)
+	if rec.Source != "debrid" || rec.Provider != "torbox" || rec.BytesUploaded != 128 {
+		t.Fatalf("recordSelectedFiles wiped fields: got source=%q provider=%q bytesUp=%d", rec.Source, rec.Provider, rec.BytesUploaded)
+	}
+
+	// syncActiveTorrents must preserve Source, Provider, monotonic BytesUploaded (never wipe to 0),
+	// and enforce P2PSeedRatio (128/64 == 2.0 >= 2.0 -> transition to completed).
+	_, _ = mgr.syncActiveTorrents(ctx)
+
+	got, err := st.GetP2PTorrent(ctx, infoHash)
+	if err != nil || got == nil {
+		t.Fatalf("GetP2PTorrent failed: %v rec=%v", err, got)
+	}
+	if got.Source != "debrid" || got.Provider != "torbox" {
+		t.Fatalf("expected source=debrid provider=torbox preserved, got source=%q provider=%q", got.Source, got.Provider)
+	}
+	if got.BytesUploaded != 128 {
+		t.Fatalf("expected monotonic BytesUploaded=128 preserved across restart, got %d", got.BytesUploaded)
+	}
+	if got.State != "completed" {
+		t.Fatalf("expected ratio-exceeded torrent to transition to completed, got %q", got.State)
+	}
+}
+
+func TestNilManagerGuards(t *testing.T) {
+	ctx := context.Background()
+	var nilMgr *Manager
+	if err := nilMgr.SetSelectedFiles(ctx, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", []int{0}); err == nil {
+		t.Fatalf("expected error on nil Manager.SetSelectedFiles")
+	}
+	if _, err := nilMgr.ListStatus(ctx); err == nil {
+		t.Fatalf("expected error on nil Manager.ListStatus")
+	}
+	if err := nilMgr.PauseTorrent(ctx, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"); err == nil {
+		t.Fatalf("expected error on nil Manager.PauseTorrent")
+	}
+	if err := nilMgr.ResumeTorrent(ctx, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"); err == nil {
+		t.Fatalf("expected error on nil Manager.ResumeTorrent")
 	}
 }

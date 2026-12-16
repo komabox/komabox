@@ -53,11 +53,13 @@ func NewRuntime(ctx context.Context, base Config, st SettingsStore) (*Runtime, e
 	return r, nil
 }
 
-// Current returns the effective configuration snapshot.
+// Current returns the effective configuration snapshot with isolated DebridServices storage.
 func (r *Runtime) Current() Config {
 	r.mu.RLock()
-	defer r.mu.RUnlock()
-	return r.cur
+	cur := r.cur
+	cur.DebridServices = cloneDebridServices(r.cur.DebridServices)
+	r.mu.RUnlock()
+	return cur
 }
 
 // Subscribe registers fn to run synchronously, in registration order, after each successful
@@ -89,6 +91,19 @@ func (r *Runtime) UpdateDebridServices(ctx context.Context, services []DebridSer
 	return r.commit(ctx, map[string]any{settingDebridServices: NormalizeDebridServices(services)}, nil)
 }
 
+// UpdateDebridServicesFunc atomically transforms the current debrid service list under the
+// runtime update lock, persists the normalized result, and publishes the new effective config.
+func (r *Runtime) UpdateDebridServicesFunc(
+	ctx context.Context,
+	fn func(current []DebridServiceConfig) []DebridServiceConfig,
+) (Config, error) {
+	r.updMu.Lock()
+	defer r.updMu.Unlock()
+	current := r.Current().DebridServices
+	next := NormalizeDebridServices(fn(current))
+	return r.commit(ctx, map[string]any{settingDebridServices: next}, nil)
+}
+
 // commit must be called with updMu held.
 func (r *Runtime) commit(ctx context.Context, set map[string]any, del []string) (Config, error) {
 	if len(set) == 0 && len(del) == 0 {
@@ -97,7 +112,9 @@ func (r *Runtime) commit(ctx context.Context, set map[string]any, del []string) 
 	if err := r.store.SetSettings(ctx, set, del); err != nil {
 		return r.Current(), err
 	}
-	settings, err := r.store.GetAllSettings(ctx)
+	// SetSettings has committed; read back without inheriting caller cancellation so SQLite
+	// and in-memory state cannot diverge on a racing request abort.
+	settings, err := r.store.GetAllSettings(context.WithoutCancel(ctx))
 	if err != nil {
 		return r.Current(), err
 	}
@@ -105,14 +122,19 @@ func (r *Runtime) commit(ctx context.Context, set map[string]any, del []string) 
 
 	r.mu.Lock()
 	old := r.cur
+	old.DebridServices = cloneDebridServices(r.cur.DebridServices)
 	r.cur = next
 	subs := append([]func(old, cur Config){}, r.subs...)
 	r.mu.Unlock()
 
 	for _, fn := range subs {
-		fn(old, next)
+		snap := next
+		snap.DebridServices = cloneDebridServices(next.DebridServices)
+		fn(old, snap)
 	}
-	return next, nil
+	ret := next
+	ret.DebridServices = cloneDebridServices(next.DebridServices)
+	return ret, nil
 }
 
 // legacyMigration rewrites pre-Runtime setting keys: torbox_api_key/torbox_enabled become a
@@ -125,18 +147,34 @@ func legacyMigration(base Config, settings map[string]json.RawMessage) (set map[
 	_, hasServices := settings[settingDebridServices]
 	if !hasServices && (hasKey || hasEnabled) {
 		services := cloneDebridServices(base.DebridServices)
-		hasTorBox := false
-		for _, svc := range services {
+		torBoxIdx := -1
+		for i, svc := range services {
 			if strings.EqualFold(svc.ID, "torbox") {
-				hasTorBox = true
+				torBoxIdx = i
 				break
 			}
 		}
-		if !hasTorBox {
+		trimmedKey := strings.TrimSpace(legacyKey)
+		if torBoxIdx >= 0 {
+			if services[torBoxIdx].Credentials == nil {
+				services[torBoxIdx].Credentials = map[string]string{}
+			}
+			if hasKey {
+				if trimmedKey != "" {
+					services[torBoxIdx].Credentials["apiKey"] = trimmedKey
+				} else {
+					delete(services[torBoxIdx].Credentials, "apiKey")
+				}
+			}
+			if hasEnabled {
+				services[torBoxIdx].Enabled = legacyEnabled
+			}
+			set[settingDebridServices] = services
+		} else {
 			enabled := !hasEnabled || legacyEnabled
 			creds := map[string]string{}
-			if key := strings.TrimSpace(legacyKey); key != "" {
-				creds["apiKey"] = key
+			if trimmedKey != "" {
+				creds["apiKey"] = trimmedKey
 			}
 			if len(creds) > 0 || !enabled {
 				services = append(services, DebridServiceConfig{ID: "torbox", Enabled: enabled, Credentials: creds})

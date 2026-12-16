@@ -215,30 +215,23 @@ func recordFileCandidate(baseDir string, rec *store.P2PTorrentRecord, files []st
 		return "", false
 	}
 	if !info.IsDir() {
-		for _, f := range files {
-			if f.FileIndex == fileIndex && IsSafeRelSubpath(f.Path) {
-				return filepath.Clean(resolvedStorage), true
-			}
+		if target, found := FindTorrentFile(files, fileIndex); found && IsSafeRelSubpath(target.Path) {
+			return filepath.Clean(resolvedStorage), true
 		}
 		if len(files) == 0 && fileIndex == 0 {
 			return filepath.Clean(resolvedStorage), true
 		}
 		return "", false
 	}
-	if !IsSafeRelSubpath(filePath) {
+	// Prefer canonical path from persisted torrent_files rather than trusting caller-supplied issue.Path.
+	relPath := filePath
+	if target, found := FindTorrentFile(files, fileIndex); found {
+		relPath = target.Path
+	} else if len(files) > 0 {
 		return "", false
 	}
 	rootName := filepath.Base(filepath.Clean(resolvedStorage))
-	rel := StripRootPrefix(filePath, rootName)
-	if rel == "" || !IsSafeRelSubpath(rel) {
-		return "", false
-	}
-	candidate := filepath.Clean(filepath.Join(resolvedStorage, filepath.FromSlash(rel)))
-	cleanStorage := filepath.Clean(resolvedStorage)
-	if candidate != cleanStorage && !strings.HasPrefix(candidate, cleanStorage+string(filepath.Separator)) {
-		return "", false
-	}
-	return candidate, true
+	return ResolveContainedSubpath(resolvedStorage, rootName, relPath)
 }
 
 // CleanupStorageIssues deletes issue files (or deselects missing selected files).
@@ -290,6 +283,10 @@ func (m *Manager) CleanupStorageIssues(ctx context.Context, issues []StorageIssu
 			if !contained {
 				return result, errors.New("storage issue path is outside torrent directory")
 			}
+			// Halt any active P2P/Debrid writer before removing files from disk.
+			if ctrl != nil {
+				ctrl.StopTransfer(hash)
+			}
 			if err := os.Remove(resolvedTarget); err != nil && !os.IsNotExist(err) {
 				return result, err
 			}
@@ -322,6 +319,10 @@ func (m *Manager) CleanupStorageIssues(ctx context.Context, issues []StorageIssu
 		}
 		if changed {
 			rec.SelectedFiles = filtered
+			rec.BytesDone = RecordStorageSize(rec.StoragePath)
+			if len(filtered) == 0 && (rec.State == "downloading" || rec.State == "completed") {
+				rec.State = "paused"
+			}
 			_ = m.store.UpsertP2PTorrent(ctx, *rec)
 		}
 		if ctrl != nil {

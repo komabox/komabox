@@ -10,7 +10,11 @@ import (
 	"io"
 	"path"
 	"sort"
+	"strconv"
+	"strings"
 	"sync"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/anacrolix/torrent"
 
@@ -31,27 +35,45 @@ type torrentReaderSlot struct {
 
 // torrentFileReaderAt adapts a torrent.File into a concurrent io.ReaderAt with head/tail piece prioritization for ZIP/CBZ.
 type torrentFileReaderAt struct {
-	file   *torrent.File
-	mu     sync.Mutex
-	ctx    context.Context
-	idle   []*torrentReaderSlot
-	active map[*torrentReaderSlot]struct{}
-	closed bool
+	file         *torrent.File
+	mu           sync.Mutex
+	closeCtx     context.Context
+	closeCancel  context.CancelFunc
+	ctx          context.Context
+	detachStop   func() bool
+	detachCancel context.CancelFunc
+	idle         []*torrentReaderSlot
+	active       map[*torrentReaderSlot]struct{}
+	closed       bool
 }
 
 func newTorrentFileReaderAt(ctx context.Context, t *torrent.Torrent, f *torrent.File) *torrentFileReaderAt {
 	prioritizeZIPTailAndHead(t, f)
+	closeCtx, closeCancel := context.WithCancel(context.Background())
+	effCtx, detachStop, detachCancel := deriveReaderContext(closeCtx, ctx)
+
 	rdr := f.NewReader()
 	rdr.SetReadahead(p2pReadAheadSize)
-	if ctx != nil {
-		rdr.SetContext(ctx)
-	}
+	rdr.SetContext(effCtx)
 	return &torrentFileReaderAt{
-		file:   f,
-		ctx:    ctx,
-		idle:   []*torrentReaderSlot{{reader: rdr, pos: -1}},
-		active: make(map[*torrentReaderSlot]struct{}),
+		file:         f,
+		closeCtx:     closeCtx,
+		closeCancel:  closeCancel,
+		ctx:          effCtx,
+		detachStop:   detachStop,
+		detachCancel: detachCancel,
+		idle:         []*torrentReaderSlot{{reader: rdr, pos: -1}},
+		active:       make(map[*torrentReaderSlot]struct{}),
 	}
+}
+
+func deriveReaderContext(closeCtx, parent context.Context) (context.Context, func() bool, context.CancelFunc) {
+	if parent == nil || parent.Done() == nil {
+		return closeCtx, nil, nil
+	}
+	derived, cancel := context.WithCancel(parent)
+	stop := context.AfterFunc(closeCtx, cancel)
+	return derived, stop, cancel
 }
 
 func zipTailPieceRange(t *torrent.Torrent, f *torrent.File) (beginTailPiece, endTailPiece int, ok bool) {
@@ -119,10 +141,20 @@ func prioritizeZIPTailAndHead(t *torrent.Torrent, f *torrent.File) {
 	}
 }
 
-// SetContext updates all pooled readers' cancellation context (e.g. detaching from the initial grace window).
+// SetContext updates all pooled readers' cancellation context while remaining bound to Close().
 func (r *torrentFileReaderAt) SetContext(ctx context.Context) {
 	r.mu.Lock()
-	r.ctx = ctx
+	if r.closed {
+		r.mu.Unlock()
+		return
+	}
+	newCtx, newStop, newCancel := deriveReaderContext(r.closeCtx, ctx)
+	oldStop := r.detachStop
+	oldCancel := r.detachCancel
+	r.ctx = newCtx
+	r.detachStop = newStop
+	r.detachCancel = newCancel
+
 	readers := make([]torrent.Reader, 0, len(r.idle)+len(r.active))
 	for _, slot := range r.idle {
 		readers = append(readers, slot.reader)
@@ -133,7 +165,13 @@ func (r *torrentFileReaderAt) SetContext(ctx context.Context) {
 	r.mu.Unlock()
 
 	for _, rdr := range readers {
-		rdr.SetContext(ctx)
+		rdr.SetContext(newCtx)
+	}
+	if oldStop != nil {
+		oldStop()
+	}
+	if oldCancel != nil {
+		oldCancel()
 	}
 }
 
@@ -252,7 +290,8 @@ func (r *torrentFileReaderAt) ReadAt(p []byte, off int64) (int, error) {
 	return total, nil
 }
 
-// Close closes idle underlying torrent readers; any active readers close when their ReadAt finishes.
+// Close cancels any blocked ReadAt calls and closes idle underlying torrent readers;
+// active readers close when their canceled ReadAt returns.
 func (r *torrentFileReaderAt) Close() error {
 	r.mu.Lock()
 	if r.closed {
@@ -260,9 +299,24 @@ func (r *torrentFileReaderAt) Close() error {
 		return nil
 	}
 	r.closed = true
+	closeCancel := r.closeCancel
+	detachStop := r.detachStop
+	detachCancel := r.detachCancel
+	r.detachStop = nil
+	r.detachCancel = nil
 	idle := r.idle
 	r.idle = nil
 	r.mu.Unlock()
+
+	if detachStop != nil {
+		detachStop()
+	}
+	if detachCancel != nil {
+		detachCancel()
+	}
+	if closeCancel != nil {
+		closeCancel()
+	}
 
 	var firstErr error
 	for _, slot := range idle {
@@ -284,9 +338,50 @@ func newTorrentDirArchive(files []*torrent.File) (*torrentDirArchive, error) {
 	}
 	sorted := append([]*torrent.File(nil), files...)
 	sort.Slice(sorted, func(i, j int) bool {
-		return sorted[i].DisplayPath() < sorted[j].DisplayPath()
+		return compareNatural(sorted[i].DisplayPath(), sorted[j].DisplayPath())
 	})
 	return &torrentDirArchive{files: sorted}, nil
+}
+
+func compareNatural(a, b string) bool {
+	la := strings.ToLower(a)
+	lb := strings.ToLower(b)
+	ia, ib := 0, 0
+	for ia < len(la) && ib < len(lb) {
+		ca, sa := utf8.DecodeRuneInString(la[ia:])
+		cb, sb := utf8.DecodeRuneInString(lb[ib:])
+		if unicode.IsDigit(ca) && unicode.IsDigit(cb) {
+			na, nextA := readNumber(la, ia)
+			nb, nextB := readNumber(lb, ib)
+			if na != nb {
+				return na < nb
+			}
+			// Tie-break equal numeric values by segment length (e.g. "01" before "1").
+			if nextA-ia != nextB-ib {
+				return nextA-ia > nextB-ib
+			}
+			ia, ib = nextA, nextB
+			continue
+		}
+		if ca != cb {
+			return ca < cb
+		}
+		ia += sa
+		ib += sb
+	}
+	return len(la) < len(lb)
+}
+
+func readNumber(s string, start int) (int64, int) {
+	end := start
+	for end < len(s) && s[end] >= '0' && s[end] <= '9' {
+		end++
+	}
+	n, err := strconv.ParseInt(s[start:end], 10, 64)
+	if err != nil {
+		return 0, end
+	}
+	return n, end
 }
 
 func (d *torrentDirArchive) PageCount() int {

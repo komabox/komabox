@@ -11,7 +11,8 @@ import androidx.preference.ListPreference
 import androidx.preference.PreferenceCategory
 import androidx.preference.PreferenceScreen
 import eu.kanade.tachiyomi.network.GET
-import eu.kanade.tachiyomi.network.awaitSuccess
+import eu.kanade.tachiyomi.network.HttpException
+import eu.kanade.tachiyomi.network.await
 import eu.kanade.tachiyomi.source.ConfigurableSource
 import eu.kanade.tachiyomi.source.model.Filter
 import eu.kanade.tachiyomi.source.model.FilterList
@@ -55,12 +56,23 @@ class Komabox : HttpSource(), ConfigurableSource {
     private fun normalizeBaseUrl(raw: String?): String? =
         raw?.trim()?.trimEnd('/')?.ifEmpty { null }
 
-    private suspend fun fetch(url: String, base: String): Response =
-        try {
-            client.newCall(GET(url, headers)).awaitSuccess()
+    private suspend fun fetch(url: String, base: String): Response {
+        val response = try {
+            client.newCall(GET(url, headers)).await()
         } catch (e: IOException) {
             throw IOException(unreachableServerMessage(base), e)
         }
+        if (response.code == 401) {
+            val body = response.use { it.body.string() }
+            throw IOException(authErrorMessage(body))
+        }
+        if (!response.isSuccessful) {
+            val code = response.code
+            response.close()
+            throw HttpException(code)
+        }
+        return response
+    }
 
     private val apiToken: String
         get() = preferences.getString(PREF_API_TOKEN, "")?.trim().orEmpty()
@@ -417,8 +429,26 @@ class Komabox : HttpSource(), ConfigurableSource {
         private const val DEFAULT_UNCACHED = "default"
         private const val MISSING_SERVER_URL_MESSAGE =
             "Komabox server URL is not set. Please configure in the extension settings."
+        private const val ACCESS_TOKEN_REQUIRED_MESSAGE =
+            "Komabox access token is not set. Please configure in the extension settings."
+        private const val INVALID_ACCESS_TOKEN_MESSAGE =
+            "Komabox access token is invalid. Please recheck the token in the extension settings."
+        private const val AUTH_CODE_ACCESS_TOKEN_REQUIRED = "access_token_required"
 
         private fun unreachableServerMessage(base: String): String =
             "Couldn't reach Komabox at $base. Check that the server is running and that the Server URL in the extension settings is correct."
+
+        private fun authErrorMessage(body: String): String {
+            val code = try {
+                JSONObject(body).optString("code")
+            } catch (_: Exception) {
+                ""
+            }
+            return if (code == AUTH_CODE_ACCESS_TOKEN_REQUIRED) {
+                ACCESS_TOKEN_REQUIRED_MESSAGE
+            } else {
+                INVALID_ACCESS_TOKEN_MESSAGE
+            }
+        }
     }
 }

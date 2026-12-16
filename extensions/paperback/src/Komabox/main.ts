@@ -22,6 +22,7 @@ import {
   SourceManga,
 } from "@paperback/types";
 import {
+  authErrorMessage,
   KomaboxSettingsForm,
   loadPrefs,
   requireServerUrl,
@@ -90,16 +91,21 @@ export class KomaboxExtension
     if (prefs.apiToken) {
       headers["Authorization"] = `Bearer ${prefs.apiToken}`;
     }
+    let responseStatus: number;
     let buffer: ArrayBuffer;
     try {
-      const [, responseBuffer] = await Application.scheduleRequest({
+      const [response, responseBuffer] = await Application.scheduleRequest({
         url: `${baseUrl}${path}`,
         method: "GET",
         headers,
       });
+      responseStatus = response.status;
       buffer = responseBuffer;
     } catch {
       throw new Error(unreachableServerMessage(baseUrl));
+    }
+    if (responseStatus === 401) {
+      throw new Error(authErrorMessage(Application.arrayBufferToUTF8String(buffer)));
     }
     return JSON.parse(Application.arrayBufferToUTF8String(buffer)) as T;
   }

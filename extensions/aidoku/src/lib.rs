@@ -15,7 +15,12 @@ use aidoku::{
 use serde::{de::DeserializeOwned, Deserialize};
 
 const DEFAULT_BASE_URL: &str = "";
-const MISSING_SERVER_URL_MESSAGE: &str = "Komabox server URL is not set. Please configure in the extension settings.";
+const MISSING_SERVER_URL_MESSAGE: &str =
+	"Komabox server URL is not set. Please configure in the extension settings.";
+const ACCESS_TOKEN_REQUIRED_MESSAGE: &str =
+	"Komabox access token is not set. Please configure in the extension settings.";
+const INVALID_ACCESS_TOKEN_MESSAGE: &str =
+	"Komabox access token is invalid. Please recheck the token in the extension settings.";
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -112,6 +117,12 @@ struct ApiPagesResponse {
 	pages: Vec<ApiPageInfo>,
 }
 
+#[derive(Deserialize)]
+struct ApiErrorBody {
+	#[serde(default)]
+	code: String,
+}
+
 struct Komabox;
 
 fn pref_string(key: &str, fallback: &str) -> String {
@@ -155,9 +166,33 @@ fn map_request_error<T>(base: &str, result: Result<T>) -> Result<T> {
 	})
 }
 
+fn auth_error(code: &str) -> AidokuError {
+	let message = if code == "access_token_required" {
+		ACCESS_TOKEN_REQUIRED_MESSAGE
+	} else {
+		INVALID_ACCESS_TOKEN_MESSAGE
+	};
+	AidokuError::message(message)
+}
+
+fn parse_json_response<T: DeserializeOwned>(
+	response: aidoku::imports::net::Response,
+	base: &str,
+) -> Result<T> {
+	if response.status_code() == 401 {
+		let code = response
+			.get_json_owned::<ApiErrorBody>()
+			.map(|body| body.code)
+			.unwrap_or_default();
+		return Err(auth_error(&code));
+	}
+	map_request_error(base, response.get_json_owned::<T>())
+}
+
 fn fetch_json<T: DeserializeOwned>(url: &str, base: &str) -> Result<T> {
 	let request = map_request_error(base, authorized_get(url))?;
-	map_request_error(base, request.json_owned())
+	let response = request.send().map_err(|_| network_error(base))?;
+	parse_json_response(response, base)
 }
 
 fn api_token() -> String {
@@ -525,14 +560,11 @@ impl Home for Komabox {
 		let mut parse_items =
 			|resp: Option<core::result::Result<aidoku::imports::net::Response, aidoku::imports::net::RequestError>>| -> Vec<ApiSeriesSummary> {
 				match resp {
-					Some(Ok(r)) => match r.get_json_owned::<ApiBrowseResponse>() {
+					Some(Ok(r)) => match parse_json_response::<ApiBrowseResponse>(r, &base) {
 						Ok(body) => body.items,
 						Err(err) => {
 							if first_err.is_none() {
-								first_err = Some(match err {
-									AidokuError::RequestError(_) => network_error(&base),
-									other => other,
-								});
+								first_err = Some(err);
 							}
 							Vec::new()
 						}

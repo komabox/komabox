@@ -24,6 +24,7 @@ import {
   TagSection,
 } from "@paperback/types";
 import {
+  authErrorMessage,
   createSettingsSection,
   DEFAULT_SERVER_URL,
   EXAMPLE_SERVER_URL,
@@ -152,6 +153,9 @@ export class Komabox
       response = await this.requestManager.schedule(request, 1);
     } catch {
       throw new Error(unreachableServerMessage(baseUrl));
+    }
+    if (response.status === 401) {
+      throw new Error(authErrorMessage(response.data ?? ""));
     }
     return JSON.parse(response.data ?? "{}") as T;
   }

@@ -12,9 +12,24 @@ export const DEFAULT_CATEGORY = "default";
 export const DEFAULT_UNCACHED_POLICY = "default";
 export const MISSING_SERVER_URL_MESSAGE =
   "Komabox server URL is not set. Please configure in the extension settings.";
+export const ACCESS_TOKEN_REQUIRED_MESSAGE =
+  "Komabox access token is not set. Please configure in the extension settings.";
+export const INVALID_ACCESS_TOKEN_MESSAGE =
+  "Komabox access token is invalid. Please recheck the token in the extension settings.";
 
 export function unreachableServerMessage(url: string): string {
   return `Couldn't reach Komabox at ${url}. Check that the server is running and that the Server URL in the extension settings is correct.`;
+}
+
+export function authErrorMessage(body: string): string {
+  try {
+    const parsed = JSON.parse(body) as { code?: string };
+    return parsed.code === "access_token_required"
+      ? ACCESS_TOKEN_REQUIRED_MESSAGE
+      : INVALID_ACCESS_TOKEN_MESSAGE;
+  } catch {
+    return INVALID_ACCESS_TOKEN_MESSAGE;
+  }
 }
 
 export function requireServerUrl(prefs: KomaboxPrefs): string {

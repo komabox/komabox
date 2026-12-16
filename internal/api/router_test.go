@@ -305,6 +305,51 @@ func TestAuthCheckEndpoints(t *testing.T) {
 	}
 }
 
+func TestAuthErrorCodes(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "auth-codes.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	cfg := config.Load()
+	cfg.APIToken = "client-token"
+	cfg.AdminKey = "admin-key"
+	router := NewRouter(cfg, st, catalog.NewService(st, nil, nil), nil)
+
+	check := func(name, method, path string, headers map[string]string, wantCode, wantError string) {
+		t.Helper()
+		req := httptest.NewRequest(method, path, nil)
+		for k, v := range headers {
+			req.Header.Set(k, v)
+		}
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("%s: expected 401, got %d body=%s", name, rec.Code, rec.Body.String())
+		}
+		var payload struct {
+			Code  string `json:"code"`
+			Error string `json:"error"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+			t.Fatalf("%s: decode body: %v (body=%s)", name, err, rec.Body.String())
+		}
+		if payload.Code != wantCode || payload.Error != wantError {
+			t.Fatalf("%s: expected error=%q code=%q, got error=%q code=%q", name, wantError, wantCode, payload.Error, payload.Code)
+		}
+	}
+
+	check("api missing token", http.MethodGet, "/api/v1/browse", nil, "access_token_required", "access token required")
+	check("api wrong bearer token", http.MethodGet, "/api/v1/browse", map[string]string{"Authorization": "Bearer wrong"}, "invalid_access_token", "invalid access token")
+	check("api wrong header token", http.MethodGet, "/api/v1/browse", map[string]string{"X-API-Token": "wrong"}, "invalid_access_token", "invalid access token")
+	check("api query token rejected as missing header", http.MethodGet, "/api/v1/browse?token=client-token", nil, "access_token_required", "access token required")
+	check("page missing token", http.MethodGet, "/api/v1/stream/sample/pages/0", nil, "access_token_required", "access token required")
+	check("page wrong header token", http.MethodGet, "/api/v1/stream/sample/pages/0", map[string]string{"Authorization": "Bearer wrong"}, "invalid_access_token", "invalid access token")
+	check("page wrong query token", http.MethodGet, "/api/v1/stream/sample/pages/0?token=wrong", nil, "invalid_access_token", "invalid access token")
+	check("page admin key rejected in query", http.MethodGet, "/api/v1/stream/sample/pages/0?token=admin-key", nil, "invalid_access_token", "invalid access token")
+}
+
 func TestStreamRoutesWithAdoptedStorage(t *testing.T) {
 	tmp := t.TempDir()
 	torrentDir := filepath.Join(tmp, "torrents")

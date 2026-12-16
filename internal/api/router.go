@@ -419,6 +419,19 @@ func requestDownscale(r *http.Request) bool {
 	return raw == "1" || raw == "true" || raw == "yes"
 }
 
+const (
+	authCodeAccessTokenRequired = "access_token_required"
+	authCodeInvalidAccessToken  = "invalid_access_token"
+)
+
+func writeAuthError(w http.ResponseWriter, provided string) {
+	if provided == "" {
+		writeJSONError(w, http.StatusUnauthorized, "access token required", authCodeAccessTokenRequired)
+		return
+	}
+	writeJSONError(w, http.StatusUnauthorized, "invalid access token", authCodeInvalidAccessToken)
+}
+
 func (s *Server) withAPIAuth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		cfg := s.getConfig()
@@ -431,7 +444,7 @@ func (s *Server) withAPIAuth(next http.HandlerFunc) http.HandlerFunc {
 			next(w, r)
 			return
 		}
-		writeError(w, http.StatusUnauthorized, "unauthorized")
+		writeAuthError(w, tok)
 	}
 }
 
@@ -450,11 +463,16 @@ func (s *Server) withPageStreamAuth(next http.HandlerFunc) http.HandlerFunc {
 			next(w, r)
 			return
 		}
-		if qTok := strings.TrimSpace(r.URL.Query().Get("token")); tokensMatch(qTok, cfg.APIToken) {
+		qTok := strings.TrimSpace(r.URL.Query().Get("token"))
+		if qTok != "" && tokensMatch(qTok, cfg.APIToken) {
 			next(w, r)
 			return
 		}
-		writeError(w, http.StatusUnauthorized, "unauthorized")
+		provided := tok
+		if provided == "" {
+			provided = qTok
+		}
+		writeAuthError(w, provided)
 	}
 }
 
@@ -521,10 +539,18 @@ func writeJSON(w http.ResponseWriter, status int, payload any) {
 }
 
 func writeError(w http.ResponseWriter, status int, msg string) {
+	writeJSONError(w, status, msg, "")
+}
+
+func writeJSONError(w http.ResponseWriter, status int, msg, code string) {
 	if lw, ok := w.(*loggingResponseWriter); ok {
 		lw.errMsg = msg
 	}
-	writeJSON(w, status, map[string]string{"error": msg})
+	payload := map[string]string{"error": msg}
+	if code != "" {
+		payload["code"] = code
+	}
+	writeJSON(w, status, payload)
 }
 
 type loggingResponseWriter struct {

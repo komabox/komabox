@@ -30,7 +30,8 @@
       --code-text: #1f2937;
       --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.04);
       --shadow-md: 0 8px 24px -6px rgba(0, 0, 0, 0.08);
-      --glow: rgba(20, 141, 93, 0.16);
+      --glow: rgba(20, 141, 93, 0.22);
+      --glow-accent: rgba(25, 166, 111, 0.20);
       --grid-dot: rgba(17, 24, 39, 0.06);
     }
 
@@ -53,7 +54,8 @@
         --code-text: #d1d5db;
         --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
         --shadow-md: 0 12px 32px -8px rgba(0, 0, 0, 0.55);
-        --glow: rgba(20, 141, 93, 0.24);
+        --glow: rgba(20, 141, 93, 0.32);
+        --glow-accent: rgba(52, 211, 153, 0.24);
         --grid-dot: rgba(255, 255, 255, 0.05);
       }
     }
@@ -84,12 +86,58 @@
       height: 520px;
       pointer-events: none;
       z-index: 0;
-      background-image:
-        radial-gradient(ellipse 65% 55% at 50% -5%, var(--glow), transparent 72%),
-        radial-gradient(var(--grid-dot) 1px, transparent 1px);
-      background-size: 100% 100%, 24px 24px;
+      overflow: hidden;
+      background-image: radial-gradient(var(--grid-dot) 1px, transparent 1px);
+      background-size: 24px 24px;
       mask-image: linear-gradient(to bottom, black 35%, transparent 100%);
       -webkit-mask-image: linear-gradient(to bottom, black 35%, transparent 100%);
+    }
+
+    .backdrop::before,
+    .backdrop::after {
+      content: "";
+      position: absolute;
+      inset: -15% -20% -10% -20%;
+      will-change: transform, opacity;
+    }
+
+    .backdrop::before {
+      background: radial-gradient(ellipse 65% 58% at 50% 0%, var(--glow) 0%, transparent 72%);
+      animation: backdrop-breathe 6.5s ease-in-out infinite;
+    }
+
+    .backdrop::after {
+      background: radial-gradient(ellipse 46% 48% at 55% 12%, var(--glow-accent) 0%, transparent 68%);
+      animation: backdrop-drift 9s ease-in-out infinite;
+    }
+
+    @keyframes backdrop-breathe {
+      0%, 100% {
+        transform: translate3d(-5%, -10px, 0) scale(0.9);
+        opacity: 0.4;
+      }
+      50% {
+        transform: translate3d(5%, 24px, 0) scale(1.22);
+        opacity: 1;
+      }
+    }
+
+    @keyframes backdrop-drift {
+      0%, 100% {
+        transform: translate3d(8%, 16px, 0) scale(0.92);
+        opacity: 0.3;
+      }
+      50% {
+        transform: translate3d(-10%, -12px, 0) scale(1.18);
+        opacity: 0.95;
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .backdrop::before,
+      .backdrop::after {
+        animation: none;
+      }
     }
 
     .container {

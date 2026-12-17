@@ -64,7 +64,9 @@ Then run:
 docker compose up -d
 ```
 
-If `KOMABOX_ADMIN_KEY` is set, open `http://localhost:4511` in your browser and enter your admin key. A first-time setup wizard will guide you through configuring the indexer, preferences, and debrid providers. From there you can read directly in the browser — no client app or extension is required — or install an extension below to read in Mihon, Aidoku, or Paperback.
+On first launch, open the admin dashboard at `http://localhost:4511/admin` to configure the indexer, preferences, and debrid providers. The first-time setup wizard will guide you through the process.
+
+You can start reading manga at `http://localhost:4511` in your browser after you have configured the indexer in admin dashboard or via the `.env` file.
 
 > [!NOTE]
 > The container runs as UID/GID `65532` by default. If you hit permission errors on `./data` or `./torrents`, either `chown` them to `65532:65532` or add `user: "<uid>:<gid>"` matching your host `id -u` / `id -g`.
@@ -88,13 +90,13 @@ chmod +x komabox-<os>-<arch>
 KOMABOX_ADMIN_KEY="$(openssl rand -hex 16)" ./komabox-<os>-<arch>
 ```
 
-Binaries read configuration from `KOMABOX_*` environment variables (See [.env.example](.env.example)). By default it listens on port `4511` and uses `./data`, `./torrents`, and `./repo` in the current working directory. Open `http://localhost:4511` to access the dashboard.
+Binaries read configuration from `KOMABOX_*` environment variables (See [.env.example](.env.example)). By default it listens on port `4511` and uses `./data`, `./torrents`, and `./repo` in the current working directory. Open `http://localhost:4511` for the browser reader, or `http://localhost:4511/admin` to access the dashboard.
 
 ## Web Reader
 
-From `http://localhost:4511`, you can read streamed releases directly in the browser after signing in to the web dashboard — no Mihon, Aidoku, Paperback, or extra install needed.
+From `http://localhost:4511`, you can read streamed releases directly in the browser — no Mihon, Aidoku, Paperback, or extra install needed. If `KOMABOX_ACCESS_TOKEN` is configured, the reader prompts for that access token; the admin dashboard at `/admin` is separate.
 
-The dashboard's **Reader** page is powered by [komabox-reader](https://github.com/komabox/reader), a standalone React manga reader library (MIT-licensed) that Komabox also maintains. It provides paged and long-strip layouts, RTL progression, gestures, keyboard shortcuts, and settings/progress persistence, and talks to this server through its Komabox adapter (`komabox-reader/komabox`) plus the streaming `/api/v1` endpoints.
+The browser reader (the public page at `/` and the dashboard's **Reader** page) is powered by [komabox-reader](https://github.com/komabox/reader), a standalone React manga reader library (MIT-licensed) that Komabox also maintains. It provides paged and long-strip layouts, RTL progression, gestures, keyboard shortcuts, and settings/progress persistence, and talks to this server through its Komabox adapter (`komabox-reader/komabox`) plus the streaming `/api/v1` endpoints.
 
 Optional page downscaling (WebP, 1080px wide pages and 2160px wide double spreads) can be enabled from the reader's top-right menu on the public web UI or the series actions menu in the admin dashboard; the same toggle is available in each client extension's settings. It is off by default.
 
@@ -181,11 +183,11 @@ For active UI development, keep the Go server running and start Vite in a second
 pnpm --dir web/frontend run dev
 ```
 
-Open the Vite URL (usually `http://localhost:5173`) for the live UI, or `http://localhost:4511` for the built dashboard served by Go.
+Open the Vite URL (usually `http://localhost:5173`) for the live UI, or `http://localhost:4511` for the built reader page served by Go (dashboard at `/admin`).
 
 Komabox creates `data/` and `torrents/` automatically. Then:
 
-1. If using the dashboard, open `http://localhost:4511` and enter your `KOMABOX_ADMIN_KEY`.
+1. If using the dashboard, open `http://localhost:4511/admin` and enter your `KOMABOX_ADMIN_KEY`; first-time setup redirects to the setup wizard.
 2. Configure Debrid providers under **Services**, and the Nyaa mirror, storage limit, and seeding/P2P settings under **Settings & Extensions** (or define any of them directly in `.env`).
 3. Add existing files to `torrents/` and use **Library → Rescan & Adopt** to register them, or start reading from Browse to download on demand.
 

@@ -2,10 +2,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { useCallback, useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import {
   ArrowLeft,
   ArrowRight,
+  BookOpen,
   Check,
   CheckCircle2,
   Cloud,
@@ -582,8 +583,8 @@ export function SetupPage() {
                         You&apos;re all set!
                       </h2>
                       <p className="mt-0.5 text-xs text-neutral-400">
-                        Your settings have been saved. Add Komabox to your favorite reader app
-                        below, or jump straight into the dashboard.
+                        Your settings have been saved. Start reading in the browser,
+                        add Komabox to your favorite reader app below, or jump straight into the admin dashboard.
                       </p>
                     </div>
                   </div>
@@ -691,14 +692,14 @@ export function SetupPage() {
                 )}
 
                 {step === 3 && (
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => navigate("/admin/settings", { replace: true })}
-                      className="rounded-lg border border-neutral-700 bg-neutral-800 px-3.5 py-2 text-xs font-medium text-neutral-200 hover:bg-neutral-700"
+                  <div className="flex flex-wrap items-center justify-end gap-2">
+                    <Link
+                      to="/"
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-700 bg-neutral-800 px-3.5 py-2 text-xs font-medium text-neutral-200 hover:bg-neutral-700"
                     >
-                      Open Settings
-                    </button>
+                      <BookOpen className="h-3.5 w-3.5" />
+                      Start Reading
+                    </Link>
                     <button
                       type="button"
                       onClick={() => navigate("/admin", { replace: true })}

@@ -228,6 +228,7 @@ export interface ReleaseItem {
 export interface ReleasesResponse {
   seriesId: string;
   releases: ReleaseItem[];
+  hasMoreForShowAll?: boolean;
 }
 
 export interface PageInfo {

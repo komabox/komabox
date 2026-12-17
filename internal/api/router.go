@@ -305,8 +305,12 @@ func (s *Server) handleGetReleases(w http.ResponseWriter, r *http.Request) {
 	viewMode := strings.ToLower(strings.TrimSpace(q.Get("view")))
 	isWebView := viewMode == "web"
 	isAllView := viewMode == "all"
+	releasePolicy := policy
+	if isWebView || isAllView {
+		releasePolicy = config.UncachedPolicyP2P
+	}
 	releases, err := s.catalog.GetReleases(r.Context(), seriesID, catalog.ReleasesOptions{
-		UncachedPolicy: policy,
+		UncachedPolicy: releasePolicy,
 		Category:       cat,
 		DiscoverSort:   q.Get("discover"),
 		BypassCache:    s.requestCacheBypass(r),
@@ -319,10 +323,42 @@ func (s *Server) handleGetReleases(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, sanitizeClientError(err, "release lookup failed"))
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
+	response := map[string]any{
 		"seriesId": seriesID,
 		"releases": releases,
-	})
+	}
+	if strings.TrimSpace(q.Get("checkShowAll")) == "1" {
+		hasMoreForShowAll := true
+		baseOpts := catalog.ReleasesOptions{
+			Category:     cat,
+			DiscoverSort: q.Get("discover"),
+			BypassCache:  s.requestCacheBypass(r),
+		}
+		if isWebView || isAllView {
+			filteredOpts := baseOpts
+			filteredOpts.UncachedPolicy = policy
+			filteredOpts.HideUncached = cfg.HideUncachedTorrents
+			filteredOpts.DedupReleases = cfg.DedupReleases
+			filteredOpts.HideChapters = cfg.HideChapters
+			filtered, compareErr := s.catalog.GetReleases(r.Context(), seriesID, filteredOpts)
+			if compareErr != nil {
+				httpLogger.WarnContext(r.Context(), "compare filtered releases failed", "seriesId", seriesID, "err", compareErr)
+			} else {
+				hasMoreForShowAll = len(releases) > len(filtered)
+			}
+		} else {
+			allOpts := baseOpts
+			allOpts.UncachedPolicy = config.UncachedPolicyP2P
+			all, compareErr := s.catalog.GetReleases(r.Context(), seriesID, allOpts)
+			if compareErr != nil {
+				httpLogger.WarnContext(r.Context(), "compare all releases failed", "seriesId", seriesID, "err", compareErr)
+			} else {
+				hasMoreForShowAll = len(all) > len(releases)
+			}
+		}
+		response["hasMoreForShowAll"] = hasMoreForShowAll
+	}
+	writeJSON(w, http.StatusOK, response)
 }
 
 func (s *Server) handleResolveReleaseSeries(w http.ResponseWriter, r *http.Request) {

@@ -10,13 +10,13 @@ import { DEFAULT_PAGE_CACHE_TTL_MS } from "./api";
 import { clientApi } from "./transport";
 import { reportUnauthorizedResponse } from "./session";
 import { formatReaderTitle, useDocumentTitle } from "./documentTitle";
-import { fmtReleaseChapterLabel } from "./format";
+import { availabilityBadgeTone, fmtAvailability, fmtReleaseChapterLabel } from "./format";
 import {
   buildAdminReadPath,
   buildReaderNavState,
   buildReadPath,
   buildSeriesPath,
-  orderReleases,
+  findReleaseNeighbors,
   parseReaderRouteParams,
   type ReaderNavState,
 } from "./readerHost";
@@ -43,6 +43,7 @@ interface ReaderExperienceOptions {
   navState?: ReaderNavState | null;
   resumeFromProgress?: boolean;
   accessTokenOnly?: boolean;
+  trackShowAllAvailability?: boolean;
 }
 
 interface ReaderExperienceResult {
@@ -53,6 +54,7 @@ interface ReaderExperienceResult {
   source: ReaderSource;
   initialPage: number;
   recordPage: (page: number) => void;
+  showAllAvailable: boolean;
 }
 
 function isModifiedNavigationClick(event: ReaderHostActionEvent): boolean {
@@ -81,6 +83,11 @@ function ChapterRow({ release }: { release: ReleaseItem }) {
     <span className="flex min-w-0 items-center justify-between gap-2">
       <span className="truncate">{fmtReleaseChapterLabel(release)}</span>
       <span className="flex shrink-0 items-center gap-1">
+        <span
+          className={`rounded-full border px-1.5 py-0.5 text-[10px] font-medium ${availabilityBadgeTone(release.availability)}`}
+        >
+          {fmtAvailability(release.availability)}
+        </span>
         {release.group && (
           <span className="rounded-full bg-neutral-800 px-1.5 py-0.5 text-[10px] text-neutral-300">
             {release.group}
@@ -91,19 +98,11 @@ function ChapterRow({ release }: { release: ReleaseItem }) {
   );
 }
 
-function releaseToRef(release: ReleaseItem): ChapterRef {
-  // The panel sorts by `number`. The Files list is often volume-only
-  // (chapterNumber = -1), so fall back to the volume number; without it every
-  // row is unnumbered and the newest/oldest toggle cannot reorder anything.
-  const sortNumber =
-    release.chapterNumber >= 0
-      ? release.chapterNumber
-      : release.volumeNumber > 0
-        ? release.volumeNumber
-        : undefined;
+function releaseToRef(release: ReleaseItem, order?: number): ChapterRef {
   return {
     id: release.releaseToken,
-    ...(sortNumber !== undefined ? { number: sortNumber } : {}),
+    ...(release.chapterNumber >= 0 ? { number: release.chapterNumber } : {}),
+    ...(order !== undefined ? { order } : {}),
     name: fmtReleaseChapterLabel(release),
     content: <ChapterRow release={release} />,
   };
@@ -121,6 +120,7 @@ function useReaderExperience(opts: ReaderExperienceOptions): ReaderExperienceRes
     navState,
     resumeFromProgress = false,
     accessTokenOnly = false,
+    trackShowAllAvailability = false,
   } = opts;
 
   const navLabel = navState?.chapterLabel?.trim() || "";
@@ -129,6 +129,7 @@ function useReaderExperience(opts: ReaderExperienceOptions): ReaderExperienceRes
   const [downscale] = useWebReaderDownscale();
   const [resolvedSeriesId, setResolvedSeriesId] = useState(seriesParam);
   const [chapterLabel, setChapterLabel] = useState(navLabel);
+  const [showAllAvailable, setShowAllAvailable] = useState(false);
   const [labelReady, setLabelReady] = useState(Boolean(navLabel));
   const [seriesTitle, setSeriesTitle] = useState(navTitle);
   const [coverUrl, setCoverUrl] = useState("");
@@ -194,12 +195,24 @@ function useReaderExperience(opts: ReaderExperienceOptions): ReaderExperienceRes
           view: all ? "all" : "",
           uncached,
           category,
+          checkShowAll: trackShowAllAvailability,
         },
         { cacheTtlMs: DEFAULT_PAGE_CACHE_TTL_MS, accessTokenOnly },
       );
+      if (res.hasMoreForShowAll !== undefined) {
+        setShowAllAvailable(res.hasMoreForShowAll);
+      }
       return res.releases ?? [];
     },
-    [ensureSeriesId, uncached, category, viewAll, apiToken, accessTokenOnly],
+    [
+      ensureSeriesId,
+      uncached,
+      category,
+      viewAll,
+      apiToken,
+      accessTokenOnly,
+      trackShowAllAvailability,
+    ],
   );
 
   useEffect(() => {
@@ -279,20 +292,15 @@ function useReaderExperience(opts: ReaderExperienceOptions): ReaderExperienceRes
   // prev/next neighbours, and the chapter panel's refs and rich rows.
   const source = useMemo<ReaderSource>(() => {
     const decorate = (chapter: ReaderChapter, releases: ReleaseItem[]): ReaderChapter => {
-      const ordered = orderReleases(releases);
-      const position = ordered.findIndex((release) => release.releaseToken === chapter.id);
-      const release = position >= 0 ? ordered[position] : undefined;
+      const { release, prev, next } = findReleaseNeighbors(releases, chapter.id, {
+        dedupe: viewAll,
+      });
       const label = release ? fmtReleaseChapterLabel(release) : chapterLabelRef.current.trim();
-      const prev = position > 0 ? releaseToRef(ordered[position - 1]) : null;
-      const next =
-        position >= 0 && position < ordered.length - 1
-          ? releaseToRef(ordered[position + 1])
-          : null;
       return {
         ...chapter,
         ...(label ? { name: label } : {}),
-        prev,
-        next,
+        prev: prev ? releaseToRef(prev) : null,
+        next: next ? releaseToRef(next) : null,
       };
     };
 
@@ -321,10 +329,12 @@ function useReaderExperience(opts: ReaderExperienceOptions): ReaderExperienceRes
         : {}),
       loadChapterList: async () => {
         const releases = await loadReleases().catch(() => []);
-        return releases.map(releaseToRef);
+        return releases.map((release, index) =>
+          releaseToRef(release, releases.length - index),
+        );
       },
     };
-  }, [baseSource, loadReleases, downscale]);
+  }, [baseSource, loadReleases, downscale, viewAll]);
 
   const resolvedInitialPage = useMemo(() => {
     if (pageParam !== null) {
@@ -432,6 +442,7 @@ function useReaderExperience(opts: ReaderExperienceOptions): ReaderExperienceRes
     source,
     initialPage: resolvedInitialPage,
     recordPage,
+    showAllAvailable,
   };
 }
 
@@ -442,6 +453,7 @@ export interface ReaderHostChrome {
   chapterLabel: string;
   labelReady: boolean;
   viewAll: boolean;
+  showAllAvailable: boolean;
   uncached: string;
   toggleViewAll: () => void;
   goBack: () => void;
@@ -485,9 +497,18 @@ export function ReaderHost({
     navState,
     resumeFromProgress,
     accessTokenOnly,
+    trackShowAllAvailability: mode === "admin",
   });
-  const { seriesId, seriesTitle, chapterLabel, labelReady, source, initialPage, recordPage } =
-    experience;
+  const {
+    seriesId,
+    seriesTitle,
+    chapterLabel,
+    labelReady,
+    source,
+    initialPage,
+    recordPage,
+    showAllAvailable,
+  } = experience;
   useDocumentTitle(
     formatReaderTitle(seriesTitle, chapterLabel),
     mode === "admin" ? "Komabox Admin" : "Komabox",
@@ -594,6 +615,7 @@ export function ReaderHost({
     chapterLabel,
     labelReady,
     viewAll,
+    showAllAvailable,
     uncached,
     toggleViewAll,
     goBack,

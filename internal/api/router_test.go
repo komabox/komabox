@@ -959,6 +959,22 @@ func TestReleaseFilterSettingsClientVsWebUI(t *testing.T) {
 		return hashes
 	}
 
+	getReleaseShowAllFlag := func(url string) bool {
+		t.Helper()
+		r := httptest.NewRecorder()
+		router.ServeHTTP(r, httptest.NewRequest(http.MethodGet, url, nil))
+		if r.Code != http.StatusOK {
+			t.Fatalf("expected 200 on %s, got %d body=%s", url, r.Code, r.Body.String())
+		}
+		var out struct {
+			HasMoreForShowAll bool `json:"hasMoreForShowAll"`
+		}
+		if err := json.Unmarshal(r.Body.Bytes(), &out); err != nil {
+			t.Fatalf("unmarshal %s: %v", url, err)
+		}
+		return out.HasMoreForShowAll
+	}
+
 	// 2. Client app request on matched series (default settings): hides 0-seed uncached Vol. 2 and Ch. 10; keeps highest-seeded Vol. 1 (100 seeds).
 	clientHashes := getReleaseHashes("/api/v1/manga/al:500/releases")
 	if len(clientHashes) != 1 || clientHashes[0] != hVol1HighSeeded {
@@ -983,6 +999,12 @@ func TestReleaseFilterSettingsClientVsWebUI(t *testing.T) {
 	if len(allViewHashes) != 4 {
 		t.Fatalf("expected all 4 releases for ?view=all with defaults, got %+v", allViewHashes)
 	}
+	if !getReleaseShowAllFlag("/api/v1/manga/al:500/releases?checkShowAll=1") {
+		t.Fatal("expected checkShowAll default view to report more show-all releases with filters enabled")
+	}
+	if !getReleaseShowAllFlag("/api/v1/manga/al:500/releases?view=all&checkShowAll=1") {
+		t.Fatal("expected view=all checkShowAll to report extra filtered-out releases")
+	}
 
 	// 4. Disable all three settings via PUT /admin/api/settings and verify hot-reload.
 	putReq := httptest.NewRequest(http.MethodPut, "/admin/api/settings", bytes.NewBufferString(`{"hideUncachedTorrents":false,"dedupReleases":false,"hideChapters":false}`))
@@ -995,6 +1017,29 @@ func TestReleaseFilterSettingsClientVsWebUI(t *testing.T) {
 	clientAllHashes := getReleaseHashes("/api/v1/manga/al:500/releases")
 	if len(clientAllHashes) != 4 {
 		t.Fatalf("expected all 4 releases for client after disabling filters, got %+v", clientAllHashes)
+	}
+	if getReleaseShowAllFlag("/api/v1/manga/al:500/releases?checkShowAll=1") {
+		t.Fatal("expected checkShowAll default view to report no extra show-all releases when filters are disabled")
+	}
+
+	// 5. Runtime hide policy hides uncached releases in the default view, but full views bypass it.
+	putReq = httptest.NewRequest(http.MethodPut, "/admin/api/settings", bytes.NewBufferString(`{"defaultUncachedPolicy":"hide"}`))
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, putReq)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 setting hide policy, got %d body=%s", rec.Code, rec.Body.String())
+	}
+	if hiddenClient := getReleaseHashes("/api/v1/manga/al:500/releases"); len(hiddenClient) != 0 {
+		t.Fatalf("expected hide policy to hide uncached releases in default view, got %+v", hiddenClient)
+	}
+	if allHidden := getReleaseHashes("/api/v1/manga/al:500/releases?view=all"); len(allHidden) != 4 {
+		t.Fatalf("expected view=all to bypass hide policy, got %+v", allHidden)
+	}
+	if webHidden := getReleaseHashes("/api/v1/manga/al:500/releases?view=web"); len(webHidden) != 4 {
+		t.Fatalf("expected view=web to bypass hide policy, got %+v", webHidden)
+	}
+	if !getReleaseShowAllFlag("/api/v1/manga/al:500/releases?view=all&checkShowAll=1") {
+		t.Fatal("expected view=all checkShowAll to report extra filtered-out releases")
 	}
 }
 

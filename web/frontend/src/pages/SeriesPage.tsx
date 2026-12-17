@@ -58,6 +58,7 @@ export function SeriesPage() {
   const {
     detail,
     releases,
+    showAllAvailable,
     loadingDetail,
     loadingReleases,
     discovering,
@@ -380,7 +381,7 @@ export function SeriesPage() {
                 Files
               </button>
             </div>
-            {viewMode === "files" && (
+            {viewMode === "files" && showAllAvailable && (
               <button
                 type="button"
                 onClick={() => setShowAllFiles(!showAllFiles)}

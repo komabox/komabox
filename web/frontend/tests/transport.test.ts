@@ -34,6 +34,10 @@ test("transport path builders encode params consistently", () => {
     buildSeriesReleasesEndpoint("al:777", { view: "all", uncached: "p2p" }),
     "/api/v1/manga/al%3A777/releases?view=all&uncached=p2p",
   );
+  assert.equal(
+    buildSeriesReleasesEndpoint("al:777", { checkShowAll: true }),
+    "/api/v1/manga/al%3A777/releases?checkShowAll=1",
+  );
 });
 
 test("typed transport mutations use scoped cache invalidation", async () => {

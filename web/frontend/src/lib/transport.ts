@@ -94,6 +94,7 @@ export function buildSeriesReleasesEndpoint(
     uncached?: string;
     category?: string;
     discover?: string;
+    checkShowAll?: boolean;
   } = {},
 ): string {
   const qs = new URLSearchParams();
@@ -101,6 +102,7 @@ export function buildSeriesReleasesEndpoint(
   if (options.uncached) qs.set("uncached", options.uncached);
   if (options.category) qs.set("category", options.category);
   if (options.discover) qs.set("discover", options.discover);
+  if (options.checkShowAll) qs.set("checkShowAll", "1");
   const query = qs.toString();
   return `/api/v1/manga/${enc(seriesId)}/releases${query ? `?${query}` : ""}`;
 }
@@ -222,6 +224,7 @@ export const clientApi = {
       uncached?: string;
       category?: string;
       discover?: string;
+      checkShowAll?: boolean;
     } = {},
     options: TransportOptions = {},
   ) {

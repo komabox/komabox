@@ -436,11 +436,10 @@ func prefersReleaseCandidate(candidate, current ReleaseItem) bool {
 	return candidate.PublishedAt > current.PublishedAt
 }
 
-// sortReleases orders releases by chapter (newest first), then volume, availability, seeders,
-// and publish date. Because each chapter usually ships as its own torrent, chapter must be the
-// primary key; ranking availability or seeders first scrambles the chapter list. Volume-only and
-// untagged releases carry ChapterNumber = -1 and therefore land after numbered chapters, newest
-// volume first.
+// sortReleases orders releases by canonical availability/reading metadata:
+// available releases first, uncached last; within each bucket chapter desc,
+// volume desc, newest published release desc, then availability rank, seeders,
+// and same-torrent fileIndex; remaining ties preserve expansion order.
 func sortReleases(items []ReleaseItem) {
 	sort.SliceStable(items, func(i, j int) bool {
 		a, b := items[i], items[j]
@@ -453,22 +452,30 @@ func sortReleases(items []ReleaseItem) {
 				return la < lb
 			}
 		}
+		aUncached := a.Availability == AvailUncached
+		bUncached := b.Availability == AvailUncached
+		if aUncached != bUncached {
+			return !aUncached
+		}
 		if a.ChapterNumber != b.ChapterNumber {
 			return a.ChapterNumber > b.ChapterNumber
 		}
 		if a.VolumeNumber != b.VolumeNumber {
 			return a.VolumeNumber > b.VolumeNumber
 		}
+		if a.PublishedAt != b.PublishedAt {
+			return a.PublishedAt > b.PublishedAt
+		}
 		if ra, rb := availabilityRank(a.Availability), availabilityRank(b.Availability); ra != rb {
 			return ra < rb
-		}
-		if a.InfoHash == b.InfoHash {
-			return a.FileIndex < b.FileIndex
 		}
 		if a.Seeders != b.Seeders {
 			return a.Seeders > b.Seeders
 		}
-		return a.PublishedAt > b.PublishedAt
+		if a.InfoHash == b.InfoHash && a.FileIndex != b.FileIndex {
+			return a.FileIndex < b.FileIndex
+		}
+		return false
 	})
 }
 

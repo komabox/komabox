@@ -89,18 +89,71 @@ export function parseReaderRouteParams(searchParams: URLSearchParams): ReaderRou
   };
 }
 
-/** Ascending reading order; volume-only releases follow numbered chapters. */
-function chapterSortKey(release: ReleaseItem): number {
-  if (release.chapterNumber >= 0) return release.chapterNumber;
-  if (release.volumeNumber > 0) return release.volumeNumber;
-  return Number.POSITIVE_INFINITY;
+export interface ReleaseNeighbors {
+  release: ReleaseItem | null;
+  prev: ReleaseItem | null;
+  next: ReleaseItem | null;
 }
 
-export function orderReleases(releases: readonly ReleaseItem[]): ReleaseItem[] {
-  return [...releases].sort((a, b) => {
-    const left = chapterSortKey(a);
-    const right = chapterSortKey(b);
-    if (left !== right) return left - right;
-    return a.publishedAt - b.publishedAt;
-  });
+function releaseGroupKey(release: ReleaseItem): string {
+  if (release.chapterNumber >= 0) return `chapter:${release.chapterNumber}`;
+  if (release.volumeNumber >= 0) return `volume:${release.volumeNumber}`;
+  return `release:${release.releaseToken}`;
+}
+
+function selectFromGroup(
+  group: readonly ReleaseItem[] | undefined,
+  current: ReleaseItem,
+): ReleaseItem | null {
+  if (!group) return null;
+  const infoHash = current.infoHash.trim().toLowerCase();
+  if (infoHash) {
+    const sameTorrent = group.find(
+      (release) => release.infoHash.trim().toLowerCase() === infoHash,
+    );
+    if (sameTorrent) return sameTorrent;
+  }
+  return group[0];
+}
+
+/**
+ * Find prev/next for a reader chapter over the server's canonical newest-first
+ * order. Reading progression walks the list in reverse: `next` is earlier in
+ * the list, `prev` is later. With `dedupe`, duplicate chapter/volume groups are
+ * skipped and the same-torrent sibling is preferred in the target group.
+ */
+export function findReleaseNeighbors(
+  ordered: readonly ReleaseItem[],
+  currentToken: string,
+  options: { dedupe?: boolean } = {},
+): ReleaseNeighbors {
+  const index = ordered.findIndex((release) => release.releaseToken === currentToken);
+  if (index < 0) return { release: null, prev: null, next: null };
+  const release = ordered[index];
+
+  if (!options.dedupe) {
+    return {
+      release,
+      prev: ordered[index + 1] ?? null,
+      next: ordered[index - 1] ?? null,
+    };
+  }
+
+  const groups = new Map<string, ReleaseItem[]>();
+  for (const item of ordered) {
+    const key = releaseGroupKey(item);
+    const group = groups.get(key);
+    if (group) group.push(item);
+    else groups.set(key, [item]);
+  }
+  const orderedGroups = [...groups.values()];
+  const groupIndex = orderedGroups.findIndex((group) =>
+    group.some((item) => item.releaseToken === currentToken),
+  );
+
+  return {
+    release,
+    prev: selectFromGroup(orderedGroups[groupIndex + 1], release),
+    next: selectFromGroup(orderedGroups[groupIndex - 1], release),
+  };
 }

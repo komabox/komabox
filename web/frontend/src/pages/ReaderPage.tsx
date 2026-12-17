@@ -42,24 +42,26 @@ export function ReaderPage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              onClick={chrome.toggleViewAll}
-              aria-pressed={chrome.viewAll}
-              title={
-                chrome.viewAll
-                  ? "Showing all files in Files. Click to match the Files list."
-                  : "Show all files in Files, including chapters and duplicates."
-              }
-              className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-xs ${
-                chrome.viewAll
-                  ? "border-brand-500/50 bg-brand-500/20 text-brand-200 hover:bg-brand-500/30"
-                  : "border-neutral-700 bg-neutral-800 text-neutral-200 hover:border-neutral-500"
-              }`}
-            >
-              <Files className="h-3 w-3" />
-              {chrome.viewAll ? "All files shown in Files" : "Show all files in Files"}
-            </button>
+            {chrome.showAllAvailable && (
+              <button
+                type="button"
+                onClick={chrome.toggleViewAll}
+                aria-pressed={chrome.viewAll}
+                title={
+                  chrome.viewAll
+                    ? "Showing all files in Files. Click to match the Files list."
+                    : "Show all files in Files, including chapters and duplicates."
+                }
+                className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-xs ${
+                  chrome.viewAll
+                    ? "border-brand-500/50 bg-brand-500/20 text-brand-200 hover:bg-brand-500/30"
+                    : "border-neutral-700 bg-neutral-800 text-neutral-200 hover:border-neutral-500"
+                }`}
+              >
+                <Files className="h-3 w-3" />
+                {chrome.viewAll ? "All files shown in Files" : "Show all files in Files"}
+              </button>
+            )}
             <Link
               to={`/admin/explorer?${new URLSearchParams({
                 endpoint: "pages",

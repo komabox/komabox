@@ -33,6 +33,7 @@ export interface UseSeriesDataOptions {
 export interface SeriesDataState {
   detail: SeriesDetail | null;
   releases: ReleaseItem[];
+  showAllAvailable: boolean;
   loadingDetail: boolean;
   loadingReleases: boolean;
   discovering: boolean;
@@ -72,11 +73,18 @@ export function useSeriesData(options: UseSeriesDataOptions): SeriesDataState {
 
   const detailEndpoint = useMemo(() => buildSeriesDetailEndpoint(seriesId), [seriesId]);
   const releasesEndpoint = useMemo(
-    () => buildSeriesReleasesEndpoint(seriesId, { view, uncached, category }),
+    () =>
+      buildSeriesReleasesEndpoint(seriesId, {
+        view,
+        uncached,
+        category,
+        checkShowAll: true,
+      }),
     [seriesId, view, uncached, category],
   );
   const [detail, setDetail] = useState<SeriesDetail | null>(null);
   const [releases, setReleases] = useState<ReleaseItem[]>([]);
+  const [showAllAvailable, setShowAllAvailable] = useState(false);
   const [loadingDetail, setLoadingDetail] = useState(enabled);
   const [loadingReleases, setLoadingReleases] = useState(enabled);
   const [discovering, setDiscovering] = useState(false);
@@ -159,6 +167,9 @@ export function useSeriesData(options: UseSeriesDataOptions): SeriesDataState {
           : undefined;
       if (cached) {
         setReleases(cached.releases || []);
+        if (cached.hasMoreForShowAll !== undefined) {
+          setShowAllAvailable(cached.hasMoreForShowAll);
+        }
         setLoadingReleases(false);
       } else if (!silent) {
         setLoadingReleases(true);
@@ -174,6 +185,7 @@ export function useSeriesData(options: UseSeriesDataOptions): SeriesDataState {
             uncached,
             category,
             discover: discoverSort,
+            checkShowAll: true,
           },
           {
             accessTokenOnly,
@@ -184,6 +196,9 @@ export function useSeriesData(options: UseSeriesDataOptions): SeriesDataState {
         if (!isCurrent()) return;
         const nextReleases = res.releases || [];
         setReleases(nextReleases);
+        if (res.hasMoreForShowAll !== undefined) {
+          setShowAllAvailable(res.hasMoreForShowAll);
+        }
         setReleasesError(null);
         if (discoverSort) {
           onDiscoverCompleteRef.current?.(discoverSort, nextReleases.length);
@@ -248,6 +263,7 @@ export function useSeriesData(options: UseSeriesDataOptions): SeriesDataState {
   return {
     detail,
     releases,
+    showAllAvailable,
     loadingDetail,
     loadingReleases,
     discovering,

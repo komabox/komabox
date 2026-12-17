@@ -5,7 +5,7 @@ import {
   buildReaderNavState,
   buildReadPath,
   buildSeriesPath,
-  orderReleases,
+  findReleaseNeighbors,
   parseReaderRouteParams,
 } from "../src/lib/readerHost.ts";
 import type { ReleaseItem } from "../src/types/api.ts";
@@ -109,17 +109,69 @@ test("parseReaderRouteParams parses route state with safe page fallback", () => 
   assert.equal(parseReaderRouteParams(new URLSearchParams("page=-2")).pageParam, 0);
 });
 
-test("orderReleases sorts numbered chapters, volume fallbacks, and unnumbered last", () => {
-  const ordered = orderReleases([
-    release({ releaseToken: "unnumbered", publishedAt: 1 }),
-    release({ releaseToken: "vol-2", volumeNumber: 2, publishedAt: 1 }),
-    release({ releaseToken: "ch-10", chapterNumber: 10, publishedAt: 5 }),
-    release({ releaseToken: "ch-2-old", chapterNumber: 2, publishedAt: 3 }),
-    release({ releaseToken: "ch-2-new", chapterNumber: 2, publishedAt: 8 }),
-    release({ releaseToken: "vol-1", volumeNumber: 1, publishedAt: 2 }),
-  ]);
-  assert.deepEqual(
-    ordered.map((r) => r.releaseToken),
-    ["vol-1", "vol-2", "ch-2-old", "ch-2-new", "ch-10", "unnumbered"],
-  );
+test("findReleaseNeighbors walks forward in reading order over newest-first server order", () => {
+  const ordered = [
+    release({ releaseToken: "ch10", chapterNumber: 10, publishedAt: 400 }),
+    release({ releaseToken: "ch9", chapterNumber: 9, publishedAt: 300 }),
+    release({ releaseToken: "ch8", chapterNumber: 8, publishedAt: 200 }),
+  ];
+  const mid = findReleaseNeighbors(ordered, "ch9");
+  assert.equal(mid.release?.releaseToken, "ch9");
+  assert.equal(mid.next?.releaseToken, "ch10");
+  assert.equal(mid.prev?.releaseToken, "ch8");
+  assert.equal(findReleaseNeighbors(ordered, "ch10").next, null);
+  assert.equal(findReleaseNeighbors(ordered, "ch8").prev, null);
+  assert.deepEqual(findReleaseNeighbors(ordered, "missing"), {
+    release: null,
+    prev: null,
+    next: null,
+  });
+});
+
+test("dedupe skips duplicate chapter groups and prefers same torrent", () => {
+  const ordered = [
+    release({ releaseToken: "ch10-g1", infoHash: "aaaa", chapterNumber: 10 }),
+    release({ releaseToken: "ch10-g2", infoHash: "bbbb", chapterNumber: 10 }),
+    release({ releaseToken: "ch9-g1", infoHash: "aaaa", chapterNumber: 9 }),
+    release({ releaseToken: "ch9-g2", infoHash: "bbbb", chapterNumber: 9 }),
+    release({ releaseToken: "vol5-g1", infoHash: "aaaa", volumeNumber: 5 }),
+    release({ releaseToken: "vol1-g1", infoHash: "aaaa", volumeNumber: 1 }),
+  ];
+  const fromCh10G2 = findReleaseNeighbors(ordered, "ch10-g2", { dedupe: true });
+  assert.equal(fromCh10G2.next, null);
+  assert.equal(fromCh10G2.prev?.releaseToken, "ch9-g2");
+
+  const fromCh9G2 = findReleaseNeighbors(ordered, "ch9-g2", { dedupe: true });
+  assert.equal(fromCh9G2.next?.releaseToken, "ch10-g2");
+  assert.equal(fromCh9G2.prev?.releaseToken, "vol5-g1");
+
+  const fromCh10G1 = findReleaseNeighbors(ordered, "ch10-g1", { dedupe: true });
+  assert.equal(fromCh10G1.prev?.releaseToken, "ch9-g1");
+});
+
+test("dedupe keeps volume/chapter numbers and unnumbered releases distinct", () => {
+  const ordered = [
+    release({ releaseToken: "ch1", chapterNumber: 1 }),
+    release({ releaseToken: "vol1", volumeNumber: 1 }),
+    release({ releaseToken: "extra-a", volumeNumber: -1, chapterNumber: -1 }),
+    release({ releaseToken: "extra-b", volumeNumber: -1, chapterNumber: -1 }),
+  ];
+  const fromVol1 = findReleaseNeighbors(ordered, "vol1", { dedupe: true });
+  assert.equal(fromVol1.next?.releaseToken, "ch1");
+  assert.equal(fromVol1.prev?.releaseToken, "extra-a");
+  const fromExtraA = findReleaseNeighbors(ordered, "extra-a", { dedupe: true });
+  assert.equal(fromExtraA.prev?.releaseToken, "extra-b");
+});
+
+test("without dedupe adjacent duplicates remain navigable", () => {
+  const ordered = [
+    release({ releaseToken: "ch10-g1", infoHash: "aaaa", chapterNumber: 10 }),
+    release({ releaseToken: "ch10-g2", infoHash: "bbbb", chapterNumber: 10 }),
+    release({ releaseToken: "ch9-g1", infoHash: "aaaa", chapterNumber: 9 }),
+  ];
+  const fromCh10G1 = findReleaseNeighbors(ordered, "ch10-g1");
+  assert.equal(fromCh10G1.prev?.releaseToken, "ch10-g2");
+  const fromCh10G2 = findReleaseNeighbors(ordered, "ch10-g2");
+  assert.equal(fromCh10G2.next?.releaseToken, "ch10-g1");
+  assert.equal(fromCh10G2.prev?.releaseToken, "ch9-g1");
 });

@@ -52,7 +52,8 @@ export const SETTINGS_COPY = {
   },
   streamingSection: {
     title: "Streaming & Client Filtering",
-    description: "Uncached fallback behavior and release visibility for client extensions",
+    description:
+      "Uncached fallback behavior and release visibility for client apps and the web reader default view; the reader's Show all files view bypasses these filters.",
   },
   defaultUncachedPolicy: {
     label: "Default Uncached Policy",
@@ -60,17 +61,17 @@ export const SETTINGS_COPY = {
   hideUncachedTorrents: {
     label: "Hide Uncached Torrents",
     description:
-      "Only hides uncached torrents with 0 seeds in client apps.",
+      "Only hides uncached torrents with 0 seeds in client apps and the web reader default view.",
   },
   dedupReleases: {
     label: "Deduplicate Releases",
     description:
-      "When multiple torrents contain the same volume or chapter, only show the best one (such as non-compilation, local, or most seeds).",
+      "When multiple torrents contain the same volume or chapter, only show the best one (such as non-compilation, local, or most seeds) in client apps and the web reader default view.",
   },
   hideChapters: {
     label: "Hide Chapters",
     description:
-      "Hides individual chapter releases in client apps when volume releases are available.",
+      "Hides individual chapter releases in client apps and the web reader default view when volume releases are available.",
   },
   debridCacheCheckGroup: {
     title: "Debrid Providers",

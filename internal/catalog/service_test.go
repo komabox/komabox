@@ -274,29 +274,31 @@ func TestBrowseGroupingAndLazyMultiVolumeExpansion(t *testing.T) {
 	}
 }
 
-func TestSortReleasesChapterFirst(t *testing.T) {
+func TestSortReleasesCanonicalOrder(t *testing.T) {
 	items := []ReleaseItem{
 		{ReleaseToken: "v1", InfoHash: "hash-a", Volume: "1", VolumeNumber: 1, ChapterNumber: -1, Availability: AvailLocal, Seeders: 50, PublishedAt: 100},
-		{ReleaseToken: "ch2", InfoHash: "hash-b", Chapter: "2", VolumeNumber: -1, ChapterNumber: 2, Availability: AvailUncached, Seeders: 1, PublishedAt: 300},
-		{ReleaseToken: "ch3-weak", InfoHash: "hash-c", Chapter: "3", VolumeNumber: -1, ChapterNumber: 3, Availability: AvailUncached, Seeders: 2, PublishedAt: 400},
-		{ReleaseToken: "ch3-newer", InfoHash: "hash-d", Chapter: "3", VolumeNumber: -1, ChapterNumber: 3, Availability: AvailUncached, Seeders: 99, PublishedAt: 250},
-		{ReleaseToken: "ch3-older", InfoHash: "hash-e", Chapter: "3", VolumeNumber: -1, ChapterNumber: 3, Availability: AvailUncached, Seeders: 99, PublishedAt: 200},
-		{ReleaseToken: "ch3-local", InfoHash: "hash-f", Chapter: "3", VolumeNumber: -1, ChapterNumber: 3, Availability: AvailLocal, Seeders: 0, PublishedAt: 100},
-		{ReleaseToken: "v2", InfoHash: "hash-g", Volume: "2", VolumeNumber: 2, ChapterNumber: -1, Availability: AvailDebridCached, Seeders: 90, PublishedAt: 500},
-		{ReleaseToken: "batch-0", InfoHash: "hash-h", FileIndex: 0, Chapter: "4", VolumeNumber: -1, ChapterNumber: 4, Availability: AvailP2PSeeded, Seeders: 5, PublishedAt: 600},
-		{ReleaseToken: "batch-1", InfoHash: "hash-h", FileIndex: 1, Chapter: "4", VolumeNumber: -1, ChapterNumber: 4, Availability: AvailP2PSeeded, Seeders: 5, PublishedAt: 600},
+		{ReleaseToken: "ch2-uncached", InfoHash: "hash-b", Chapter: "2", VolumeNumber: -1, ChapterNumber: 2, Availability: AvailUncached, Seeders: 5, PublishedAt: 300},
+		{ReleaseToken: "ch3-uncached-newer", InfoHash: "hash-c", Chapter: "3", VolumeNumber: -1, ChapterNumber: 3, Availability: AvailUncached, Seeders: 99, PublishedAt: 400},
+		{ReleaseToken: "ch3-recent-avail", InfoHash: "hash-d", Chapter: "3", VolumeNumber: -1, ChapterNumber: 3, Availability: AvailP2PSeeded, Seeders: 1, PublishedAt: 250},
+		{ReleaseToken: "ch3-local", InfoHash: "hash-e", Chapter: "3", VolumeNumber: -1, ChapterNumber: 3, Availability: AvailLocal, Seeders: 0, PublishedAt: 100},
+		{ReleaseToken: "ch3-p2p-high", InfoHash: "hash-f", Chapter: "3", VolumeNumber: -1, ChapterNumber: 3, Availability: AvailP2PSeeded, Seeders: 90, PublishedAt: 100},
+		{ReleaseToken: "ch3-p2p-low", InfoHash: "hash-g", Chapter: "3", VolumeNumber: -1, ChapterNumber: 3, Availability: AvailP2PSeeded, Seeders: 10, PublishedAt: 100},
+		{ReleaseToken: "v2", InfoHash: "hash-h", Volume: "2", VolumeNumber: 2, ChapterNumber: -1, Availability: AvailDebridCached, Seeders: 90, PublishedAt: 500},
+		{ReleaseToken: "batch-1", InfoHash: "hash-i", FileIndex: 1, Chapter: "4", VolumeNumber: -1, ChapterNumber: 4, Availability: AvailP2PSeeded, Seeders: 5, PublishedAt: 600},
+		{ReleaseToken: "batch-0", InfoHash: "hash-i", FileIndex: 0, Chapter: "4", VolumeNumber: -1, ChapterNumber: 4, Availability: AvailP2PSeeded, Seeders: 5, PublishedAt: 600},
 	}
 
 	sortReleases(items)
 
 	want := []string{
-		"batch-0", "batch-1", // newest chapter first; files inside one batch keep on-disk order
-		"ch3-local", // same chapter: availability beats seeders
-		"ch3-newer", // then seeders desc
-		"ch3-older", // then published date desc
-		"ch3-weak",
-		"ch2",
-		"v2", "v1", // volume-only (-1) after chapters, newest volume first
+		"batch-0", "batch-1", // available chapters first, newest chapter first, same torrent fileIndex asc
+		"ch3-recent-avail", // publishedAt desc beats availability
+		"ch3-local",        // same publishedAt: availability rank local before p2p
+		"ch3-p2p-high",     // same publishedAt/availability: seeders desc
+		"ch3-p2p-low",
+		"v2", "v1", // volume-only after chapters, newest volume first
+		"ch3-uncached-newer", // uncached bucket last, still chapter desc/publishedAt desc
+		"ch2-uncached",
 	}
 	if len(items) != len(want) {
 		t.Fatalf("unexpected release count: %d", len(items))

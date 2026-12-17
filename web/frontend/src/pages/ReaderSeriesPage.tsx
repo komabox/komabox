@@ -34,6 +34,7 @@ export function ReaderSeriesPage() {
   const {
     detail,
     releases,
+    showAllAvailable,
     loadingDetail,
     loadingReleases,
     detailError: error,
@@ -107,19 +108,21 @@ export function ReaderSeriesPage() {
               <h3 className="text-sm font-semibold text-neutral-100">
                 Chapters &amp; Files ({releases.length})
               </h3>
-              <button
-                type="button"
-                onClick={toggleShowAll}
-                aria-pressed={showAll}
-                className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-xs transition-colors ${
-                  showAll
-                    ? "border-brand-500/50 bg-brand-500/20 font-medium text-brand-200"
-                    : "border-neutral-700 bg-neutral-800 text-neutral-300 hover:border-neutral-500 hover:text-neutral-100"
-                }`}
-              >
-                <Eye className="h-3 w-3" />
-                {showAll ? "Showing all files" : "Show all files"}
-              </button>
+              {showAllAvailable && (
+                <button
+                  type="button"
+                  onClick={toggleShowAll}
+                  aria-pressed={showAll}
+                  className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-xs transition-colors ${
+                    showAll
+                      ? "border-brand-500/50 bg-brand-500/20 font-medium text-brand-200"
+                      : "border-neutral-700 bg-neutral-800 text-neutral-300 hover:border-neutral-500 hover:text-neutral-100"
+                  }`}
+                >
+                  <Eye className="h-3 w-3" />
+                  {showAll ? "Showing all files" : "Show all files"}
+                </button>
+              )}
             </div>
 
             {releasesError ? (

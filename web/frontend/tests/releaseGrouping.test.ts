@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   groupReleasesByTorrent,
+  splitReleaseSections,
   TORRENT_SORT_OPTIONS,
   type TorrentGroup,
 } from "../src/lib/releaseGrouping.ts";
@@ -158,4 +159,36 @@ test("groupReleasesByTorrent highlights and sorts groups", () => {
     TORRENT_SORT_OPTIONS.map((o) => o.value),
     ["published", "seeders", "availability", "size"],
   );
+});
+
+test("splitReleaseSections separates volumes, chapters, and other files in source order", () => {
+  const releases = [
+    release({ releaseToken: "ch2", chapterNumber: 2 }),
+    release({ releaseToken: "vol2", chapterNumber: -1, volumeNumber: 2 }),
+    release({ releaseToken: "ch1", chapterNumber: 1 }),
+    release({ releaseToken: "vol1", chapterNumber: -1, volumeNumber: 1 }),
+    release({ releaseToken: "extra", chapterNumber: -1, volumeNumber: -1 }),
+  ];
+
+  const sections = splitReleaseSections(releases);
+
+  assert.deepEqual(
+    sections.volumes.map((item) => item.releaseToken),
+    ["vol2", "vol1"],
+  );
+  assert.deepEqual(
+    sections.chapters.map((item) => item.releaseToken),
+    ["ch2", "ch1"],
+  );
+  assert.deepEqual(
+    sections.other.map((item) => item.releaseToken),
+    ["extra"],
+  );
+
+  // A chapter that also carries a volume belongs to chapters (reading progress order).
+  const withVolume = splitReleaseSections([
+    release({ releaseToken: "both", chapterNumber: 3, volumeNumber: 1 }),
+  ]);
+  assert.deepEqual(Object.keys(withVolume), ["volumes", "chapters", "other"]);
+  assert.equal(withVolume.chapters[0]?.releaseToken, "both");
 });

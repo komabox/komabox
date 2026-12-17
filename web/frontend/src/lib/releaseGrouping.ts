@@ -22,6 +22,33 @@ export interface TorrentGroup {
   hasHighlighted: boolean;
 }
 
+export interface ReleaseSections {
+  volumes: ReleaseItem[];
+  chapters: ReleaseItem[];
+  other: ReleaseItem[];
+}
+
+function isChapterRelease(release: ReleaseItem): boolean {
+  return Boolean(release.chapter?.trim()) || release.chapterNumber >= 0;
+}
+
+function isVolumeRelease(release: ReleaseItem): boolean {
+  return (
+    !isChapterRelease(release) &&
+    (Boolean(release.volume?.trim()) || release.volumeNumber >= 0)
+  );
+}
+
+export function splitReleaseSections(releases: readonly ReleaseItem[]): ReleaseSections {
+  const sections: ReleaseSections = { volumes: [], chapters: [], other: [] };
+  for (const release of releases) {
+    if (isChapterRelease(release)) sections.chapters.push(release);
+    else if (isVolumeRelease(release)) sections.volumes.push(release);
+    else sections.other.push(release);
+  }
+  return sections;
+}
+
 const AVAILABILITY_RANK: Record<string, number> = {
   local: 5,
   debrid_cached: 4,

@@ -7,6 +7,7 @@ import { availabilityBadgeTone, fmtAvailability, fmtBytes, fmtCategory, fmtDate,
 import type { ReleaseItem } from "../types/api";
 import {
   TORRENT_SORT_OPTIONS,
+  splitReleaseSections,
   type TorrentGroup,
   type TorrentSortBy,
 } from "../lib/releaseGrouping";
@@ -158,6 +159,7 @@ export function ReleaseFilesList({
 }: ReleaseFilesListProps) {
   const highlightedRef = useRef<HTMLDivElement | null>(null);
   const didAutoScroll = useRef(false);
+  const [mobileSection, setMobileSection] = useState<"volumes" | "chapters">("volumes");
 
   useEffect(() => {
     didAutoScroll.current = false;
@@ -177,21 +179,93 @@ export function ReleaseFilesList({
     );
   }
 
+  const renderRows = (items: readonly ReleaseItem[]) =>
+    items.map((item) => (
+      <ReleaseRow
+        key={item.releaseToken}
+        item={item}
+        isHighlighted={Boolean(highlightedRelease) && item.releaseToken === highlightedRelease}
+        highlightedRef={highlightedRef}
+        renderFileActions={renderFileActions}
+      />
+    ));
+
+  const sections = splitReleaseSections(releases);
+  const hasMixedSections = sections.volumes.length > 0 && sections.chapters.length > 0;
+  if (hasMixedSections) {
+    return (
+      <div
+        className={`grid gap-4 transition-opacity duration-150 md:grid-cols-2 ${
+          dimmed ? "pointer-events-none opacity-60" : "opacity-100"
+        }`}
+      >
+        <div
+          role="group"
+          aria-label="Release section"
+          className="col-span-full flex rounded-lg border border-neutral-800 bg-neutral-950 p-1 md:hidden"
+        >
+          <button
+            type="button"
+            aria-pressed={mobileSection === "volumes"}
+            onClick={() => setMobileSection("volumes")}
+            className={`flex-1 rounded-md px-3 py-1.5 text-xs transition-colors ${
+              mobileSection === "volumes"
+                ? "bg-brand-600/80 font-medium text-white"
+                : "text-neutral-300 hover:bg-neutral-800/70 hover:text-neutral-100"
+            }`}
+          >
+            Volumes ({sections.volumes.length})
+          </button>
+          <button
+            type="button"
+            aria-pressed={mobileSection === "chapters"}
+            onClick={() => setMobileSection("chapters")}
+            className={`flex-1 rounded-md px-3 py-1.5 text-xs transition-colors ${
+              mobileSection === "chapters"
+                ? "bg-brand-600/80 font-medium text-white"
+                : "text-neutral-300 hover:bg-neutral-800/70 hover:text-neutral-100"
+            }`}
+          >
+            Chapters ({sections.chapters.length})
+          </button>
+        </div>
+        <section
+          aria-label="Volumes"
+          className={`${mobileSection === "volumes" ? "block" : "hidden"} min-w-0 space-y-2 md:block`}
+        >
+          <h4 className="text-xs font-semibold uppercase tracking-wider text-neutral-400">
+            Volumes ({sections.volumes.length})
+          </h4>
+          {renderRows(sections.volumes)}
+        </section>
+        <section
+          aria-label="Chapters"
+          className={`${mobileSection === "chapters" ? "block" : "hidden"} min-w-0 space-y-2 md:block`}
+        >
+          <h4 className="text-xs font-semibold uppercase tracking-wider text-neutral-400">
+            Chapters ({sections.chapters.length})
+          </h4>
+          {renderRows(sections.chapters)}
+        </section>
+        {sections.other.length > 0 && (
+          <section aria-label="Other files" className="min-w-0 space-y-2 md:col-span-2">
+            <h4 className="text-xs font-semibold uppercase tracking-wider text-neutral-400">
+              Files ({sections.other.length})
+            </h4>
+            {renderRows(sections.other)}
+          </section>
+        )}
+      </div>
+    );
+  }
+
   return (
     <div
       className={`space-y-2 transition-opacity duration-150 ${
         dimmed ? "pointer-events-none opacity-60" : "opacity-100"
       }`}
     >
-      {releases.map((item) => (
-        <ReleaseRow
-          key={item.releaseToken}
-          item={item}
-          isHighlighted={Boolean(highlightedRelease) && item.releaseToken === highlightedRelease}
-          highlightedRef={highlightedRef}
-          renderFileActions={renderFileActions}
-        />
-      ))}
+      {renderRows(releases)}
     </div>
   );
 }

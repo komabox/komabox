@@ -5,6 +5,7 @@ package catalog
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -289,10 +290,13 @@ func (s *Service) expandCandidateTorrents(
 	filtered = append(filtered, readyLocal...)
 	filtered = append(filtered, eligibleUninspected...)
 
-	prefetchedFiles := s.prefetchTorrentFiles(ctx, filtered, params.inspected)
+	prefetchedFiles, prefetchedTooLarge := s.prefetchTorrentFiles(ctx, filtered, params.inspected)
 
 	items := make([]ReleaseItem, 0)
 	for _, t := range filtered {
+		if isLargeTorrentSize(t.Size) || prefetchedTooLarge[t.InfoHash] {
+			continue
+		}
 		_, tracked := params.p2pStates[strings.ToLower(strings.TrimSpace(t.InfoHash))]
 		isDebrid := debridCached[t.InfoHash]
 		avail := classifyFallbackAvailability(t, isDebrid)
@@ -314,6 +318,9 @@ func (s *Service) expandCandidateTorrents(
 			files, err = s.ensureTorrentFiles(ctx, t)
 		}
 		var expanded []ReleaseItem
+		if errors.Is(err, ErrTorrentTooLarge) {
+			continue
+		}
 		if err != nil || len(files) == 0 {
 			// Fall back to a single release entry from the torrent metadata itself.
 			if item, ok := s.releaseFromTorrentOnly(ctx, t, avail); ok {
@@ -457,6 +464,9 @@ func (s *Service) findTorrentsForSeries(ctx context.Context, q seriesTorrentQuer
 			if _, ok := localSeen[r.InfoHash]; ok {
 				continue
 			}
+			if isLargeTorrentSize(r.Size) {
+				continue
+			}
 			pt := parseNormalizedTorrent(r)
 			if isDisregardedRelease(pt.meta) {
 				continue
@@ -537,6 +547,9 @@ func (s *Service) findTorrentsForSeries(ctx context.Context, q seriesTorrentQuer
 		if fileMatched, err := s.store.ListTorrentsByFileNormalizedSeries(ctx, normList, recentTorrentWindow); err == nil {
 			for _, r := range fileMatched {
 				if _, ok := seen[r.InfoHash]; ok {
+					continue
+				}
+				if isLargeTorrentSize(r.Size) {
 					continue
 				}
 				pm := nyaa.ParseTitleWithCategory(r.Title, r.Category)

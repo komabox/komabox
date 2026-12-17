@@ -228,6 +228,10 @@ func (s *Server) handleAdminLibraryListReleases(w http.ResponseWriter, r *http.R
 			writeError(w, http.StatusNotFound, err.Error())
 			return
 		}
+		if errors.Is(err, catalog.ErrTorrentTooLarge) {
+			writeJSON(w, http.StatusOK, catalog.ReleaseUnitsResponse{InfoHash: hash, Units: []catalog.ReleaseUnit{}, Large: true})
+			return
+		}
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}

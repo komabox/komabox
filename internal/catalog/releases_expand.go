@@ -5,6 +5,7 @@ package catalog
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path"
 	"sort"
@@ -21,7 +22,14 @@ import (
 func (s *Service) ensureTorrentFiles(ctx context.Context, t store.TorrentRecord) ([]store.TorrentFileRecord, error) {
 	has, err := s.store.HasTorrentFiles(ctx, t.InfoHash)
 	if err == nil && has {
-		return s.store.GetTorrentFiles(ctx, t.InfoHash)
+		files, err := s.store.GetTorrentFiles(ctx, t.InfoHash)
+		if err != nil {
+			return nil, err
+		}
+		if len(files) > largeTorrentMaxFiles {
+			return nil, ErrTorrentTooLarge
+		}
+		return files, nil
 	}
 
 	var mi *nyaa.Metainfo
@@ -39,12 +47,19 @@ func (s *Service) ensureTorrentFiles(ctx context.Context, t store.TorrentRecord)
 		}
 		return nil, err
 	}
+	if len(mi.Files) > largeTorrentMaxFiles {
+		return nil, ErrTorrentTooLarge
+	}
+
+	fileRecs := storage.TorrentFileRecordsFromMetainfo(t.InfoHash, mi.Files)
+	if tooManyReleaseUnits(discoverReleaseUnits(t, fileRecs)) {
+		return nil, ErrTorrentTooLarge
+	}
 
 	if len(raw) > 0 && len(t.RawMetainfo) == 0 {
 		_ = s.store.SaveTorrentMetainfo(ctx, t.InfoHash, raw)
 	}
 
-	fileRecs := storage.TorrentFileRecordsFromMetainfo(t.InfoHash, mi.Files)
 	if len(fileRecs) > 0 {
 		_ = s.store.ReplaceTorrentFiles(ctx, t.InfoHash, fileRecs)
 	}
@@ -56,15 +71,18 @@ func (s *Service) prefetchTorrentFiles(
 	ctx context.Context,
 	torrents []store.TorrentRecord,
 	alreadyInspected map[string]bool,
-) map[string][]store.TorrentFileRecord {
+) (map[string][]store.TorrentFileRecord, map[string]bool) {
 	var toFetch []store.TorrentRecord
 	for _, t := range torrents {
+		if isLargeTorrentSize(t.Size) {
+			continue
+		}
 		if !alreadyInspected[t.InfoHash] {
 			toFetch = append(toFetch, t)
 		}
 	}
 	if len(toFetch) <= 1 {
-		return nil
+		return nil, nil
 	}
 
 	startedAt := time.Now()
@@ -76,9 +94,10 @@ func (s *Service) prefetchTorrentFiles(
 	close(jobs)
 
 	var (
-		mu      sync.Mutex
-		wg      sync.WaitGroup
-		results = make(map[string][]store.TorrentFileRecord, len(toFetch))
+		mu          sync.Mutex
+		wg          sync.WaitGroup
+		results     = make(map[string][]store.TorrentFileRecord, len(toFetch))
+		tooLargeSet = make(map[string]bool)
 	)
 	for i := 0; i < workers; i++ {
 		wg.Add(1)
@@ -93,6 +112,12 @@ func (s *Service) prefetchTorrentFiles(
 					mu.Lock()
 					results[t.InfoHash] = files
 					mu.Unlock()
+					continue
+				}
+				if errors.Is(err, ErrTorrentTooLarge) {
+					mu.Lock()
+					tooLargeSet[t.InfoHash] = true
+					mu.Unlock()
 				}
 			}
 		}()
@@ -101,10 +126,11 @@ func (s *Service) prefetchTorrentFiles(
 	logger.DebugContext(ctx, "parallel torrent inspection completed",
 		"requested", len(toFetch),
 		"inspected", len(results),
+		"tooLarge", len(tooLargeSet),
 		"workers", workers,
 		"durationMs", time.Since(startedAt).Milliseconds(),
 	)
-	return results
+	return results, tooLargeSet
 }
 
 func (s *Service) expandFilesToReleases(
@@ -115,6 +141,9 @@ func (s *Service) expandFilesToReleases(
 	filterNorms map[string]struct{},
 ) []ReleaseItem {
 	discovered := discoverReleaseUnits(t, files)
+	if tooManyReleaseUnits(discovered) {
+		return nil
+	}
 	torrentMeta := discovered.torrentMeta
 	isMultiSeries := discovered.isMultiSeries
 	includeSeriesTitle := isMultiSeries && len(filterNorms) == 0

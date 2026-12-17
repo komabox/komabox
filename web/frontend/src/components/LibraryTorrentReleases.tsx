@@ -9,6 +9,7 @@ import type { ReleaseUnit } from "../types/api";
 
 interface LibraryTorrentReleasesProps {
   infoHash: string;
+  large?: boolean;
 }
 
 interface ReleaseUnitRowProps {
@@ -119,16 +120,19 @@ function ReleaseUnitRow({ infoHash, unit, onSaved }: ReleaseUnitRowProps) {
   );
 }
 
-export function LibraryTorrentReleases({ infoHash }: LibraryTorrentReleasesProps) {
+export function LibraryTorrentReleases({ infoHash, large: largeProp = false }: LibraryTorrentReleasesProps) {
   const { notify } = useApp();
   const [units, setUnits] = useState<ReleaseUnit[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [large, setLarge] = useState(largeProp);
+  const [loading, setLoading] = useState(!largeProp);
 
   const loadUnits = useCallback(
     async (silent = false) => {
+      if (largeProp) return;
       if (!silent) setLoading(true);
       try {
         const res = await adminApi.listLibraryReleases(infoHash);
+        setLarge(Boolean(res.large));
         setUnits(res.units || []);
       } catch (err) {
         notify(err instanceof Error ? err.message : "Failed to load release units", "error");
@@ -136,12 +140,20 @@ export function LibraryTorrentReleases({ infoHash }: LibraryTorrentReleasesProps
         if (!silent) setLoading(false);
       }
     },
-    [infoHash, notify],
+    [infoHash, largeProp, notify],
   );
 
   useEffect(() => {
-    void loadUnits(false);
-  }, [loadUnits]);
+    if (!largeProp) void loadUnits(false);
+  }, [largeProp, loadUnits]);
+
+  if (large) {
+    return (
+      <div className="text-xs text-amber-300">
+        Large upload — hidden from user views; file list is not expanded.
+      </div>
+    );
+  }
 
   if (loading) {
     return (

@@ -456,3 +456,37 @@ func TestAdminLibraryAllScopeMappingOnly(t *testing.T) {
 		t.Fatalf("expected auto mapping deleted, got %+v err=%v", gone, err)
 	}
 }
+
+func TestAdminLibraryLargeReleaseUnits(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "library-api-large.db"))
+	if err != nil {
+		t.Fatalf("Open store failed: %v", err)
+	}
+	defer st.Close()
+
+	ctx := context.Background()
+	hash := "b121212121212121212121212121212121212121"
+	if err := st.UpsertTorrents(ctx, []store.TorrentRecord{{
+		InfoHash: hash,
+		NyaaID:   8301,
+		Title:    "[GroupA] Huge Collection Vol. 01 (CBZ)",
+		Category: "3_1",
+		Size:     (100 << 30) + 1,
+	}}); err != nil {
+		t.Fatalf("UpsertTorrents failed: %v", err)
+	}
+	router := newLibraryTestRouter(t, st)
+	req := httptest.NewRequest(http.MethodGet, "/admin/api/library/torrents/"+hash+"/releases", nil)
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for large release units, got %d body=%s", rec.Code, rec.Body.String())
+	}
+	var list catalog.ReleaseUnitsResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil {
+		t.Fatalf("unmarshal release units: %v", err)
+	}
+	if !list.Large || len(list.Units) != 0 {
+		t.Fatalf("expected large release units response with no units, got %+v", list)
+	}
+}

@@ -54,6 +54,7 @@ type ReleaseUnit struct {
 type ReleaseUnitsResponse struct {
 	InfoHash string        `json:"infoHash"`
 	Units    []ReleaseUnit `json:"units"`
+	Large    bool          `json:"large,omitempty"`
 }
 
 type releaseUnitInternal struct {
@@ -248,6 +249,9 @@ func (s *Service) ListReleaseUnits(ctx context.Context, infoHash string) ([]Rele
 	if rec == nil {
 		return nil, ErrTorrentNotFound
 	}
+	if isLargeTorrentSize(rec.Size) {
+		return nil, ErrTorrentTooLarge
+	}
 	files, err := s.ensureTorrentFiles(ctx, *rec)
 	if err != nil {
 		return nil, err
@@ -257,6 +261,9 @@ func (s *Service) ListReleaseUnits(ctx context.Context, infoHash string) ([]Rele
 		return nil, err
 	}
 	discovered := discoverReleaseUnits(*rec, files)
+	if tooManyReleaseUnits(discovered) {
+		return nil, ErrTorrentTooLarge
+	}
 	units := make([]ReleaseUnit, 0, len(discovered.archives)+len(discovered.folders))
 	for _, u := range discovered.archives {
 		parsedVol, parsedChap := archiveUnitParsedNumbers(u, discovered.torrentMeta, discovered.isMultiSeries)

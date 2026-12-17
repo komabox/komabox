@@ -162,6 +162,9 @@ func (s *Service) browseRecent(ctx context.Context, q string, targetPage int) (B
 	hasNext := false
 
 	for _, rec := range recs {
+		if isLargeTorrentSize(rec.Size) {
+			continue
+		}
 		if qLower != "" && !strings.Contains(strings.ToLower(rec.Title), qLower) {
 			continue
 		}
@@ -223,7 +226,7 @@ func (s *Service) loadBrowsePageWindow(ctx context.Context, q, cat, sortKey stri
 
 		for _, rec := range recs {
 			pt := parseNormalizedTorrent(rec)
-			if isDisregardedRelease(pt.meta) {
+			if isDisregardedRelease(pt.meta) || isLargeTorrentSize(rec.Size) {
 				continue
 			}
 			if _, exists := currentNorms[pt.norm]; !exists && len(currentNorms) >= browsePageSize {

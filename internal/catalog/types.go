@@ -94,6 +94,7 @@ type IndexerTorrentItem struct {
 	Inspected       bool   `json:"inspected"`
 	P2PState        string `json:"p2pState,omitempty"`
 	DebridCached    *bool  `json:"debridCached,omitempty"`
+	Large           bool   `json:"large,omitempty"`
 }
 
 // IndexerSearchResult holds one raw indexer page without series grouping or AniList lookups.
@@ -115,6 +116,7 @@ type IndexerImportResult struct {
 	NormalizedTitle string        `json:"normalizedTitle"`
 	FileCount       int           `json:"fileCount"`
 	Releases        []ReleaseItem `json:"releases"`
+	Large           bool          `json:"large,omitempty"`
 }
 
 // SeriesSummary represents a grouped manga entry in browse/search results.

@@ -241,6 +241,11 @@ export function LibrarySeriesCard({ series, onChanged }: LibrarySeriesCardProps)
                               Custom Match
                             </span>
                           )}
+                          {t.large && (
+                            <span className="rounded-full bg-amber-500/20 px-1.5 py-0.5 text-amber-300">
+                              Large upload · Hidden from users
+                            </span>
+                          )}
                           <span
                             className={`rounded-full px-1.5 py-0.5 ${
                               t.missing
@@ -371,7 +376,7 @@ export function LibrarySeriesCard({ series, onChanged }: LibrarySeriesCardProps)
                         onClick={(e) => e.stopPropagation()}
                         className="mt-2.5 border-t border-neutral-800/80 pt-2.5"
                       >
-                        <LibraryTorrentReleases infoHash={t.infoHash} />
+                        <LibraryTorrentReleases infoHash={t.infoHash} large={t.large} />
                       </div>
                     )}
                   </div>

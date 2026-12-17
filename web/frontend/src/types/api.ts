@@ -269,6 +269,7 @@ export interface LibraryTorrent {
   bytesDone: number;
   anilistId?: number;
   hasTorrentOverride?: boolean;
+  large?: boolean;
 }
 
 export interface LibrarySeries {
@@ -309,6 +310,7 @@ export interface ReleaseUnit {
 export interface ReleaseUnitsResponse {
   infoHash: string;
   units: ReleaseUnit[];
+  large?: boolean;
 }
 
 export interface LibraryResponse {
@@ -427,6 +429,7 @@ export interface IndexerTorrentItem {
   inspected: boolean;
   p2pState?: string;
   debridCached?: boolean;
+  large?: boolean;
 }
 
 export interface IndexerSearchResult {
@@ -446,6 +449,7 @@ export interface IndexerImportResult {
   normalizedTitle: string;
   fileCount: number;
   releases: ReleaseItem[];
+  large?: boolean;
 }
 
 export interface IndexerTestResult {

@@ -5,6 +5,7 @@ package catalog
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -100,6 +101,7 @@ func (s *Service) SearchIndexer(ctx context.Context, req IndexerSearchRequest) (
 			Inspected:       catalogStatus.Inspected[rec.InfoHash],
 			P2PState:        catalogStatus.P2PStates[rec.InfoHash],
 			DebridCached:    debridPtr,
+			Large:           isLargeTorrentSize(rec.Size),
 		})
 	}
 
@@ -146,13 +148,18 @@ func (s *Service) ImportIndexerTorrent(ctx context.Context, rec store.TorrentRec
 	resolver := s.newResolver(ctx, resolverOptions{enrich: true})
 	resolved := resolver.resolveTorrent(hash, pt.norm, pt.meta.SeriesTitle, stored.Title)
 
+	large := isLargeTorrentSize(stored.Size)
 	var files []store.TorrentFileRecord
-	if inspect {
-		if f, err := s.ensureTorrentFiles(ctx, stored); err == nil {
+	if !large {
+		if inspect {
+			if f, err := s.ensureTorrentFiles(ctx, stored); err == nil {
+				files = f
+			} else if errors.Is(err, ErrTorrentTooLarge) {
+				large = true
+			}
+		} else if f, err := s.store.GetTorrentFiles(ctx, hash); err == nil {
 			files = f
 		}
-	} else if f, err := s.store.GetTorrentFiles(ctx, hash); err == nil {
-		files = f
 	}
 
 	isDebrid := false
@@ -163,13 +170,18 @@ func (s *Service) ImportIndexerTorrent(ctx context.Context, rec store.TorrentRec
 	}
 	avail := classifyFallbackAvailability(stored, isDebrid)
 
-	releases := make([]ReleaseItem, 0)
-	if len(files) > 0 {
-		releases = s.expandFilesToReleases(ctx, stored, files, avail, nil)
-	} else if item, ok := s.releaseFromTorrentOnly(ctx, stored, avail); ok {
-		releases = append(releases, item)
+	if !large && (len(files) > largeTorrentMaxFiles || (len(files) > 0 && tooManyReleaseUnits(discoverReleaseUnits(stored, files)))) {
+		large = true
 	}
-	sortReleases(releases)
+	releases := make([]ReleaseItem, 0)
+	if !large {
+		if len(files) > 0 {
+			releases = s.expandFilesToReleases(ctx, stored, files, avail, nil)
+		} else if item, ok := s.releaseFromTorrentOnly(ctx, stored, avail); ok {
+			releases = append(releases, item)
+		}
+		sortReleases(releases)
+	}
 
 	return IndexerImportResult{
 		InfoHash:        hash,
@@ -178,5 +190,6 @@ func (s *Service) ImportIndexerTorrent(ctx context.Context, rec store.TorrentRec
 		NormalizedTitle: pt.norm,
 		FileCount:       len(files),
 		Releases:        releases,
+		Large:           large,
 	}, nil
 }

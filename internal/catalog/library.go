@@ -144,6 +144,7 @@ type LibraryTorrent struct {
 	BytesDone          int64  `json:"bytesDone"`
 	AniListID          int    `json:"anilistId,omitempty"`
 	HasTorrentOverride bool   `json:"hasTorrentOverride"`
+	Large              bool   `json:"large,omitempty"`
 }
 
 // LibrarySeries is one series group in the organizer.
@@ -266,6 +267,7 @@ func (s *Service) ListLibrary(ctx context.Context, entries []LibraryEntry, q Lib
 			BytesDone:          e.BytesDone,
 			AniListID:          ref.AniListID,
 			HasTorrentOverride: ref.HasTorrentOverride,
+			Large:              isLargeTorrentSize(e.Size),
 		})
 		g.totalBytes += e.Size
 	}

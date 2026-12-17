@@ -189,10 +189,17 @@ export function IndexerPage() {
     setImportingHash(item.infoHash);
     try {
       const res = await importOne(item);
-      notify(
-        `Imported torrent (${res.releases.length} release${res.releases.length === 1 ? "" : "s"}, ${res.fileCount} file${res.fileCount === 1 ? "" : "s"})`,
-        "success",
-      );
+      if (res.large) {
+        notify(
+          "Large upload saved as metadata only; file inspection and releases were skipped.",
+          "info",
+        );
+      } else {
+        notify(
+          `Imported torrent (${res.releases.length} release${res.releases.length === 1 ? "" : "s"}, ${res.fileCount} file${res.fileCount === 1 ? "" : "s"})`,
+          "success",
+        );
+      }
     } catch (err) {
       notify(err instanceof Error ? err.message : "Failed to import torrent", "error");
     } finally {
@@ -227,7 +234,7 @@ export function IndexerPage() {
   }, [result, hideDisregarded]);
 
   const importableItems = useMemo(
-    () => visibleItems.filter((it) => !it.disregarded && !it.inspected),
+    () => visibleItems.filter((it) => !it.disregarded && !it.inspected && !it.large),
     [visibleItems],
   );
 
@@ -563,6 +570,11 @@ export function IndexerPage() {
                         Unsupported / Non-Manga
                       </span>
                     )}
+                    {item.large && (
+                      <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-amber-300">
+                        Large Upload · Hidden From Users
+                      </span>
+                    )}
                     {item.p2pState && (
                       <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 font-medium text-emerald-300">
                         P2P: {item.p2pState}
@@ -616,9 +628,13 @@ export function IndexerPage() {
                   <div className="flex flex-wrap items-center justify-end gap-2">
                     <button
                       type="button"
-                      disabled={isBusy || downloadingHash === item.infoHash || isBulkRunning}
+                      disabled={isBusy || downloadingHash === item.infoHash || isBulkRunning || item.large}
                       onClick={() => void handleDownloadTorrent(item)}
-                      title="Import and download entire torrent to local storage (pinned)"
+                      title={
+                        item.large
+                          ? "Large uploads are hidden from user views and cannot be downloaded"
+                          : "Import and download entire torrent to local storage (pinned)"
+                      }
                       className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-600/20 px-2.5 py-1.5 text-xs font-medium text-emerald-200 hover:bg-emerald-600/35 disabled:opacity-50"
                     >
                       {downloadingHash === item.infoHash ? (

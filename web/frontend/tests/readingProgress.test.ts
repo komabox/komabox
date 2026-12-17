@@ -7,6 +7,7 @@ import {
   listReadingProgress,
   resumePathForProgress,
   saveReadingProgress,
+  seriesPathForProgress,
 } from "../src/lib/readingProgress.ts";
 
 class MemoryStorage {
@@ -74,6 +75,14 @@ test("reading progress saves, lists newest-first, and resolves resume paths", ()
     assert.equal(
       resumePathForProgress(getReadingProgress("nyaa:two")!),
       "/read/tok-2?series=nyaa%3Atwo&uncached=p2p",
+    );
+    assert.equal(
+      seriesPathForProgress(getReadingProgress("al:1")!),
+      "/manga/al%3A1?category=3_1",
+    );
+    assert.equal(
+      seriesPathForProgress(getReadingProgress("nyaa:two")!),
+      "/manga/nyaa%3Atwo?uncached=p2p",
     );
     assert.match(storage.getItem(READING_PROGRESS_KEY) || "", /al:1/);
   });

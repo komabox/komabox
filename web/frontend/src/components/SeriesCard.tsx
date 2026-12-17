@@ -15,6 +15,7 @@ export interface SeriesCardProps {
   bodyClassName?: string;
   titleClassName?: string;
   coverOverlay?: ReactNode;
+  action?: ReactNode;
   subtitle?: ReactNode;
   children?: ReactNode;
   footer?: ReactNode;
@@ -30,12 +31,13 @@ export function SeriesCard({
   bodyClassName = "mt-2 space-y-1",
   titleClassName = "line-clamp-2 text-xs font-semibold leading-snug text-neutral-100 group-hover:text-white",
   coverOverlay,
+  action,
   subtitle,
   children,
   footer,
 }: SeriesCardProps) {
-  return (
-    <Link to={to} state={state} className={`group block ${className}`}>
+  const content = (
+    <>
       <SeriesCover src={coverUrl} alt={title} className={coverClassName}>
         {coverOverlay}
       </SeriesCover>
@@ -45,6 +47,23 @@ export function SeriesCard({
         {children}
         {footer}
       </div>
-    </Link>
+    </>
+  );
+
+  if (!action) {
+    return (
+      <Link to={to} state={state} className={`group block ${className}`}>
+        {content}
+      </Link>
+    );
+  }
+
+  return (
+    <div className={`group relative ${className}`}>
+      <Link to={to} state={state} className="block">
+        {content}
+      </Link>
+      {action}
+    </div>
   );
 }

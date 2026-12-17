@@ -1,7 +1,7 @@
 // Copyright 2026 The Komabox Authors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { buildReadPath } from "./readerHost.ts";
+import { buildReadPath, buildSeriesPath } from "./readerHost.ts";
 
 export const READING_PROGRESS_KEY = "komabox_reading_progress_v1";
 
@@ -123,5 +123,12 @@ export function resumePathForProgress(entry: ReadingProgressEntry): string {
     category: entry.filters.category,
     viewAll: entry.filters.viewAll,
     page: entry.page,
+  });
+}
+
+export function seriesPathForProgress(entry: ReadingProgressEntry): string {
+  return buildSeriesPath(entry.seriesId, {
+    uncached: entry.filters.uncached,
+    category: entry.filters.category,
   });
 }

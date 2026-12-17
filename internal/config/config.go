@@ -63,24 +63,25 @@ type DebridServiceConfig struct {
 // listen address, storage paths, credentials, upstream endpoints, and logging sinks. Runtime
 // settings saved from the dashboard never touch these fields.
 type Bootstrap struct {
-	Addr                string
-	DataDir             string
-	DBPath              string
-	TorrentDir          string
-	RepoDir             string
-	PublicURL           string
-	AdminKey            string
-	APIToken            string
-	AllowPrivateIndexer bool
-	P2PDisabled         bool
-	AniListURL          string
-	TorBoxURL           string
-	UserAgent           string
-	RequestTimeout      time.Duration
-	LogColor            string
-	LogSensitiveInfo    bool
-	LogViewerMaxMB      int
-	LogBufferMaxEntries int
+	Addr                  string
+	DataDir               string
+	DBPath                string
+	TorrentDir            string
+	RepoDir               string
+	PublicURL             string
+	AdminKey              string
+	APIToken              string
+	AllowPrivateIndexer   bool
+	P2PDisabled           bool
+	BrowserReaderDisabled bool
+	AniListURL            string
+	TorBoxURL             string
+	UserAgent             string
+	RequestTimeout        time.Duration
+	LogColor              string
+	LogSensitiveInfo      bool
+	LogViewerMaxMB        int
+	LogBufferMaxEntries   int
 }
 
 // Config is the effective server configuration: the immutable Bootstrap plus runtime settings
@@ -143,24 +144,25 @@ func Load() Config {
 
 	return Config{
 		Bootstrap: Bootstrap{
-			Addr:                addr,
-			DataDir:             dataDir,
-			DBPath:              envOrDefault("KOMABOX_DB_PATH", filepath.Join(dataDir, "komabox.db")),
-			TorrentDir:          envOrDefault("KOMABOX_TORRENT_DIR", "./torrents"),
-			RepoDir:             envOrDefault("KOMABOX_REPO_DIR", "./repo"),
-			PublicURL:           strings.TrimRight(strings.TrimSpace(os.Getenv("KOMABOX_PUBLIC_URL")), "/"),
-			AdminKey:            strings.TrimSpace(os.Getenv("KOMABOX_ADMIN_KEY")),
-			APIToken:            strings.TrimSpace(os.Getenv("KOMABOX_ACCESS_TOKEN")),
-			AllowPrivateIndexer: envBool("KOMABOX_ALLOW_PRIVATE_INDEXER", false),
-			P2PDisabled:         envBool("KOMABOX_P2P_DISABLED", false),
-			AniListURL:          "https://graphql.anilist.co",
-			TorBoxURL:           "https://api.torbox.app",
-			UserAgent:           "komabox/0.1",
-			RequestTimeout:      30 * time.Second,
-			LogColor:            envOrDefault("KOMABOX_LOG_COLOR", "auto"),
-			LogSensitiveInfo:    envBool("KOMABOX_LOG_SENSITIVE_INFO", false),
-			LogViewerMaxMB:      envNonNegativeInt("KOMABOX_LOG_VIEWER_MAX_MB", defaultLogViewerMaxMB),
-			LogBufferMaxEntries: envPositiveInt("KOMABOX_LOG_BUFFER_MAX_ENTRIES", defaultLogBufferMaxEntries),
+			Addr:                  addr,
+			DataDir:               dataDir,
+			DBPath:                envOrDefault("KOMABOX_DB_PATH", filepath.Join(dataDir, "komabox.db")),
+			TorrentDir:            envOrDefault("KOMABOX_TORRENT_DIR", "./torrents"),
+			RepoDir:               envOrDefault("KOMABOX_REPO_DIR", "./repo"),
+			PublicURL:             strings.TrimRight(strings.TrimSpace(os.Getenv("KOMABOX_PUBLIC_URL")), "/"),
+			AdminKey:              strings.TrimSpace(os.Getenv("KOMABOX_ADMIN_KEY")),
+			APIToken:              strings.TrimSpace(os.Getenv("KOMABOX_ACCESS_TOKEN")),
+			AllowPrivateIndexer:   envBool("KOMABOX_ALLOW_PRIVATE_INDEXER", false),
+			P2PDisabled:           envBool("KOMABOX_P2P_DISABLED", false),
+			BrowserReaderDisabled: envBool("KOMABOX_BROWSER_READER_DISABLED", false),
+			AniListURL:            "https://graphql.anilist.co",
+			TorBoxURL:             "https://api.torbox.app",
+			UserAgent:             "komabox/0.1",
+			RequestTimeout:        30 * time.Second,
+			LogColor:              envOrDefault("KOMABOX_LOG_COLOR", "auto"),
+			LogSensitiveInfo:      envBool("KOMABOX_LOG_SENSITIVE_INFO", false),
+			LogViewerMaxMB:        envNonNegativeInt("KOMABOX_LOG_VIEWER_MAX_MB", defaultLogViewerMaxMB),
+			LogBufferMaxEntries:   envPositiveInt("KOMABOX_LOG_BUFFER_MAX_ENTRIES", defaultLogBufferMaxEntries),
 		},
 		NyaaURL:               nyaaURL,
 		DebridServices:        loadEnvDebridServices(),
@@ -170,7 +172,7 @@ func Load() Config {
 		StorageLimitBytes:     envByteSize("KOMABOX_STORAGE_LIMIT_BYTES", 0),
 		DebridCacheLimitBytes: envByteSize("KOMABOX_DEBRID_CACHE_LIMIT_BYTES", defaultDebridCacheLimitBytes),
 		P2PSeedRatio:          envNonNegativeFloat("KOMABOX_P2P_SEED_RATIO", 1.0),
-		P2PSeedMaxDuration:    secondsToDuration(envNonNegativeInt64("KOMABOX_P2P_SEED_MAX_DURATION_SEC", int64((24*time.Hour).Seconds()))),
+		P2PSeedMaxDuration:    secondsToDuration(envNonNegativeInt64("KOMABOX_P2P_SEED_MAX_DURATION_SEC", int64((24 * time.Hour).Seconds()))),
 		P2PMaxUploadBps:       envByteSize("KOMABOX_P2P_MAX_UPLOAD_BPS", 0),
 		P2PMaxDownloadBps:     envByteSize("KOMABOX_P2P_MAX_DOWNLOAD_BPS", 0),
 		CacheBypass:           envBool("KOMABOX_CACHE_BYPASS", false),

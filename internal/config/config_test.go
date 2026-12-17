@@ -15,6 +15,7 @@ func TestLoadDefaults(t *testing.T) {
 	t.Setenv("KOMABOX_TORRENT_DIR", "")
 	t.Setenv("KOMABOX_ADMIN_KEY", "")
 	t.Setenv("KOMABOX_ACCESS_TOKEN", "")
+	t.Setenv("KOMABOX_BROWSER_READER_DISABLED", "")
 	t.Setenv("KOMABOX_LOG_LEVEL", "")
 	t.Setenv("KOMABOX_LOG_FORMAT", "")
 	t.Setenv("KOMABOX_LOG_SENSITIVE_INFO", "")
@@ -56,6 +57,9 @@ func TestLoadDefaults(t *testing.T) {
 		t.Fatalf("expected release filtering defaults enabled: hideUncached=%v dedupReleases=%v hideChapters=%v",
 			cfg.HideUncachedTorrents, cfg.DedupReleases, cfg.HideChapters)
 	}
+	if cfg.BrowserReaderDisabled {
+		t.Fatalf("expected browser reader enabled by default")
+	}
 	if cfg.LogLevel != "info" || cfg.LogFormat != "text" || cfg.LogSensitiveInfo || cfg.LogViewerMaxMB != 20 || cfg.LogBufferMaxEntries != 5000 {
 		t.Fatalf("unexpected logging defaults: level=%q format=%q sensitive=%v viewerMaxMB=%d buf=%d",
 			cfg.LogLevel, cfg.LogFormat, cfg.LogSensitiveInfo, cfg.LogViewerMaxMB, cfg.LogBufferMaxEntries)
@@ -95,6 +99,13 @@ func TestLoadFromEnv(t *testing.T) {
 	}
 	if secrets := cfg.SensitiveSecrets(); len(secrets) != 2 {
 		t.Fatalf("expected admin key and access token as secrets, got %v", secrets)
+	}
+}
+
+func TestLoadBrowserReaderDisabled(t *testing.T) {
+	t.Setenv("KOMABOX_BROWSER_READER_DISABLED", "true")
+	if !Load().BrowserReaderDisabled {
+		t.Fatalf("expected BrowserReaderDisabled true")
 	}
 }
 

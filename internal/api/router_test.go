@@ -2089,6 +2089,32 @@ func TestHealthzExposesIndexerConfigured(t *testing.T) {
 	}
 }
 
+func TestHealthzExposesBrowserReaderEnabled(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "healthz-reader.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	cfg := config.Load()
+	cfg.AdminKey = testAdminKey
+	cfg.APIToken = ""
+	router := NewRouter(testRuntime(t, cfg), st, catalog.NewService(st, nil, nil), nil)
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"browserReaderEnabled":true`) {
+		t.Fatalf("expected browserReaderEnabled=true, got code=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	cfg.BrowserReaderDisabled = true
+	router = NewRouter(testRuntime(t, cfg), st, catalog.NewService(st, nil, nil), nil)
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"browserReaderEnabled":false`) {
+		t.Fatalf("expected browserReaderEnabled=false, got code=%d body=%s", rec.Code, rec.Body.String())
+	}
+}
+
 func TestP2PDisabledBlocksUncachedFallbackAndAdminDownload(t *testing.T) {
 	tmp := t.TempDir()
 	st, err := store.Open(filepath.Join(tmp, "p2p-disabled.db"))

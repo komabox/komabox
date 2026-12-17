@@ -12,6 +12,7 @@ import {
 } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { Loader2 } from "lucide-react";
+import { BrowserReaderDisabledPage } from "../components/BrowserReaderDisabledPage";
 import { TokenDialog } from "../components/TokenDialog";
 import {
   ACCESS_TOKEN_REQUIRED_MESSAGE,
@@ -93,8 +94,15 @@ export function ReaderAuthProvider({ children }: { children: ReactNode }) {
   const location = useLocation();
   const session = useSyncExternalStore(subscribeSession, getSessionState, getSessionState);
   const { accessToken, capabilities, reader } = session;
-  const { tokenRequired, authReady, indexerConfigured, adminEnabled, gateOpen, gateMessage } =
-    reader;
+  const {
+    tokenRequired,
+    authReady,
+    indexerConfigured,
+    adminEnabled,
+    browserReaderDisabled,
+    gateOpen,
+    gateMessage,
+  } = reader;
   const [urlToken] = useState(() => readUrlToken());
 
   useEffect(() => {
@@ -157,6 +165,8 @@ export function ReaderAuthProvider({ children }: { children: ReactNode }) {
         Checking server…
       </div>
     );
+  } else if (browserReaderDisabled) {
+    content = <BrowserReaderDisabledPage adminEnabled={adminEnabled} />;
   } else {
     content = (
       <>

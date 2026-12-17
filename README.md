@@ -94,7 +94,7 @@ Binaries read configuration from `KOMABOX_*` environment variables (See [.env.ex
 
 ## Web Reader
 
-From `http://localhost:4511`, you can read streamed releases directly in the browser — no Mihon, Aidoku, Paperback, or extra install needed. If `KOMABOX_ACCESS_TOKEN` is configured, the reader prompts for that access token; the admin dashboard at `/admin` is separate.
+From `http://localhost:4511`, you can read streamed releases directly in the browser — no Mihon, Aidoku, Paperback, or extra install needed. If `KOMABOX_ACCESS_TOKEN` is configured, the reader prompts for that access token; the admin dashboard at `/admin` is separate. To hide the public browser reader entirely, set `KOMABOX_BROWSER_READER_DISABLED=true`.
 
 The browser reader (the public page at `/` and the dashboard's **Reader** page) is powered by [komabox-reader](https://github.com/komabox/reader), a standalone React manga reader library (MIT-licensed) that Komabox also maintains. It provides paged and long-strip layouts, RTL progression, gestures, keyboard shortcuts, and settings/progress persistence, and talks to this server through its Komabox adapter (`komabox-reader/komabox`) plus the streaming `/api/v1` endpoints.
 

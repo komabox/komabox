@@ -28,6 +28,7 @@ export interface SessionReaderState {
   authReady: boolean;
   indexerConfigured: boolean;
   adminEnabled: boolean;
+  browserReaderDisabled: boolean;
   gateOpen: boolean;
   gateMessage: string;
 }
@@ -77,6 +78,7 @@ function defaultReaderState(): SessionReaderState {
     authReady: false,
     indexerConfigured: true,
     adminEnabled: false,
+    browserReaderDisabled: false,
     gateOpen: false,
     gateMessage: "",
   };
@@ -341,6 +343,7 @@ function applyCapabilities(data: HealthzResponse | null): void {
       tokenRequired: Boolean(data?.accessTokenRequired),
       indexerConfigured: indexerConfiguredFromHealthz(data),
       adminEnabled: Boolean(data?.adminEnabled),
+      browserReaderDisabled: data?.browserReaderEnabled === false,
     },
   };
   emit();
@@ -402,6 +405,16 @@ export function bootstrapReaderSession(urlToken?: string): Promise<void> {
   if (readerBootstrapPromise) return readerBootstrapPromise;
   const run = (async () => {
     const healthz = await ensureCapabilities({ accessTokenOnly: true });
+    if (healthz?.browserReaderEnabled === false) {
+      updateReaderState({
+        tokenRequired: false,
+        authReady: true,
+        browserReaderDisabled: true,
+        gateOpen: false,
+        gateMessage: "",
+      });
+      return;
+    }
     const required = Boolean(healthz?.accessTokenRequired);
     if (!required) {
       updateReaderState({

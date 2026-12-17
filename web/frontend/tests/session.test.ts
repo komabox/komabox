@@ -282,6 +282,7 @@ test("reader bootstrap loads capabilities and drives the access-token gate", asy
       await bootstrapReaderSession("");
       let state = getSessionState();
       assert.equal(state.reader.authReady, true);
+      assert.equal(state.reader.browserReaderDisabled, false);
       assert.equal(state.reader.tokenRequired, true);
       assert.equal(state.reader.indexerConfigured, false);
       assert.equal(state.reader.adminEnabled, true);
@@ -321,6 +322,44 @@ test("reader bootstrap loads capabilities and drives the access-token gate", asy
       assert.equal(state.accessToken, "");
       assert.equal(state.reader.gateOpen, true);
       assert.equal(state.reader.gateMessage, ACCESS_TOKEN_REQUIRED_MESSAGE);
+    },
+  );
+});
+
+test("reader bootstrap skips token gate and marks reader disabled when disabled", async () => {
+  resetSessionForTests();
+  let authChecks = 0;
+  await withFetch(
+    async (input) => {
+      const url = String(input);
+      if (url === "/healthz") {
+        return jsonResponse(healthzBody({ browserReaderEnabled: false }));
+      }
+      if (url === "/api/v1/auth-check") {
+        authChecks++;
+        return jsonResponse({ ok: true });
+      }
+      throw new Error(`unexpected fetch ${url}`);
+    },
+    async () => {
+      await bootstrapReaderSession("");
+      const state = getSessionState();
+      assert.equal(state.capabilities?.browserReaderEnabled, false);
+      assert.equal(state.reader.browserReaderDisabled, true);
+      assert.equal(state.reader.gateOpen, false);
+      assert.equal(state.reader.authReady, true);
+      assert.equal(authChecks, 0);
+    },
+  );
+});
+
+test("reader bootstrap treats missing browserReaderEnabled as enabled", async () => {
+  resetSessionForTests();
+  await withFetch(
+    async () => jsonResponse(healthzBody({ accessTokenRequired: false })),
+    async () => {
+      await bootstrapReaderSession("");
+      assert.equal(getSessionState().reader.browserReaderDisabled, false);
     },
   );
 });

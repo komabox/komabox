@@ -16,6 +16,7 @@ export interface HealthzResponse {
   seriesAdminMode?: "admin" | "show" | "hide" | string;
   accessTokenRequired?: boolean;
   adminEnabled?: boolean;
+  browserReaderEnabled?: boolean;
   indexerConfigured?: boolean;
 }
 

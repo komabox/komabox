@@ -33,6 +33,7 @@ import { useDocumentTitle } from "../lib/documentTitle";
 import { SETTINGS_COPY, UNCACHED_POLICY_LABELS } from "../lib/settingsCopy";
 import {
   DEFAULT_SETTINGS_FORM,
+  hideUncachedControlState,
   settingsFormFromAdmin,
   settingsFormPatch,
   uncachedPolicyOptions,
@@ -103,6 +104,10 @@ export function SetupPage() {
   const activeDebridServices = services.filter((s) => s.active);
   const cacheCheckServices = services.filter((s) => s.supportsCacheCheck);
   const probeServices = services.filter((s) => !s.supportsCacheCheck);
+  const hideUncachedControl = hideUncachedControlState(
+    form.defaultUncachedPolicy,
+    form.hideUncachedTorrents,
+  );
 
   const renderDebridServiceCard = (svc: DebridServiceView) => {
     const expanded = expandedServiceId === svc.id;
@@ -435,22 +440,31 @@ export function SetupPage() {
                   <div className="space-y-2 border-t border-neutral-800/80 pt-4">
                     <div className="text-xs font-medium text-neutral-300">Client Filtering</div>
                     <div className="space-y-2.5">
-                      <label className="flex cursor-pointer items-start justify-between gap-4 rounded-xl border border-neutral-800 bg-neutral-950/60 p-3.5 hover:border-neutral-700">
+                      <label
+                        className={`flex items-start justify-between gap-4 rounded-xl border border-neutral-800 bg-neutral-950/60 p-3.5 ${
+                          hideUncachedControl.disabled
+                            ? "cursor-default"
+                            : "cursor-pointer hover:border-neutral-700"
+                        }`}
+                      >
                         <div>
                           <div className="text-sm font-medium text-neutral-100">
                             {SETTINGS_COPY.hideUncachedTorrents.label}
                           </div>
                           <p className="mt-0.5 text-xs text-neutral-400">
-                            {SETTINGS_COPY.hideUncachedTorrents.description}
+                            {hideUncachedControl.disabled
+                              ? SETTINGS_COPY.hideUncachedTorrents.enforcedDescription
+                              : SETTINGS_COPY.hideUncachedTorrents.description}
                           </p>
                         </div>
                         <input
                           type="checkbox"
-                          checked={form.hideUncachedTorrents}
+                          checked={hideUncachedControl.checked}
+                          disabled={hideUncachedControl.disabled}
                           onChange={(e) =>
                             setForm({ ...form, hideUncachedTorrents: e.target.checked })
                           }
-                          className="mt-1 h-4 w-4 shrink-0 rounded border-neutral-600 bg-neutral-900 accent-brand-500"
+                          className="mt-1 h-4 w-4 shrink-0 rounded border-neutral-600 bg-neutral-900 accent-brand-500 disabled:cursor-not-allowed disabled:opacity-60"
                         />
                       </label>
 

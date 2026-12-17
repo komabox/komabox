@@ -13,6 +13,7 @@ import { useDocumentTitle } from "../lib/documentTitle";
 import { SETTINGS_COPY, UNCACHED_POLICY_DESCRIPTIONS } from "../lib/settingsCopy";
 import {
   DEFAULT_SETTINGS_FORM,
+  hideUncachedControlState,
   settingsFormFromAdmin,
   settingsFormPatch,
   uncachedPolicyOptions,
@@ -50,6 +51,10 @@ export function SettingsPage() {
 
   const p2pDisabled = Boolean(meta?.p2pDisabled);
   const policyOptions = useMemo(() => uncachedPolicyOptions(p2pDisabled), [p2pDisabled]);
+  const hideUncachedControl = hideUncachedControlState(
+    form.defaultUncachedPolicy,
+    form.hideUncachedTorrents,
+  );
 
   const hasUnsavedChanges = useMemo(() => {
     if (!initialForm) return false;
@@ -241,19 +246,22 @@ export function SettingsPage() {
               {SETTINGS_COPY.hideUncachedTorrents.label}
               <span className="flex items-center justify-between rounded-lg border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100">
                 <span>
-                  {form.hideUncachedTorrents
+                  {hideUncachedControl.checked
                     ? "Hidden from client apps"
                     : "Shown in client apps"}
                 </span>
                 <input
                   type="checkbox"
-                  checked={form.hideUncachedTorrents}
+                  checked={hideUncachedControl.checked}
+                  disabled={hideUncachedControl.disabled}
                   onChange={(e) => setForm({ ...form, hideUncachedTorrents: e.target.checked })}
-                  className="h-4 w-4 rounded border-neutral-600 bg-neutral-900 text-brand-500"
+                  className="h-4 w-4 rounded border-neutral-600 bg-neutral-900 text-brand-500 disabled:cursor-not-allowed disabled:opacity-60"
                 />
               </span>
               <span className="text-[11px] text-neutral-500">
-                {SETTINGS_COPY.hideUncachedTorrents.description}
+                {hideUncachedControl.disabled
+                  ? SETTINGS_COPY.hideUncachedTorrents.enforcedDescription
+                  : SETTINGS_COPY.hideUncachedTorrents.description}
               </span>
             </label>
 

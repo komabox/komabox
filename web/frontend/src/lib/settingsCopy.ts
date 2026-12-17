@@ -62,6 +62,8 @@ export const SETTINGS_COPY = {
     label: "Hide Uncached Torrents",
     description:
       "Uncached torrents with 0 seeds in client apps are hidden.",
+    enforcedDescription:
+      "Already enforced by the Hide Uncached policy.",
   },
   dedupReleases: {
     label: "Deduplicate Releases",

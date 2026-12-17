@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   DEFAULT_SETTINGS_FORM,
+  hideUncachedControlState,
   settingsFormFromAdmin,
   settingsFormPatch,
   uncachedPolicyOptions,
@@ -138,4 +139,19 @@ test("uncachedPolicyOptions hides p2p when P2P is disabled", () => {
     uncachedPolicyOptions(false).map((o) => o.value),
     ["p2p", "debrid", "hide"],
   );
+});
+
+test("hideUncachedControlState enforces the toggle only under the hide policy", () => {
+  assert.deepEqual(hideUncachedControlState("p2p", false), {
+    checked: false,
+    disabled: false,
+  });
+  assert.deepEqual(hideUncachedControlState("debrid", true), {
+    checked: true,
+    disabled: false,
+  });
+  assert.deepEqual(hideUncachedControlState("hide", false), {
+    checked: true,
+    disabled: true,
+  });
 });

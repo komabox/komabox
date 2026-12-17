@@ -64,6 +64,16 @@ export function uncachedPolicyOptions(p2pDisabled: boolean) {
     : UNCACHED_POLICY_OPTIONS;
 }
 
+// Hide Uncached already hides all uncached releases; show the toggle as enforced
+// without overwriting the stored preference.
+export function hideUncachedControlState(
+  defaultUncachedPolicy: string,
+  hideUncachedTorrents: boolean,
+): { checked: boolean; disabled: boolean } {
+  const enforced = defaultUncachedPolicy === "hide";
+  return { checked: enforced || hideUncachedTorrents, disabled: enforced };
+}
+
 function formatGiB(bytes: number | undefined): string {
   return ((bytes || 0) / BYTES_PER_GIB).toFixed(1);
 }

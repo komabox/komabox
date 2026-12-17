@@ -29,7 +29,7 @@ export function SeriesCard({
   className = "",
   coverClassName = "rounded-lg border border-neutral-800",
   bodyClassName = "mt-2 space-y-1",
-  titleClassName = "line-clamp-2 text-xs font-semibold leading-snug text-neutral-100 group-hover:text-white",
+  titleClassName = "line-clamp-2 min-h-[2.75em] text-xs font-semibold leading-snug text-neutral-100 group-hover:text-white",
   coverOverlay,
   action,
   subtitle,

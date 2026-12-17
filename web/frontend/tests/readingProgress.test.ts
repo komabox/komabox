@@ -2,9 +2,11 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   READING_PROGRESS_KEY,
+  clearReadingProgress,
   findReadingProgressByRelease,
   getReadingProgress,
   listReadingProgress,
+  removeReadingProgress,
   resumePathForProgress,
   saveReadingProgress,
   seriesPathForProgress,
@@ -85,6 +87,47 @@ test("reading progress saves, lists newest-first, and resolves resume paths", ()
       "/manga/nyaa%3Atwo?uncached=p2p",
     );
     assert.match(storage.getItem(READING_PROGRESS_KEY) || "", /al:1/);
+  });
+});
+
+test("reading progress removes one entry or clears all history", () => {
+  withWindowStorage((storage) => {
+    saveReadingProgress({
+      seriesId: "al:1",
+      seriesTitle: "Sample One",
+      coverUrl: "",
+      releaseToken: "tok-1",
+      chapterLabel: "Ch. 1",
+      page: 2,
+      filters: {},
+      updatedAt: 100,
+    });
+    saveReadingProgress({
+      seriesId: "nyaa:two",
+      seriesTitle: "Sample Two",
+      coverUrl: "",
+      releaseToken: "tok-2",
+      chapterLabel: "Vol. 2",
+      page: 0,
+      filters: {},
+      updatedAt: 200,
+    });
+
+    removeReadingProgress("al:1");
+    assert.deepEqual(
+      listReadingProgress().map((e) => e.seriesId),
+      ["nyaa:two"],
+    );
+    // Missing IDs are a no-op.
+    removeReadingProgress("missing");
+    assert.deepEqual(
+      listReadingProgress().map((e) => e.seriesId),
+      ["nyaa:two"],
+    );
+
+    clearReadingProgress();
+    assert.deepEqual(listReadingProgress(), []);
+    assert.equal(storage.getItem(READING_PROGRESS_KEY), null);
   });
 });
 

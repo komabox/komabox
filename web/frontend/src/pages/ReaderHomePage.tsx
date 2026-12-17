@@ -12,7 +12,7 @@ import { useCatalogResult } from "../lib/catalogQuery";
 import { buildCatalogEndpoint, clientApi } from "../lib/transport";
 import { sortLabel } from "../lib/catalogLabels";
 import { useDocumentTitle } from "../lib/documentTitle";
-import { listReadingProgress } from "../lib/readingProgress";
+import { listReadingProgress, removeReadingProgress } from "../lib/readingProgress";
 import { useScrollRow } from "../lib/useScrollRow";
 
 const SECTIONS = [
@@ -130,7 +130,11 @@ function CatalogSection({
 
 export function ReaderHomePage() {
   const { gateOpen } = useReaderAuth();
-  const [continueEntries] = useState(() => listReadingProgress());
+  const [continueEntries, setContinueEntries] = useState(() => listReadingProgress());
+  const handleRemoveProgress = (seriesId: string) => {
+    removeReadingProgress(seriesId);
+    setContinueEntries((entries) => entries.filter((entry) => entry.seriesId !== seriesId));
+  };
   const {
     rowRef: continueRowRef,
     canScrollLeft: canContinueLeft,
@@ -152,7 +156,12 @@ export function ReaderHomePage() {
           />
           <div ref={continueRowRef} className={ROW_CLASS}>
             {continueEntries.map((entry) => (
-              <ReaderProgressCard key={entry.seriesId} entry={entry} className={CARD_CLASS} />
+              <ReaderProgressCard
+                key={entry.seriesId}
+                entry={entry}
+                className={CARD_CLASS}
+                onRemove={() => handleRemoveProgress(entry.seriesId)}
+              />
             ))}
           </div>
         </section>

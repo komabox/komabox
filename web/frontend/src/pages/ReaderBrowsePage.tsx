@@ -1,9 +1,9 @@
 // Copyright 2026 The Komabox Authors
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { ChevronLeft, ChevronRight, RefreshCw, Search } from "lucide-react";
+import { ChevronLeft, ChevronRight, RefreshCw, Search, Trash2 } from "lucide-react";
 import { ReaderProgressCard } from "../components/ReaderProgressCard";
 import { ReaderSeriesCard } from "../components/ReaderSeriesCard";
 import { useReaderAuth } from "../context/ReaderAuthContext";
@@ -11,7 +11,11 @@ import { useCatalogQuery } from "../lib/catalogQuery";
 import { CATEGORY_OPTIONS, DEFAULT_OPTION_LABEL, SORT_OPTIONS, sortLabel } from "../lib/catalogLabels";
 import { useDocumentTitle } from "../lib/documentTitle";
 import { fmtCategory } from "../lib/format";
-import { listReadingProgress } from "../lib/readingProgress";
+import {
+  clearReadingProgress,
+  listReadingProgress,
+  removeReadingProgress,
+} from "../lib/readingProgress";
 
 export function ReaderBrowsePage() {
   const { gateOpen, capabilities } = useReaderAuth();
@@ -19,7 +23,20 @@ export function ReaderBrowsePage() {
   const view = searchParams.get("view") || "";
   const isContinue = view === "continue";
   useDocumentTitle(isContinue ? "Continue Reading" : "Browse & Search");
-  const progressEntries = useMemo(() => (isContinue ? listReadingProgress() : []), [isContinue]);
+  const [progressRevision, setProgressRevision] = useState(0);
+  const progressEntries = useMemo(
+    () => (isContinue ? listReadingProgress() : []),
+    [isContinue, progressRevision],
+  );
+  const handleRemoveProgress = (seriesId: string) => {
+    removeReadingProgress(seriesId);
+    setProgressRevision((revision) => revision + 1);
+  };
+  const handleClearProgress = () => {
+    if (!window.confirm("Clear all Continue Reading history in this browser?")) return;
+    clearReadingProgress();
+    setProgressRevision((revision) => revision + 1);
+  };
   const {
     values,
     result,
@@ -56,12 +73,24 @@ export function ReaderBrowsePage() {
             <h2 className="text-xl font-bold text-neutral-100">Continue Reading</h2>
             <p className="text-xs text-neutral-400">Saved in this browser</p>
           </div>
-          <Link
-            to="/browse"
-            className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-700 bg-neutral-800 px-3 py-1.5 text-xs text-neutral-200 hover:border-neutral-500"
-          >
-            Browse catalog
-          </Link>
+          <div className="flex flex-wrap items-center gap-2">
+            {progressEntries.length > 0 && (
+              <button
+                type="button"
+                onClick={handleClearProgress}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-700 bg-neutral-800 px-3 py-1.5 text-xs text-neutral-200 hover:border-red-500/60 hover:text-red-200"
+              >
+                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                Clear all
+              </button>
+            )}
+            <Link
+              to="/browse"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-700 bg-neutral-800 px-3 py-1.5 text-xs text-neutral-200 hover:border-neutral-500"
+            >
+              Browse catalog
+            </Link>
+          </div>
         </div>
         {progressEntries.length === 0 ? (
           <div className="rounded-xl border border-dashed border-neutral-800 p-8 text-center text-sm text-neutral-400">
@@ -70,7 +99,12 @@ export function ReaderBrowsePage() {
         ) : (
           <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
             {progressEntries.map((entry) => (
-              <ReaderProgressCard key={entry.seriesId} entry={entry} className="w-full" />
+              <ReaderProgressCard
+                key={entry.seriesId}
+                entry={entry}
+                className="w-full"
+                onRemove={() => handleRemoveProgress(entry.seriesId)}
+              />
             ))}
           </div>
         )}

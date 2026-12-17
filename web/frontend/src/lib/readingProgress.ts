@@ -116,6 +116,20 @@ export function saveReadingProgress(
   saveMap(map);
 }
 
+export function removeReadingProgress(seriesId: string): void {
+  const map = loadMap();
+  delete map[seriesId];
+  saveMap(map);
+}
+
+export function clearReadingProgress(): void {
+  try {
+    window.localStorage.removeItem(READING_PROGRESS_KEY);
+  } catch {
+    // Storage may be unavailable (private mode/quota); progress is best-effort.
+  }
+}
+
 export function resumePathForProgress(entry: ReadingProgressEntry): string {
   return buildReadPath(entry.releaseToken, {
     seriesId: entry.seriesId,

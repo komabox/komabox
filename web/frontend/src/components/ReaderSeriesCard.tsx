@@ -3,7 +3,7 @@
 
 import type { ReactNode } from "react";
 import { SeriesCard } from "./SeriesCard";
-import { fmtSeriesStatus } from "../lib/format";
+import { fmtRelativeTime, fmtSeriesStatus } from "../lib/format";
 import { buildSeriesPath } from "../lib/readerHost";
 import type { SeriesSummary } from "../types/api";
 
@@ -28,7 +28,9 @@ export function ReaderSeriesCard({
         subtitle ?? (
           <div className="flex items-center justify-between gap-2 text-[11px] text-neutral-400">
             <span className="truncate">{fmtSeriesStatus(series.status)}</span>
-            <span className="shrink-0">{series.releaseCount} files</span>
+            {series.latestAt > 0 && (
+              <span className="shrink-0">{fmtRelativeTime(series.latestAt * 1000)}</span>
+            )}
           </div>
         )
       }

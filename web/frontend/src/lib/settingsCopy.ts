@@ -61,17 +61,17 @@ export const SETTINGS_COPY = {
   hideUncachedTorrents: {
     label: "Hide Uncached Torrents",
     description:
-      "Only hides uncached torrents with 0 seeds in client apps and the web reader default view.",
+      "Uncached torrents with 0 seeds in client apps are hidden.",
   },
   dedupReleases: {
     label: "Deduplicate Releases",
     description:
-      "When multiple torrents contain the same volume or chapter, only show the best one (such as non-compilation, local, or most seeds) in client apps and the web reader default view.",
+      "When multiple torrents contain the same volume or chapter, only show the best one, such as non-compilation, local, or most seeds.",
   },
   hideChapters: {
     label: "Hide Chapters",
     description:
-      "Hides individual chapter releases in client apps and the web reader default view when volume releases are available.",
+      "When volume releases are available, hide the individual chapter releases.",
   },
   debridCacheCheckGroup: {
     title: "Debrid Providers",

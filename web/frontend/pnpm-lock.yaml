@@ -9,8 +9,8 @@ importers:
   .:
     dependencies:
       komabox-reader:
-        specifier: ^0.3.0
-        version: 0.3.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+        specifier: ^0.4.0
+        version: 0.4.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
       lucide-react:
         specifier: ^1.88.0
         version: 1.88.0(@types/react@19.3.3)(react@19.3.1)
@@ -450,8 +450,8 @@ packages:
     resolution: {integrity: sha512-AC/7JofJvZGrrneWNaEnJeOLUx+JlGt7tNa0wZiRPT4MY1wmfKjt2+6O2p2uz2+skll8OZZmJMNqeke7kKbNgQ==}
     hasBin: true
 
-  komabox-reader@0.3.0:
-    resolution: {integrity: sha512-Ew6rQXojXpRCmWKG/JQu9Ojz7rSx8vDYJexGBVvmu0YUdaffz27sAGVj7DZe7RLzlFRNUPu0A5gVIfdae7BXBw==}
+  komabox-reader@0.4.0:
+    resolution: {integrity: sha512-5TOH7JSR/edTxlK10/UaHSglEpL+guHaKhWsAtcHYKWBXuEKIguNnY49z/ddQXp8FQmGH3bHIH8BsBWycLG77Q==}
     engines: {node: '>=22.18.0'}
     peerDependencies:
       react: '>=19'
@@ -913,7 +913,7 @@ snapshots:
 
   jiti@2.7.0: {}
 
-  komabox-reader@0.3.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1):
+  komabox-reader@0.4.0(react-dom@19.3.1(react@19.3.1))(react@19.3.1):
     dependencies:
       react: 19.3.1
       react-dom: 19.3.1(react@19.3.1)

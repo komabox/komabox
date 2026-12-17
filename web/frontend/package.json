@@ -13,7 +13,7 @@
     "test": "node --test tests/*.test.ts"
   },
   "dependencies": {
-    "komabox-reader": "^0.3.0",
+    "komabox-reader": "^0.4.0",
     "lucide-react": "^1.88.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",

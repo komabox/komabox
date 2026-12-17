@@ -186,7 +186,7 @@ export function SettingsPage() {
               >
                 {SORT_OPTIONS.filter((option) => option.value !== "recent").map((option) => (
                   <option key={option.value} value={option.value}>
-                    {option.label}
+                    {option.value === "leechers" ? "Active (Leechers)" : option.label}
                   </option>
                 ))}
               </select>

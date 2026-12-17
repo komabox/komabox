@@ -162,11 +162,24 @@ func discoverReleaseUnits(t store.TorrentRecord, files []store.TorrentFileRecord
 	for _, dir := range dirOrder {
 		folders = append(folders, *dirs[dir])
 	}
+	isMultiSeries := torrentMeta.SeriesTitle == ""
+	if !isMultiSeries && len(distinctNorms) > 1 {
+		rootNorm := torrentMeta.NormalizedTitle
+		prefix := rootNorm + " "
+		allUnderRoot := rootNorm != ""
+		for norm := range distinctNorms {
+			if norm != rootNorm && !strings.HasPrefix(norm, prefix) {
+				allUnderRoot = false
+				break
+			}
+		}
+		isMultiSeries = !allUnderRoot
+	}
 	return discoveredReleaseUnits{
 		torrentMeta:   torrentMeta,
 		archives:      archives,
 		folders:       folders,
-		isMultiSeries: torrentMeta.SeriesTitle == "" || len(distinctNorms) > 1,
+		isMultiSeries: isMultiSeries,
 	}
 }
 

@@ -314,6 +314,37 @@ func TestSortReleasesCanonicalOrder(t *testing.T) {
 	}
 }
 
+func TestSingleSeriesBatchWithSubtitleFilenamesUsesChapterOrder(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "subtitle-batch.db"))
+	if err != nil {
+		t.Fatalf("Open store failed: %v", err)
+	}
+	defer st.Close()
+	svc := NewService(st, nil, nil)
+
+	const hash = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	files := []store.TorrentFileRecord{
+		{InfoHash: hash, FileIndex: 0, Path: "Sample Series c001 - First Subtitle (2022) (Digital) (GroupA).cbz", Size: 100, IsArchive: true},
+		{InfoHash: hash, FileIndex: 1, Path: "Sample Series c002 - Second Subtitle (2022) (Digital) (GroupA).cbz", Size: 100, IsArchive: true},
+	}
+	torrent := store.TorrentRecord{
+		InfoHash: hash,
+		Title:    "Sample Series 001-002 (2022) (Digital) (GroupA) [Completed]",
+		Category: nyaa.CategoryEnglish,
+	}
+	items := svc.expandFilesToReleases(context.Background(), torrent, files, AvailLocal, nil)
+	if len(items) != 2 {
+		t.Fatalf("expected 2 releases, got %d: %+v", len(items), items)
+	}
+	sortReleases(items)
+	if items[0].ChapterNumber != 2 || items[1].ChapterNumber != 1 {
+		t.Fatalf("expected chapter order 2 then 1, got %+v", items)
+	}
+	if items[0].SeriesTitle != "" || items[1].SeriesTitle != "" {
+		t.Fatalf("expected single-series batch to omit per-chapter series titles, got %q and %q", items[0].SeriesTitle, items[1].SeriesTitle)
+	}
+}
+
 func TestBrowseInternalPaginationOf12(t *testing.T) {
 	st, err := store.Open(filepath.Join(t.TempDir(), "catalog-pagination.db"))
 	if err != nil {

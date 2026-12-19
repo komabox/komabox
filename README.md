@@ -56,7 +56,7 @@ Copy [.env.example](.env.example) to `.env`. Then:
 - **Headless**: `.env` only – Leave the admin key blank to keep the admin dashboard disabled, and set `KOMABOX_NYAA_URL` (plus any optional Debrid API keys or limits).
 
 > [!TIP]
-> If exposing Komabox outside a trusted LAN, set `KOMABOX_ACCESS_TOKEN` to a separate secret for client extensions.
+> Set `KOMABOX_PUBLIC_URL` to the accessible URL such as `http://192.168.1.100:4511` or `https://komabox.example.com`. If exposing Komabox to the Internet, set `KOMABOX_ACCESS_TOKEN` to block any unauthorized access to the server.
 
 Then run:
 

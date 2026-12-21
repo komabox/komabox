@@ -140,26 +140,30 @@ func TestAdminUpdateCheckVersionComparison(t *testing.T) {
 	}
 }
 
-func TestAdminUpdateCheckSkipsDevBuilds(t *testing.T) {
-	withTestVersion(t, "dev")
+func TestAdminUpdateCheckSkipsNonSemverBuilds(t *testing.T) {
+	for _, v := range []string{"", "dev", "main"} {
+		t.Run("version_"+v, func(t *testing.T) {
+			withTestVersion(t, v)
 
-	var calls atomic.Int32
-	client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
-		calls.Add(1)
-		return githubReleaseResponse(http.StatusOK, `{"tag_name":"v99.0.0","html_url":"https://github.com/komabox/komabox/releases/tag/v99.0.0"}`), nil
-	})}
-	router := newUpdateTestRouter(t, client)
+			var calls atomic.Int32
+			client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				calls.Add(1)
+				return githubReleaseResponse(http.StatusOK, `{"tag_name":"v99.0.0","html_url":"https://github.com/komabox/komabox/releases/tag/v99.0.0"}`), nil
+			})}
+			router := newUpdateTestRouter(t, client)
 
-	rec := httptest.NewRecorder()
-	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/admin/api/update", nil))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("expected 200, got %d body=%s", rec.Code, rec.Body.String())
-	}
-	if calls.Load() != 0 {
-		t.Fatalf("expected no upstream request for dev builds, got %d", calls.Load())
-	}
-	if strings.Contains(rec.Body.String(), `"updateAvailable":true`) {
-		t.Fatalf("expected updateAvailable=false, got %s", rec.Body.String())
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/admin/api/update", nil))
+			if rec.Code != http.StatusOK {
+				t.Fatalf("expected 200, got %d body=%s", rec.Code, rec.Body.String())
+			}
+			if calls.Load() != 0 {
+				t.Fatalf("expected no upstream request for version %q, got %d", v, calls.Load())
+			}
+			if strings.Contains(rec.Body.String(), `"updateAvailable":true`) {
+				t.Fatalf("expected updateAvailable=false, got %s", rec.Body.String())
+			}
+		})
 	}
 }
 

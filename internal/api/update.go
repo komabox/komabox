@@ -41,7 +41,7 @@ func (s *Server) handleAdminUpdateCheck(w http.ResponseWriter, r *http.Request) 
 
 func (s *Server) checkForUpdate(ctx context.Context) updateCheckResult {
 	current := strings.TrimSpace(version.Version)
-	if current == "" || current == "dev" {
+	if _, _, ok := parseSemver(current); !ok {
 		return updateCheckResult{CurrentVersion: current}
 	}
 
